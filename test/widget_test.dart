@@ -14,8 +14,8 @@ import 'package:material_ui/material_ui.dart';
 // import 'package:gx_sync/main.dart';
 
 void main() {
-  // Gene - Dec, 6, 2026: use bounded pump duration instead of pumpAndSettle so Drift/Signal streams finish cleanly in FakeAsync
-  testWidgets('GxSyncApp initializes Drift DB and toggles Offline Mode setting', (
+  // Gene - Dec, 6, 2026: verify Phase 2 GxSyncApp boots on WorkspaceEntryScreen with theme toggle and Local Demo CTA
+  testWidgets('GxSyncApp boots on WorkspaceEntryScreen and persists theme toggle', (
     WidgetTester tester,
   ) async {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
@@ -23,29 +23,50 @@ void main() {
     await tester.pumpWidget(GxSyncApp(database: db));
     await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.text('gx_sync Core'), findsOneWidget);
-    expect(find.textContaining('Drift offline DB ready'), findsOneWidget);
-    expect(find.text('Offline Mode'), findsOneWidget);
-    expect(find.textContaining('Off (Online-Only)'), findsOneWidget);
+    expect(find.text('gx_sync Inventory'), findsOneWidget);
+    expect(find.text('Open Local Demo Workspace'), findsOneWidget);
 
-    await tester.tap(find.text('Offline Mode'));
-    await tester.pump(const Duration(milliseconds: 300));
-
-    expect(
-      find.textContaining('Enabled: sales and transfers queue locally'),
-      findsOneWidget,
-    );
-    expect(await db.settingsDao.getOfflineModeEnabled(), isTrue);
-
-    // Gene - Dec, 6, 2026: verify Neumorphic ThemeMode switch persists Dark mode
-    await tester.tap(find.text('Dark'));
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(await db.settingsDao.getThemeModeName(), 'dark');
+    await tester.tap(find.byIcon(Icons.brightness_auto_outlined));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(await db.settingsDao.getThemeModeName(), 'light');
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 100));
     await db.close();
   });
+
+  // // Gene - Dec, 6, 2026: use bounded pump duration instead of pumpAndSettle so Drift/Signal streams finish cleanly in FakeAsync
+  // testWidgets('GxSyncApp initializes Drift DB and toggles Offline Mode setting', (
+  //   WidgetTester tester,
+  // ) async {
+  //   final db = AppDatabase.forTesting(NativeDatabase.memory());
+  //
+  //   await tester.pumpWidget(GxSyncApp(database: db));
+  //   await tester.pump(const Duration(milliseconds: 100));
+  //
+  //   expect(find.text('gx_sync Core'), findsOneWidget);
+  //   expect(find.textContaining('Drift offline DB ready'), findsOneWidget);
+  //   expect(find.text('Offline Mode'), findsOneWidget);
+  //   expect(find.textContaining('Off (Online-Only)'), findsOneWidget);
+  //
+  //   await tester.tap(find.text('Offline Mode'));
+  //   await tester.pump(const Duration(milliseconds: 300));
+  //
+  //   expect(
+  //     find.textContaining('Enabled: sales and transfers queue locally'),
+  //     findsOneWidget,
+  //   );
+  //   expect(await db.settingsDao.getOfflineModeEnabled(), isTrue);
+  //
+  //   // Gene - Dec, 6, 2026: verify Neumorphic ThemeMode switch persists Dark mode
+  //   await tester.tap(find.text('Dark'));
+  //   await tester.pump(const Duration(milliseconds: 200));
+  //   expect(await db.settingsDao.getThemeModeName(), 'dark');
+  //
+  //   await tester.pumpWidget(const SizedBox.shrink());
+  //   await tester.pump(const Duration(milliseconds: 100));
+  //   await db.close();
+  // });
 
   // // Gene - Dec, 6, 2026: verify Offline Mode switch defaults off and persists toggle cleanly inside runAsync
   // testWidgets('GxSyncApp initializes Drift DB and toggles Offline Mode setting', (

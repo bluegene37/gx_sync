@@ -1,0 +1,78 @@
+import 'package:gx_sync/core/models/inventory_balance.dart';
+import 'package:gx_sync/core/models/product_catalog.dart';
+import 'package:gx_sync/core/models/stock_node.dart';
+import 'package:gx_sync/core/models/stock_transfer.dart';
+
+class GxFormatters {
+  GxFormatters._();
+
+  /// Formats integer minor currency units (e.g. 3250 -> "$32.50").
+  static String formatMinor(int minor, {String symbol = '\$'}) {
+    final negative = minor < 0;
+    final absVal = minor.abs();
+    final whole = absVal ~/ 100;
+    final cents = (absVal % 100).toString().padLeft(2, '0');
+    return '${negative ? '-' : ''}$symbol$whole.$cents';
+  }
+
+  /// Parses user money text (e.g. "32.5" -> 3250) using integer math with zero float drift.
+  static int? parseMinor(String raw) {
+    final cleaned = raw.trim().replaceAll(RegExp(r'[\$,\s]'), '');
+    if (cleaned.isEmpty) return null;
+    final negative = cleaned.startsWith('-');
+    final unsigned = negative ? cleaned.substring(1) : cleaned;
+    if (!RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(unsigned)) return null;
+
+    final parts = unsigned.split('.');
+    final whole = int.parse(parts[0]);
+    final frac = parts.length > 1 ? parts[1].padRight(2, '0') : '00';
+    final cents = int.parse(frac);
+    final total = whole * 100 + cents;
+    return negative ? -total : total;
+  }
+
+  static String formatBaseWithPack(
+    int baseQty, {
+    required String baseUom,
+    ProductUom? packUom,
+  }) {
+    if (packUom == null || packUom.multiplierToBase <= 1) {
+      return '$baseQty $baseUom';
+    }
+    final sign = baseQty < 0 ? '-' : '';
+    final absQty = baseQty.abs();
+    final packs = absQty ~/ packUom.multiplierToBase;
+    final rem = absQty % packUom.multiplierToBase;
+    if (packs == 0) return '$baseQty $baseUom';
+    if (rem == 0) return '$baseQty $baseUom ($sign$packs ${packUom.uomCode})';
+    return '$baseQty $baseUom ($sign$packs ${packUom.uomCode} + $rem)';
+  }
+
+  static String nodeTypeLabel(StockNodeType type) => switch (type) {
+        StockNodeType.warehouse => 'Main Warehouse',
+        StockNodeType.subWarehouse => 'Sub-Warehouse',
+        StockNodeType.location => 'Location',
+        StockNodeType.department => 'Department',
+        StockNodeType.posStation => 'POS Station',
+        StockNodeType.inTransit => 'In Transit',
+        StockNodeType.supplier => 'Supplier',
+        StockNodeType.customer => 'Customer',
+        StockNodeType.quarantine => 'Quarantine',
+        StockNodeType.adjustment => 'Adjustment',
+      };
+
+  static String transferStatusLabel(TransferStatus status) => switch (status) {
+        TransferStatus.draft => 'Draft',
+        TransferStatus.requested => 'Requested',
+        TransferStatus.dispatched => 'In Transit',
+        TransferStatus.received => 'Received',
+        TransferStatus.partiallyReceived => 'Partial / Variance',
+        TransferStatus.cancelled => 'Cancelled',
+      };
+
+  static String discrepancyTypeLabel(DiscrepancyType type) => switch (type) {
+        DiscrepancyType.negativeStock => 'Negative Stock',
+        DiscrepancyType.transferShortage => 'Transfer Shortage',
+        DiscrepancyType.transferDamage => 'Transfer Damage',
+      };
+}

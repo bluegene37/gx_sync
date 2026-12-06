@@ -42,6 +42,19 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
     return query.watch().map((rows) => rows.map(_mapTransferLine).toList());
   }
 
+  // Gene - Dec, 6, 2026: one-shot line fetch avoids allocating a temporary stream for modal dialogs
+  Future<List<StockTransferLine>> getTransferLines(
+    String orgId,
+    String transferId,
+  ) async {
+    final rows = await (select(stockTransferLinesTable)
+          ..where(
+            (t) => t.orgId.equals(orgId) & t.transferId.equals(transferId),
+          ))
+        .get();
+    return rows.map(_mapTransferLine).toList();
+  }
+
   Future<void> upsertOptimisticTransfer(
     StockTransfer transfer,
     List<StockTransferLine> lines,

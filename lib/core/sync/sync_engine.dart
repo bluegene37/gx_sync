@@ -407,11 +407,33 @@ class SyncEngine {
     }
   }
 
-  Future<void> dispose() async {
+  // Gene - Dec, 6, 2026: split synchronous stopTimers() so callers can stop periodic timers before closing subscriber stores
+  void stopTimers() {
     _disposed = true;
     _debounceTimer?.cancel();
     _periodicTimer?.cancel();
-    await _connectivitySub?.cancel();
-    await _snapshotController.close();
   }
+
+  // Gene - Dec, 6, 2026: close broadcast snapshot controller without awaiting so FakeAsync/paused listeners never deadlock dispose
+  Future<void> dispose() async {
+    stopTimers();
+    await _connectivitySub?.cancel();
+    if (!_snapshotController.isClosed) {
+      unawaited(_snapshotController.close());
+    }
+  }
+
+  // Future<void> dispose() async {
+  //   stopTimers();
+  //   await _connectivitySub?.cancel();
+  //   await _snapshotController.close();
+  // }
+
+  // Future<void> dispose() async {
+  //   _disposed = true;
+  //   _debounceTimer?.cancel();
+  //   _periodicTimer?.cancel();
+  //   await _connectivitySub?.cancel();
+  //   await _snapshotController.close();
+  // }
 }

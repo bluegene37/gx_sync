@@ -1,0 +1,807 @@
+import 'package:gx_sync/core/models/product_catalog.dart';
+import 'package:gx_sync/core/models/stock_node.dart';
+import 'package:gx_sync/core/state/workspace_session_store.dart';
+import 'package:gx_sync/ui/theme/app_theme.dart';
+import 'package:gx_sync/ui/widgets/formatters.dart';
+import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:signals_flutter/signals_flutter.dart';
+
+class CatalogSetupScreen extends StatefulWidget {
+  const CatalogSetupScreen({super.key, required this.workspace});
+
+  final ActiveWorkspace workspace;
+
+  @override
+  State<CatalogSetupScreen> createState() => _CatalogSetupScreenState();
+}
+
+class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
+  int _tab = 0; // 0 = Nodes & POS, 1 = Products & Packs
+  final _searchCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _showSnack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _openAddNodeDialog(List<StockNode> existingNodes) async {
+    var nodeType = StockNodeType.subWarehouse;
+    String? parentId = existingNodes.firstOrNull?.id;
+    var allowNegative = false;
+    // Gene - Dec, 6, 2026: use TextFormField + strings in modal dialogs so closing animations never touch disposed controllers
+    var codeText = '';
+    var nameText = '';
+
+    final physicalTypes = const [
+      StockNodeType.warehouse,
+      StockNodeType.subWarehouse,
+      StockNodeType.location,
+      StockNodeType.department,
+      StockNodeType.posStation,
+    ];
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Add Stock Node'),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Gene - Dec, 6, 2026: expand node dialog dropdowns to prevent narrow overflow
+                  DropdownButtonFormField<StockNodeType>(
+                    initialValue: nodeType,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Node Type'),
+                    items: [
+                      for (final t in physicalTypes)
+                        DropdownMenuItem(
+                          value: t,
+                          child: Text(
+                            GxFormatters.nodeTypeLabel(t),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setDialogState(() => nodeType = v);
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String?>(
+                    initialValue: parentId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Parent Node (Hierarchy)',
+                    ),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text(
+                          'None (Root Main Warehouse)',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      for (final n in existingNodes)
+                        DropdownMenuItem<String?>(
+                          value: n.id,
+                          child: Text(
+                            '${n.name} (${GxFormatters.nodeTypeLabel(n.nodeType)})',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (v) => setDialogState(() => parentId = v),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    onChanged: (v) => codeText = v,
+                    decoration: const InputDecoration(
+                      labelText: 'Code',
+                      hintText: 'e.g. SUB_WEST or BR_DOWNTOWN',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    onChanged: (v) => nameText = v,
+                    decoration: const InputDecoration(
+                      labelText: 'Display Name',
+                      hintText: 'e.g. West Sub-Warehouse',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Allow negative stock'),
+                    value: allowNegative,
+                    onChanged: (v) => setDialogState(() => allowNegative = v),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Create Node'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final code = codeText.trim();
+    final name = nameText.trim();
+
+    if (confirmed != true) return;
+    if (code.isEmpty || name.isEmpty) {
+      _showSnack('Code and Name are required.');
+      return;
+    }
+
+    try {
+      await widget.workspace.runAdminAction(
+        (admin) => admin.createStockNode(
+          orgId: widget.workspace.org.id,
+          parentId: parentId,
+          nodeType: nodeType,
+          code: code,
+          name: name,
+          allowNegativeStock: allowNegative,
+        ),
+      );
+      _showSnack('Created node "$name".');
+    } catch (err) {
+      _showSnack('Failed to create node: $err');
+    }
+  }
+
+  Future<void> _openAddPosDialog(List<StockNode> nodes) async {
+    if (nodes.isEmpty) {
+      _showSnack('Create a Location or Department node first.');
+      return;
+    }
+    var locationId = nodes.first.id;
+    var dedicatedStock = false;
+    var codeText = '';
+    var nameText = '';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Add POS Terminal'),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  DropdownButtonFormField<String>(
+                    initialValue: locationId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Location / Department',
+                    ),
+                    items: [
+                      for (final n in nodes)
+                        DropdownMenuItem(
+                          value: n.id,
+                          child: Text(
+                            '${n.name} (${GxFormatters.nodeTypeLabel(n.nodeType)})',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setDialogState(() => locationId = v);
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    key: const ValueKey('pos-code-field'),
+                    onChanged: (v) => codeText = v,
+                    decoration: const InputDecoration(
+                      labelText: 'POS Code',
+                      hintText: 'e.g. POS-04',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    key: const ValueKey('pos-name-field'),
+                    onChanged: (v) => nameText = v,
+                    decoration: const InputDecoration(
+                      labelText: 'POS Name',
+                      hintText: 'e.g. Coffee Bar Kiosk',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SwitchListTile(
+                    key: const ValueKey('pos-dedicated-switch'),
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Dedicated POS Inventory'),
+                    subtitle: Text(
+                      dedicatedStock
+                          ? 'Auto-creates a child POS Station stock node dedicated to this register.'
+                          : 'Shares the selected Location / Department stock pool.',
+                    ),
+                    value: dedicatedStock,
+                    onChanged: (v) => setDialogState(() => dedicatedStock = v),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Create POS'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final code = codeText.trim();
+    final name = nameText.trim();
+
+    if (confirmed != true) return;
+    if (code.isEmpty || name.isEmpty) {
+      _showSnack('POS Code and Name are required.');
+      return;
+    }
+
+    try {
+      await widget.workspace.runAdminAction(
+        (admin) => admin.createPosTerminal(
+          orgId: widget.workspace.org.id,
+          locationNodeId: locationId,
+          code: code,
+          name: name,
+          dedicatedStockNode: dedicatedStock,
+        ),
+      );
+      _showSnack(
+        'Created POS "$name" (${dedicatedStock ? 'Dedicated Stock' : 'Shared Pool'}).',
+      );
+    } catch (err) {
+      _showSnack('Failed to create POS: $err');
+    }
+  }
+
+  Future<void> _openAddProductDialog() async {
+    var skuText = '';
+    var nameText = '';
+    var baseUomText = 'pcs';
+    var costText = '1.00';
+    var priceText = '2.00';
+    var barcodeText = '';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Add Product SKU'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  onChanged: (v) => skuText = v,
+                  decoration: const InputDecoration(
+                    labelText: 'SKU',
+                    hintText: 'e.g. JUICE-330',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  onChanged: (v) => nameText = v,
+                  decoration: const InputDecoration(
+                    labelText: 'Product Name',
+                    hintText: 'Orange Juice 330ml',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  initialValue: baseUomText,
+                  onChanged: (v) => baseUomText = v,
+                  decoration: const InputDecoration(
+                    labelText: 'Base Unit (smallest unit)',
+                    hintText: 'pcs, g, mL',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        initialValue: costText,
+                        onChanged: (v) => costText = v,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(labelText: 'Cost'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextFormField(
+                        initialValue: priceText,
+                        onChanged: (v) => priceText = v,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration:
+                            const InputDecoration(labelText: 'Sell Price'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  onChanged: (v) => barcodeText = v,
+                  decoration: const InputDecoration(
+                    labelText: 'Base Unit Barcode (optional)',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Create Product'),
+          ),
+        ],
+      ),
+    );
+
+    final sku = skuText.trim();
+    final name = nameText.trim();
+    final baseUom = baseUomText.trim();
+    final costMinor = GxFormatters.parseMinor(costText) ?? 0;
+    final priceMinor = GxFormatters.parseMinor(priceText) ?? 0;
+    final barcode = barcodeText.trim();
+
+    if (confirmed != true) return;
+    if (sku.isEmpty || name.isEmpty) {
+      _showSnack('SKU and Name are required.');
+      return;
+    }
+
+    try {
+      await widget.workspace.runAdminAction(
+        (admin) => admin.createProductWithBaseUom(
+          orgId: widget.workspace.org.id,
+          sku: sku,
+          name: name,
+          baseUom: baseUom,
+          costMinor: costMinor,
+          priceMinor: priceMinor,
+          barcode: barcode.isEmpty ? null : barcode,
+        ),
+      );
+      _showSnack('Created product "$name".');
+    } catch (err) {
+      _showSnack('Failed to create product: $err');
+    }
+  }
+
+  Future<void> _openAddUomDialog(Product product) async {
+    var codeText = '';
+    var nameText = '';
+    var multText = '24';
+    var priceText = '';
+    var barcodeText = '';
+    var defaultReceive = true;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text('Add Pack / UOM for ${product.name}'),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    onChanged: (v) => codeText = v,
+                    decoration: const InputDecoration(
+                      labelText: 'UOM Code',
+                      hintText: 'e.g. case24, pack6',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    onChanged: (v) => nameText = v,
+                    decoration: const InputDecoration(
+                      labelText: 'Display Name',
+                      hintText: 'Case of 24',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    initialValue: multText,
+                    onChanged: (v) => multText = v,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: 'Base Units per Pack (${product.baseUom})',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    onChanged: (v) => priceText = v,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: 'Pack Sell Price (optional)',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    onChanged: (v) => barcodeText = v,
+                    decoration: const InputDecoration(
+                      labelText: 'Pack Barcode (optional)',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Default receiving UOM'),
+                    value: defaultReceive,
+                    onChanged: (v) =>
+                        setDialogState(() => defaultReceive = v),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Add Pack UOM'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final code = codeText.trim();
+    final name = nameText.trim();
+    final mult = int.tryParse(multText.trim()) ?? 0;
+    final sellPrice = GxFormatters.parseMinor(priceText);
+    final barcode = barcodeText.trim();
+
+    if (confirmed != true) return;
+    if (code.isEmpty || name.isEmpty || mult <= 0) {
+      _showSnack('Code, Name, and a positive multiplier are required.');
+      return;
+    }
+
+    try {
+      await widget.workspace.runAdminAction(
+        (admin) => admin.addProductUom(
+          orgId: widget.workspace.org.id,
+          productId: product.id,
+          uomCode: code,
+          name: name,
+          multiplierToBase: mult,
+          sellPriceMinor: sellPrice,
+          isDefaultReceive: defaultReceive,
+          barcode: barcode.isEmpty ? null : barcode,
+        ),
+      );
+      _showSnack('Added $code (x$mult) to ${product.name}.');
+    } catch (err) {
+      _showSnack('Failed to add UOM: $err');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final statusColors = GxStatusColors.of(context);
+    final ws = widget.workspace;
+
+    return SignalBuilder(
+      builder: (context) {
+        final nodes = ws.nodeTreeStore.physicalNodes.value;
+        final terminals = ws.nodeTreeStore.terminals.value;
+        final products = ws.catalogStore.filteredProducts.value;
+        final nodeById = {for (final n in nodes) n.id: n};
+
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 960),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: [
+                      SegmentedButton<int>(
+                        segments: const [
+                          ButtonSegment(
+                            value: 0,
+                            label: Text('Nodes & POS'),
+                            icon: Icon(Icons.account_tree_outlined, size: 16),
+                          ),
+                          ButtonSegment(
+                            value: 1,
+                            label: Text('Products & Packs'),
+                            icon: Icon(Icons.category_outlined, size: 16),
+                          ),
+                        ],
+                        selected: {_tab},
+                        onSelectionChanged: (sel) =>
+                            setState(() => _tab = sel.first),
+                      ),
+                      if (_tab == 0)
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: () => _openAddNodeDialog(nodes),
+                              icon: const Icon(Icons.add_business_outlined, size: 16),
+                              label: const Text('Add Node'),
+                            ),
+                            FilledButton.icon(
+                              onPressed: () => _openAddPosDialog(nodes),
+                              icon: const Icon(Icons.point_of_sale_outlined, size: 16),
+                              label: const Text('Add POS'),
+                            ),
+                          ],
+                        )
+                      else
+                        FilledButton.icon(
+                          onPressed: _openAddProductDialog,
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('Add Product'),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  if (_tab == 0) ...[
+                    NeumorphicSurface(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Physical Stock Nodes (${nodes.length})',
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 12),
+                          for (final n in nodes)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: NeumorphicSurface(
+                                recessed: true,
+                                borderRadius: AppTheme.controlRadius,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 10,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            '${n.name} (${n.code})',
+                                            style: theme.textTheme.bodyMedium
+                                                ?.copyWith(
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                          Text(
+                                            n.parentId == null
+                                                ? 'Root node'
+                                                : 'Parent: ${nodeById[n.parentId]?.name ?? n.parentId}',
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    GxStatusBadge(
+                                      label: GxFormatters.nodeTypeLabel(
+                                        n.nodeType,
+                                      ),
+                                      color: scheme.primary,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    NeumorphicSurface(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'POS Terminals (${terminals.length})',
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 12),
+                          for (final pos in terminals)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: NeumorphicSurface(
+                                recessed: true,
+                                borderRadius: AppTheme.controlRadius,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 10,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            '${pos.code} · ${pos.name}',
+                                            style: theme.textTheme.bodyMedium
+                                                ?.copyWith(
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                          Text(
+                                            'Location: ${nodeById[pos.locationNodeId]?.name ?? pos.locationNodeId} · Deducts from: ${nodeById[pos.stockNodeId]?.name ?? pos.stockNodeId}',
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    GxStatusBadge(
+                                      label: pos.usesSharedPool
+                                          ? 'Shared Pool'
+                                          : 'Dedicated Stock',
+                                      color: pos.usesSharedPool
+                                          ? scheme.primary
+                                          : statusColors.warning,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ] else ...[
+                    TextField(
+                      controller: _searchCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Search SKU or Product Name',
+                        prefixIcon: Icon(Icons.search, size: 18),
+                      ),
+                      onChanged: (v) => ws.catalogStore.searchQuery.value = v,
+                    ),
+                    const SizedBox(height: 14),
+                    for (final prod in products)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: NeumorphicSurface(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          prod.name,
+                                          style: theme.textTheme.titleMedium,
+                                        ),
+                                        Text(
+                                          '${prod.sku} · Base: ${prod.baseUom} · Cost ${GxFormatters.formatMinor(prod.costMinor)} · Sell ${GxFormatters.formatMinor(prod.priceMinor)}',
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  OutlinedButton(
+                                    onPressed: () => _openAddUomDialog(prod),
+                                    child: const Text('+ Pack UOM'),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              StreamBuilder<List<ProductUom>>(
+                                stream: ws.catalogRepository
+                                    .watchUomsForProduct(ws.org.id, prod.id),
+                                builder: (context, snap) {
+                                  final uoms = snap.data ?? const [];
+                                  if (uoms.isEmpty) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    children: [
+                                      for (final u in uoms)
+                                        GxStatusBadge(
+                                          label:
+                                              '${u.uomCode} (x${u.multiplierToBase})${u.sellPriceMinor != null ? ' · ${GxFormatters.formatMinor(u.sellPriceMinor!)}' : ''}',
+                                          color: u.isDefaultReceive
+                                              ? statusColors.synced
+                                              : scheme.primary,
+                                        ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

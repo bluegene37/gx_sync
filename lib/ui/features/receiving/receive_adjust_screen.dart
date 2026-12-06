@@ -1,0 +1,530 @@
+import 'package:collection/collection.dart';
+import 'package:gx_sync/core/models/product_catalog.dart';
+import 'package:gx_sync/core/models/stock_node.dart';
+import 'package:gx_sync/core/repositories/inventory_repository.dart';
+import 'package:gx_sync/core/state/workspace_session_store.dart';
+import 'package:gx_sync/ui/theme/app_theme.dart';
+import 'package:gx_sync/ui/widgets/formatters.dart';
+import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:signals_flutter/signals_flutter.dart';
+
+class ReceiveAdjustScreen extends StatefulWidget {
+  const ReceiveAdjustScreen({super.key, required this.workspace});
+
+  final ActiveWorkspace workspace;
+
+  @override
+  State<ReceiveAdjustScreen> createState() => _ReceiveAdjustScreenState();
+}
+
+class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
+  int _tab = 0; // 0 = Inbound Receive, 1 = Stocktake / Adjustment
+
+  String? _targetNodeId;
+  String? _selectedProductId;
+  String? _selectedUomId;
+
+  final _barcodeCtrl = TextEditingController();
+  final _qtyCtrl = TextEditingController(text: '1');
+  final _countedCtrl = TextEditingController();
+  final _noteCtrl = TextEditingController();
+  bool _submitting = false;
+
+  @override
+  void dispose() {
+    _barcodeCtrl.dispose();
+    _qtyCtrl.dispose();
+    _countedCtrl.dispose();
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _lookupBarcode() async {
+    final code = _barcodeCtrl.text.trim();
+    if (code.isEmpty) return;
+    final found = await widget.workspace.catalogStore.resolveBarcode(code);
+    if (!mounted) return;
+    if (found == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No SKU/UOM found for barcode "$code".')),
+      );
+      return;
+    }
+    setState(() {
+      _selectedProductId = found.product.id;
+      _selectedUomId = found.uom.id;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Matched ${found.product.name} (${found.uom.uomCode} x${found.uom.multiplierToBase})',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _submitReceive(
+    String nodeId,
+    String productId,
+    ProductUom? uom,
+  ) async {
+    final inputQty = int.tryParse(_qtyCtrl.text.trim());
+    if (inputQty == null || inputQty <= 0) {
+      _showSnack('Enter a positive whole quantity.');
+      return;
+    }
+
+    setState(() => _submitting = true);
+    try {
+      await widget.workspace.inventoryRepository.receiveStock(
+        orgId: widget.workspace.org.id,
+        targetNodeId: nodeId,
+        deviceId: widget.workspace.deviceId,
+        lines: [
+          MovementLineInput(
+            productId: productId,
+            uomId: uom?.id,
+            inputQty: inputQty,
+          ),
+        ],
+      );
+      final addedBase = inputQty * (uom?.multiplierToBase ?? 1);
+      _showSnack('Received +$addedBase base units cleanly.');
+      _qtyCtrl.text = '1';
+    } on OfflineModeDisabledException catch (e) {
+      _showSnack(e.message);
+    } on RemoteWriteRejectedException catch (e) {
+      _showSnack('Rejected by server: ${e.message}');
+    } catch (e) {
+      _showSnack('Receive failed: $e');
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _submitAdjustment(
+    String nodeId,
+    String productId,
+    int currentEffective,
+  ) async {
+    final counted = int.tryParse(_countedCtrl.text.trim());
+    if (counted == null || counted < 0) {
+      _showSnack('Enter a valid non-negative counted quantity.');
+      return;
+    }
+    final delta = counted - currentEffective;
+    if (delta == 0) {
+      _showSnack('Counted quantity matches current balance (0 variance).');
+      return;
+    }
+
+    setState(() => _submitting = true);
+    try {
+      await widget.workspace.inventoryRepository.adjustStock(
+        orgId: widget.workspace.org.id,
+        targetNodeId: nodeId,
+        productId: productId,
+        deltaBase: delta,
+        deviceId: widget.workspace.deviceId,
+        note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
+      );
+      _showSnack(
+        'Posted stocktake adjustment (${delta > 0 ? '+' : ''}$delta base units).',
+      );
+      _countedCtrl.clear();
+      _noteCtrl.clear();
+    } on OfflineModeDisabledException catch (e) {
+      _showSnack(e.message);
+    } on RemoteWriteRejectedException catch (e) {
+      _showSnack('Rejected by server: ${e.message}');
+    } catch (e) {
+      _showSnack('Adjustment failed: $e');
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  void _showSnack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final statusColors = GxStatusColors.of(context);
+    final ws = widget.workspace;
+
+    return SignalBuilder(
+      builder: (context) {
+        final nodes = ws.nodeTreeStore.physicalNodes.value;
+        final products = ws.catalogStore.products.value;
+        final allBalances = ws.inventoryStore.allBalances.value;
+
+        final nodeId = nodes.any((n) => n.id == _targetNodeId)
+            ? _targetNodeId
+            : (ws.nodeTreeStore.selectedNodeId.value ?? nodes.firstOrNull?.id);
+        final productId = products.any((p) => p.id == _selectedProductId)
+            ? _selectedProductId
+            : products.firstOrNull?.id;
+        final selectedProduct =
+            products.firstWhereOrNull((p) => p.id == productId);
+
+        final currentBal = (nodeId != null && productId != null)
+            ? (allBalances
+                    .firstWhereOrNull(
+                      (b) => b.nodeId == nodeId && b.productId == productId,
+                    )
+                    ?.effectiveOnHandBase ??
+                0)
+            : 0;
+
+        return Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 740),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  NeumorphicSurface(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 12,
+                          runSpacing: 12,
+                          children: [
+                            Text(
+                              _tab == 0
+                                  ? 'Inbound Receiving (Supplier -> Node)'
+                                  : 'Stocktake & Inventory Adjustment',
+                              style: theme.textTheme.titleMedium,
+                            ),
+                            SegmentedButton<int>(
+                              segments: const [
+                                ButtonSegment(
+                                  value: 0,
+                                  label: Text('Receive'),
+                                  icon: Icon(Icons.download_outlined, size: 16),
+                                ),
+                                ButtonSegment(
+                                  value: 1,
+                                  label: Text('Adjust'),
+                                  icon: Icon(Icons.fact_check_outlined, size: 16),
+                                ),
+                              ],
+                              selected: {_tab},
+                              onSelectionChanged: (sel) =>
+                                  setState(() => _tab = sel.first),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 18),
+                        if (nodes.isEmpty || products.isEmpty)
+                          Text(
+                            'Add at least one Stock Node and Product in Catalog & Setup first.',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          )
+                        else ...[
+                          if (_tab == 0) ...[
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _barcodeCtrl,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Quick Barcode Lookup (optional)',
+                                      hintText: 'e.g. 480000100024 for Case of 24',
+                                      prefixIcon: Icon(
+                                        Icons.qr_code_scanner_outlined,
+                                        size: 18,
+                                      ),
+                                    ),
+                                    onSubmitted: (_) => _lookupBarcode(),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                FilledButton(
+                                  onPressed: _lookupBarcode,
+                                  child: const Text('Lookup'),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 14),
+                          ],
+                          // Gene - Dec, 6, 2026: set isExpanded and ellipsis on dropdowns so long names never overflow on mobile
+                          DropdownButtonFormField<String>(
+                            initialValue: nodeId,
+                            isExpanded: true,
+                            decoration: InputDecoration(
+                              labelText: _tab == 0
+                                  ? 'Destination Stock Node'
+                                  : 'Target Stock Node',
+                            ),
+                            items: [
+                              for (final StockNode n in nodes)
+                                DropdownMenuItem(
+                                  value: n.id,
+                                  child: Text(
+                                    '${n.name} (${GxFormatters.nodeTypeLabel(n.nodeType)})',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                            ],
+                            onChanged: (v) => setState(() => _targetNodeId = v),
+                          ),
+                          const SizedBox(height: 14),
+                          DropdownButtonFormField<String>(
+                            initialValue: productId,
+                            isExpanded: true,
+                            decoration: const InputDecoration(
+                              labelText: 'Product / SKU',
+                            ),
+                            items: [
+                              for (final p in products)
+                                DropdownMenuItem(
+                                  value: p.id,
+                                  child: Text(
+                                    '${p.name} (${p.sku})',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                            ],
+                            onChanged: (v) => setState(() {
+                              _selectedProductId = v;
+                              _selectedUomId = null;
+                            }),
+                          ),
+                          const SizedBox(height: 14),
+                          if (_tab == 0 && productId != null && nodeId != null)
+                            StreamBuilder<List<ProductUom>>(
+                              stream: ws.catalogRepository.watchUomsForProduct(
+                                ws.org.id,
+                                productId,
+                              ),
+                              builder: (context, snapshot) {
+                                final uoms = snapshot.data ?? const [];
+                                final activeUom = uoms.firstWhereOrNull(
+                                      (u) => u.id == _selectedUomId,
+                                    ) ??
+                                    uoms.firstWhereOrNull(
+                                      (u) => u.isDefaultReceive,
+                                    ) ??
+                                    uoms.firstOrNull;
+                                final qty =
+                                    int.tryParse(_qtyCtrl.text.trim()) ?? 0;
+                                final baseUnits =
+                                    qty * (activeUom?.multiplierToBase ?? 1);
+
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (uoms.isNotEmpty) ...[
+                                      DropdownButtonFormField<String>(
+                                        initialValue: activeUom?.id,
+                                        isExpanded: true,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Unit / Pack (UOM)',
+                                        ),
+                                        items: [
+                                          for (final u in uoms)
+                                            DropdownMenuItem(
+                                              value: u.id,
+                                              child: Text(
+                                                '${u.name} (${u.uomCode} x${u.multiplierToBase})',
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                        ],
+                                        onChanged: (v) => setState(
+                                          () => _selectedUomId = v,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 14),
+                                    ],
+                                    TextField(
+                                      controller: _qtyCtrl,
+                                      keyboardType: TextInputType.number,
+                                      decoration: InputDecoration(
+                                        labelText:
+                                            'Quantity (${activeUom?.uomCode ?? selectedProduct?.baseUom ?? 'pcs'})',
+                                      ),
+                                      onChanged: (_) => setState(() {}),
+                                    ),
+                                    const SizedBox(height: 14),
+                                    NeumorphicSurface(
+                                      recessed: true,
+                                      borderRadius: AppTheme.controlRadius,
+                                      padding: const EdgeInsets.all(12),
+                                      // Gene - Dec, 6, 2026: use Wrap instead of Row so narrow mobile viewports wrap cleanly
+                                      child: Wrap(
+                                        alignment: WrapAlignment.spaceBetween,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        spacing: 8,
+                                        runSpacing: 4,
+                                        children: [
+                                          Text(
+                                            'Ledger Posting Preview',
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                          ),
+                                          Text(
+                                            '+$baseUnits ${selectedProduct?.baseUom ?? 'pcs'} (current: $currentBal)',
+                                            style: theme.textTheme.titleSmall
+                                                ?.copyWith(
+                                              color: statusColors.synced,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(height: 16),
+                                    FilledButton.icon(
+                                      onPressed: _submitting
+                                          ? null
+                                          : () => _submitReceive(
+                                                nodeId,
+                                                productId,
+                                                activeUom,
+                                              ),
+                                      icon: const Icon(Icons.check_rounded),
+                                      label: Text(
+                                        _submitting
+                                            ? 'Posting...'
+                                            : 'Post Inbound Receipt',
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            )
+                          else if (_tab == 1 &&
+                              productId != null &&
+                              nodeId != null) ...[
+                            NeumorphicSurface(
+                              recessed: true,
+                              borderRadius: AppTheme.controlRadius,
+                              padding: const EdgeInsets.all(12),
+                              child: Wrap(
+                                alignment: WrapAlignment.spaceBetween,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 8,
+                                runSpacing: 4,
+                                children: [
+                                  const Text('Current Effective On-Hand'),
+                                  Text(
+                                    '$currentBal ${selectedProduct?.baseUom ?? 'pcs'}',
+                                    style: theme.textTheme.titleMedium?.copyWith(
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            TextField(
+                              controller: _countedCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: InputDecoration(
+                                labelText:
+                                    'Physical Counted Qty (${selectedProduct?.baseUom ?? 'pcs'})',
+                                hintText: 'Enter exact counted base units',
+                              ),
+                              onChanged: (_) => setState(() {}),
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: _noteCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'Reason / Stocktake Note',
+                                hintText: 'Cycle count reconciliation',
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Builder(
+                              builder: (context) {
+                                final counted =
+                                    int.tryParse(_countedCtrl.text.trim());
+                                final variance = counted == null
+                                    ? null
+                                    : counted - currentBal;
+                                return NeumorphicSurface(
+                                  recessed: true,
+                                  borderRadius: AppTheme.controlRadius,
+                                  padding: const EdgeInsets.all(12),
+                                  child: Wrap(
+                                    alignment: WrapAlignment.spaceBetween,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    spacing: 8,
+                                    runSpacing: 4,
+                                    children: [
+                                      const Text('Computed Variance Delta'),
+                                      Text(
+                                        variance == null
+                                            ? '-'
+                                            : '${variance > 0 ? '+' : ''}$variance ${selectedProduct?.baseUom ?? 'pcs'}',
+                                        style: theme.textTheme.titleSmall
+                                            ?.copyWith(
+                                          color: variance == null ||
+                                                  variance == 0
+                                              ? scheme.onSurfaceVariant
+                                              : (variance > 0
+                                                  ? statusColors.synced
+                                                  : statusColors.critical),
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                            const SizedBox(height: 16),
+                            FilledButton.icon(
+                              onPressed: _submitting
+                                  ? null
+                                  : () => _submitAdjustment(
+                                        nodeId,
+                                        productId,
+                                        currentBal,
+                                      ),
+                              icon: const Icon(Icons.fact_check_outlined),
+                              label: Text(
+                                _submitting
+                                    ? 'Posting...'
+                                    : 'Post Stocktake Adjustment',
+                              ),
+                            ),
+                          ],
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
