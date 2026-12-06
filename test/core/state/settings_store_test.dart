@@ -11,6 +11,7 @@ import 'package:gx_sync/core/services/connectivity_service.dart';
 import 'package:gx_sync/core/services/supabase_sync_service.dart';
 import 'package:gx_sync/core/state/settings_store.dart';
 import 'package:gx_sync/core/sync/sync_engine.dart';
+import 'package:material_ui/material_ui.dart';
 
 class _ToggleConnectivity implements ConnectivityMonitor {
   _ToggleConnectivity(this._online);
@@ -305,5 +306,19 @@ void main() {
     expect(settingsStore.offlineModeEnabled.value, isFalse);
     expect(await db.syncOutboxDao.countPending(orgId: orgId), 0);
     expect(remote.pushCalls, 1);
+  });
+
+  // Gene - Dec, 6, 2026: verify ThemeMode persists cleanly across SettingsDao and SettingsStore
+  test('themeMode defaults to system and persists light/dark changes', () async {
+    expect(settingsStore.themeMode.value, ThemeMode.system);
+    expect(await db.settingsDao.getThemeModeName(), 'system');
+
+    await settingsStore.setThemeMode(ThemeMode.dark);
+    expect(settingsStore.themeMode.value, ThemeMode.dark);
+    expect(await db.settingsDao.getThemeModeName(), 'dark');
+
+    await settingsStore.setThemeMode(ThemeMode.light);
+    expect(settingsStore.themeMode.value, ThemeMode.light);
+    expect(await db.settingsDao.getThemeModeName(), 'light');
   });
 }

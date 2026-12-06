@@ -37,6 +37,11 @@ void main() {
     );
     expect(await db.settingsDao.getOfflineModeEnabled(), isTrue);
 
+    // Gene - Dec, 6, 2026: verify Neumorphic ThemeMode switch persists Dark mode
+    await tester.tap(find.text('Dark'));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(await db.settingsDao.getThemeModeName(), 'dark');
+
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 100));
     await db.close();

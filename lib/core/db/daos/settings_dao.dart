@@ -10,6 +10,8 @@ class SettingsDao extends DatabaseAccessor<AppDatabase>
   SettingsDao(super.db);
 
   static const offlineModeKey = 'offline_mode_enabled';
+  // Gene - Dec, 6, 2026: store per-device theme preference (system, light, dark) in app_settings
+  static const themeModeKey = 'theme_mode';
 
   Future<bool> getOfflineModeEnabled() async {
     final row = await (select(appSettingsTable)
@@ -29,6 +31,29 @@ class SettingsDao extends DatabaseAccessor<AppDatabase>
       AppSettingsTableCompanion(
         key: const Value(offlineModeKey),
         value: Value(enabled ? 'true' : 'false'),
+        updatedAt: Value((now ?? DateTime.now()).toUtc()),
+      ),
+    );
+  }
+
+  Future<String> getThemeModeName() async {
+    final row = await (select(appSettingsTable)
+          ..where((t) => t.key.equals(themeModeKey)))
+        .getSingleOrNull();
+    return row?.value ?? 'system';
+  }
+
+  Stream<String> watchThemeModeName() {
+    final query = select(appSettingsTable)
+      ..where((t) => t.key.equals(themeModeKey));
+    return query.watchSingleOrNull().map((row) => row?.value ?? 'system');
+  }
+
+  Future<void> setThemeModeName(String modeName, {DateTime? now}) async {
+    await into(appSettingsTable).insertOnConflictUpdate(
+      AppSettingsTableCompanion(
+        key: const Value(themeModeKey),
+        value: Value(modeName),
         updatedAt: Value((now ?? DateTime.now()).toUtc()),
       ),
     );

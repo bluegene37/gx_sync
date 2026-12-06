@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:gx_sync/core/db/app_database.dart';
 import 'package:gx_sync/core/sync/sync_engine.dart';
+// Gene - Dec, 6, 2026: expose persisted ThemeMode signal alongside Offline Mode
+import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 class PendingSyncEventsException implements Exception {
@@ -16,7 +18,7 @@ class PendingSyncEventsException implements Exception {
 
 /// Manages per-device settings backed by Drift and exposed as Signals.
 class SettingsStore {
-  // Gene - Dec, 6, 2026: use Dart 3.14 private named initializing formals
+  // Gene - Dec, 6, 2026: subscribe to themeMode alongside offlineModeEnabled
   SettingsStore({
     required this._db,
     this._orgId,
@@ -25,11 +27,30 @@ class SettingsStore {
     offlineModeEnabled = signal<bool>(false);
     isUpdatingOfflineMode = signal<bool>(false);
     lastSettingsError = signal<String?>(null);
+    themeMode = signal<ThemeMode>(ThemeMode.system);
 
     _offlineSub = _db.settingsDao.watchOfflineModeEnabled().listen((enabled) {
       offlineModeEnabled.value = enabled;
     });
+    _themeSub = _db.settingsDao.watchThemeModeName().listen((name) {
+      themeMode.value = _parseThemeMode(name);
+    });
   }
+
+  // // Gene - Dec, 6, 2026: use Dart 3.14 private named initializing formals
+  // SettingsStore({
+  //   required this._db,
+  //   this._orgId,
+  //   this._syncEngine,
+  // }) {
+  //   offlineModeEnabled = signal<bool>(false);
+  //   isUpdatingOfflineMode = signal<bool>(false);
+  //   lastSettingsError = signal<String?>(null);
+  //
+  //   _offlineSub = _db.settingsDao.watchOfflineModeEnabled().listen((enabled) {
+  //     offlineModeEnabled.value = enabled;
+  //   });
+  // }
 
   // SettingsStore({
   //   required AppDatabase db,
@@ -54,8 +75,22 @@ class SettingsStore {
   late final Signal<bool> offlineModeEnabled;
   late final Signal<bool> isUpdatingOfflineMode;
   late final Signal<String?> lastSettingsError;
+  // Gene - Dec, 6, 2026: reactive ThemeMode signal
+  late final Signal<ThemeMode> themeMode;
 
   StreamSubscription<bool>? _offlineSub;
+  StreamSubscription<String>? _themeSub;
+
+  static ThemeMode _parseThemeMode(String name) => switch (name) {
+        'light' => ThemeMode.light,
+        'dark' => ThemeMode.dark,
+        _ => ThemeMode.system,
+      };
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    await _db.settingsDao.setThemeModeName(mode.name);
+    themeMode.value = mode;
+  }
 
   /// Toggles Offline Mode for this device.
   /// When turning it off, any pending outbox events are flushed first so none get stranded.
@@ -90,5 +125,7 @@ class SettingsStore {
 
   Future<void> dispose() async {
     await _offlineSub?.cancel();
+    // Gene - Dec, 6, 2026: cancel theme stream subscription on dispose
+    await _themeSub?.cancel();
   }
 }

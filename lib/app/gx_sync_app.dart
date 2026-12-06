@@ -1,6 +1,8 @@
 import 'package:gx_sync/core/db/app_database.dart';
-// Gene - Dec, 6, 2026: wire SettingsStore so users can toggle Offline Mode in the UI
+// Gene - Dec, 6, 2026: wire SettingsStore and Neumorphic theme widgets
 import 'package:gx_sync/core/state/settings_store.dart';
+import 'package:gx_sync/ui/theme/app_theme.dart';
+import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -111,111 +113,254 @@ class _GxSyncAppState extends State<GxSyncApp> {
     super.dispose();
   }
 
+  // Gene - Dec, 6, 2026: apply Neumorphic light/dark themes from batterie palette and add theme selector
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'gx_sync',
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.blueGrey),
-      ),
-      home: Scaffold(
-        appBar: AppBar(title: const Text('gx_sync Core')),
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            // Gene - Dec, 6, 2026: show Device Settings Offline Mode switch alongside status
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
-              child: SignalBuilder(
-                builder: (context) {
-                  final ready = _dbReady.value;
-                  final offlineOn = _settingsStore.offlineModeEnabled.value;
-                  final updating = _settingsStore.isUpdatingOfflineMode.value;
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        ready ? Icons.check_circle_outline : Icons.sync,
-                        size: 48,
+    return SignalBuilder(
+      builder: (context) {
+        final mode = _settingsStore.themeMode.value;
+        return MaterialApp(
+          title: 'gx_sync',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.lightTheme,
+          darkTheme: AppTheme.darkTheme,
+          themeMode: mode,
+          home: Builder(
+            builder: (context) {
+              final theme = Theme.of(context);
+              final scheme = theme.colorScheme;
+              final statusColors = GxStatusColors.of(context);
+
+              return Scaffold(
+                appBar: AppBar(title: const Text('gx_sync Core')),
+                body: Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(24),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 480),
+                      child: SignalBuilder(
+                        builder: (context) {
+                          final ready = _dbReady.value;
+                          final offlineOn =
+                              _settingsStore.offlineModeEnabled.value;
+                          final updating =
+                              _settingsStore.isUpdatingOfflineMode.value;
+
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              NeumorphicSurface(
+                                padding: const EdgeInsets.all(20),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Icon(
+                                          ready
+                                              ? Icons.check_circle_outline
+                                              : Icons.sync,
+                                          size: 28,
+                                          color: ready
+                                              ? statusColors.synced
+                                              : scheme.primary,
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Text(
+                                            'gx_sync Phase 1 - Inventory & Sync Core',
+                                            style: theme.textTheme.titleMedium,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: [
+                                        GxStatusBadge(
+                                          label: ready
+                                              ? 'Drift DB Ready'
+                                              : 'Starting DB',
+                                          color: ready
+                                              ? statusColors.synced
+                                              : statusColors.warning,
+                                        ),
+                                        GxStatusBadge(
+                                          label: offlineOn
+                                              ? 'Offline Mode ON'
+                                              : 'Online-Only',
+                                          color: offlineOn
+                                              ? statusColors.warning
+                                              : scheme.primary,
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 14),
+                                    NeumorphicSurface(
+                                      recessed: true,
+                                      borderRadius: AppTheme.controlRadius,
+                                      padding: const EdgeInsets.all(12),
+                                      child: Text(
+                                        _statusText.value,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 18),
+                              NeumorphicSurface(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 14,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Device Settings',
+                                      style:
+                                          theme.textTheme.titleSmall?.copyWith(
+                                        color: scheme.onSurfaceVariant,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    SwitchListTile(
+                                      contentPadding: EdgeInsets.zero,
+                                      title: const Text('Offline Mode'),
+                                      subtitle: Text(
+                                        offlineOn
+                                            ? 'Enabled: sales and transfers queue locally in Drift and sync on reconnect.'
+                                            : 'Off (Online-Only): requires internet and writes directly to Supabase.',
+                                      ),
+                                      value: offlineOn,
+                                      onChanged:
+                                          updating ? null : _toggleOfflineMode,
+                                    ),
+                                    const Divider(height: 20),
+                                    Text(
+                                      'Theme',
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    SegmentedButton<ThemeMode>(
+                                      segments: const [
+                                        ButtonSegment(
+                                          value: ThemeMode.system,
+                                          label: Text('System'),
+                                          icon: Icon(
+                                            Icons.brightness_auto_outlined,
+                                            size: 16,
+                                          ),
+                                        ),
+                                        ButtonSegment(
+                                          value: ThemeMode.light,
+                                          label: Text('Light'),
+                                          icon: Icon(
+                                            Icons.light_mode_outlined,
+                                            size: 16,
+                                          ),
+                                        ),
+                                        ButtonSegment(
+                                          value: ThemeMode.dark,
+                                          label: Text('Dark'),
+                                          icon: Icon(
+                                            Icons.dark_mode_outlined,
+                                            size: 16,
+                                          ),
+                                        ),
+                                      ],
+                                      selected: {mode},
+                                      onSelectionChanged: (selection) {
+                                        _settingsStore
+                                            .setThemeMode(selection.first);
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          );
+                        },
                       ),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'gx_sync Phase 1 - Inventory & Sync Core',
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        _statusText.value,
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 20),
-                      Card(
-                        child: SwitchListTile(
-                          title: const Text('Offline Mode'),
-                          subtitle: Text(
-                            offlineOn
-                                ? 'Enabled: sales and transfers queue locally in Drift and sync on reconnect.'
-                                : 'Off (Online-Only): requires internet and writes directly to Supabase.',
-                          ),
-                          value: offlineOn,
-                          onChanged: updating ? null : _toggleOfflineMode,
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
-            // // Gene - Dec, 6, 2026: use SignalBuilder instead of deprecated Watch in signals_flutter 7.1
-            // child: SignalBuilder(
-            //   builder: (context) {
-            //     final ready = _dbReady.value;
-            //     return Column(
-            //       mainAxisSize: MainAxisSize.min,
-            //       children: [
-            //         Icon(
-            //           ready ? Icons.check_circle_outline : Icons.sync,
-            //           size: 48,
-            //         ),
-            //         const SizedBox(height: 12),
-            //         const Text(
-            //           'gx_sync Phase 1 - Offline Inventory & Sync Core',
-            //           textAlign: TextAlign.center,
-            //         ),
-            //         const SizedBox(height: 8),
-            //         Text(
-            //           _statusText.value,
-            //           textAlign: TextAlign.center,
-            //         ),
-            //       ],
-            //     );
-            //   },
-            // ),
-            // child: Watch((context) {
-            //   final ready = _dbReady.value;
-            //   return Column(
-            //     mainAxisSize: MainAxisSize.min,
-            //     children: [
-            //       Icon(
-            //         ready ? Icons.check_circle_outline : Icons.sync,
-            //         size: 48,
-            //       ),
-            //       const SizedBox(height: 12),
-            //       const Text(
-            //         'gx_sync Phase 1 — Offline Inventory & Sync Core',
-            //         textAlign: TextAlign.center,
-            //       ),
-            //       const SizedBox(height: 8),
-            //       Text(
-            //         _statusText.value,
-            //         textAlign: TextAlign.center,
-            //       ),
-            //     ],
-            //   );
-            // }),
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
-        ),
-      ),
+        );
+      },
     );
   }
+
+  // @override
+  // Widget build(BuildContext context) {
+  //   return MaterialApp(
+  //     title: 'gx_sync',
+  //     theme: ThemeData(
+  //       colorScheme: ColorScheme.fromSeed(seedColor: Colors.blueGrey),
+  //     ),
+  //     home: Scaffold(
+  //       appBar: AppBar(title: const Text('gx_sync Core')),
+  //       body: Center(
+  //         child: Padding(
+  //           padding: const EdgeInsets.all(24),
+  //           child: ConstrainedBox(
+  //             constraints: const BoxConstraints(maxWidth: 460),
+  //             child: SignalBuilder(
+  //               builder: (context) {
+  //                 final ready = _dbReady.value;
+  //                 final offlineOn = _settingsStore.offlineModeEnabled.value;
+  //                 final updating = _settingsStore.isUpdatingOfflineMode.value;
+  //                 return Column(
+  //                   mainAxisSize: MainAxisSize.min,
+  //                   children: [
+  //                     Icon(
+  //                       ready ? Icons.check_circle_outline : Icons.sync,
+  //                       size: 48,
+  //                     ),
+  //                     const SizedBox(height: 12),
+  //                     const Text(
+  //                       'gx_sync Phase 1 - Inventory & Sync Core',
+  //                       textAlign: TextAlign.center,
+  //                     ),
+  //                     const SizedBox(height: 8),
+  //                     Text(
+  //                       _statusText.value,
+  //                       textAlign: TextAlign.center,
+  //                     ),
+  //                     const SizedBox(height: 20),
+  //                     Card(
+  //                       child: SwitchListTile(
+  //                         title: const Text('Offline Mode'),
+  //                         subtitle: Text(
+  //                           offlineOn
+  //                               ? 'Enabled: sales and transfers queue locally in Drift and sync on reconnect.'
+  //                               : 'Off (Online-Only): requires internet and writes directly to Supabase.',
+  //                         ),
+  //                         value: offlineOn,
+  //                         onChanged: updating ? null : _toggleOfflineMode,
+  //                       ),
+  //                     ),
+  //                   ],
+  //                 );
+  //               },
+  //             ),
+  //           ),
+  //         ),
+  //       ),
+  //     ),
+  //   );
+  // }
 }
