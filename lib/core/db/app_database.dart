@@ -1,0 +1,85 @@
+import 'package:drift/drift.dart';
+import 'package:gx_sync/core/db/daos/catalog_dao.dart';
+import 'package:gx_sync/core/db/daos/inventory_dao.dart';
+// Gene - Dec, 6, 2026: register SettingsDao and AppSettingsTable for device settings
+import 'package:gx_sync/core/db/daos/settings_dao.dart';
+import 'package:gx_sync/core/db/daos/sync_outbox_dao.dart';
+import 'package:gx_sync/core/db/daos/transfer_dao.dart';
+import 'package:gx_sync/core/db/database_connection.dart';
+import 'package:gx_sync/core/db/tables/catalog_tables.dart';
+import 'package:gx_sync/core/db/tables/inventory_tables.dart';
+import 'package:gx_sync/core/db/tables/pos_sale_tables.dart';
+import 'package:gx_sync/core/db/tables/settings_tables.dart';
+import 'package:gx_sync/core/db/tables/stock_node_tables.dart';
+import 'package:gx_sync/core/db/tables/sync_tables.dart';
+import 'package:gx_sync/core/db/tables/transfer_tables.dart';
+
+part 'app_database.g.dart';
+
+@DriftDatabase(
+  tables: [
+    StockNodesTable,
+    PosTerminalsTable,
+    ProductsTable,
+    ProductUomsTable,
+    ProductBarcodesTable,
+    StockBalancesTable,
+    StockDiscrepanciesTable,
+    StockTransfersTable,
+    StockTransferLinesTable,
+    LocalPosSalesTable,
+    LocalPosSaleLinesTable,
+    SyncOutboxTable,
+    LocalPendingDeltasTable,
+    SyncCursorsTable,
+    // Gene - Dec, 6, 2026: store per-device offline mode flag locally in Drift
+    AppSettingsTable,
+  ],
+  daos: [
+    CatalogDao,
+    InventoryDao,
+    TransferDao,
+    SyncOutboxDao,
+    SettingsDao,
+  ],
+)
+class AppDatabase extends _$AppDatabase {
+  AppDatabase({String name = 'gx_sync'})
+      : super(openGxSyncConnection(name: name));
+
+  AppDatabase.forTesting(super.executor);
+
+  // Gene - Dec, 6, 2026: bump schema to v2 for app_settings table
+  @override
+  int get schemaVersion => 2;
+  // @override
+  // int get schemaVersion => 1;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+        onCreate: (m) async {
+          await m.createAll();
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_barcodes_org_code '
+            'ON product_barcodes (org_id, barcode)',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_pending_deltas_lookup '
+            'ON local_pending_deltas (org_id, node_id, product_id)',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_pending_deltas_idem '
+            'ON local_pending_deltas (idempotency_key)',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_outbox_queue '
+            'ON sync_outbox (org_id, status, created_at)',
+          );
+        },
+        onUpgrade: (m, from, to) async {
+          if (from < 2) {
+            await m.createTable(appSettingsTable);
+          }
+        },
+      );
+}

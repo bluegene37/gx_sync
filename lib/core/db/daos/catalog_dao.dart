@@ -1,0 +1,157 @@
+import 'package:drift/drift.dart';
+import 'package:gx_sync/core/db/app_database.dart';
+import 'package:gx_sync/core/db/tables/catalog_tables.dart';
+import 'package:gx_sync/core/db/tables/stock_node_tables.dart';
+import 'package:gx_sync/core/models/product_catalog.dart';
+import 'package:gx_sync/core/models/stock_node.dart';
+
+part 'catalog_dao.g.dart';
+
+@DriftAccessor(
+  tables: [
+    StockNodesTable,
+    PosTerminalsTable,
+    ProductsTable,
+    ProductUomsTable,
+    ProductBarcodesTable,
+  ],
+)
+class CatalogDao extends DatabaseAccessor<AppDatabase> with _$CatalogDaoMixin {
+  CatalogDao(super.db);
+
+  Stream<List<StockNode>> watchNodes(String orgId) {
+    final query = select(stockNodesTable)
+      ..where((t) => t.orgId.equals(orgId) & t.isActive.equals(true))
+      ..orderBy([(t) => OrderingTerm.asc(t.name)]);
+    return query.watch().map((rows) => rows.map(_mapNode).toList());
+  }
+
+  Future<List<StockNode>> getNodes(String orgId) async {
+    final rows = await (select(stockNodesTable)
+          ..where((t) => t.orgId.equals(orgId) & t.isActive.equals(true))
+          ..orderBy([(t) => OrderingTerm.asc(t.name)]))
+        .get();
+    return rows.map(_mapNode).toList();
+  }
+
+  Stream<List<PosTerminal>> watchTerminals(String orgId) {
+    final query = select(posTerminalsTable)
+      ..where((t) => t.orgId.equals(orgId) & t.isActive.equals(true))
+      ..orderBy([(t) => OrderingTerm.asc(t.code)]);
+    return query.watch().map((rows) => rows.map(_mapTerminal).toList());
+  }
+
+  Future<PosTerminal?> getTerminalById(String orgId, String terminalId) async {
+    final row = await (select(posTerminalsTable)
+          ..where((t) => t.orgId.equals(orgId) & t.id.equals(terminalId)))
+        .getSingleOrNull();
+    return row == null ? null : _mapTerminal(row);
+  }
+
+  Stream<List<Product>> watchProducts(String orgId) {
+    final query = select(productsTable)
+      ..where((t) => t.orgId.equals(orgId) & t.isActive.equals(true))
+      ..orderBy([(t) => OrderingTerm.asc(t.name)]);
+    return query.watch().map((rows) => rows.map(_mapProduct).toList());
+  }
+
+  Future<Product?> getProductById(String orgId, String productId) async {
+    final row = await (select(productsTable)
+          ..where((t) => t.orgId.equals(orgId) & t.id.equals(productId)))
+        .getSingleOrNull();
+    return row == null ? null : _mapProduct(row);
+  }
+
+  Stream<List<ProductUom>> watchUomsForProduct(String orgId, String productId) {
+    final query = select(productUomsTable)
+      ..where((t) => t.orgId.equals(orgId) & t.productId.equals(productId))
+      ..orderBy([(t) => OrderingTerm.asc(t.multiplierToBase)]);
+    return query.watch().map((rows) => rows.map(_mapUom).toList());
+  }
+
+  Future<ProductUom?> getUomById(String orgId, String uomId) async {
+    final row = await (select(productUomsTable)
+          ..where((t) => t.orgId.equals(orgId) & t.id.equals(uomId)))
+        .getSingleOrNull();
+    return row == null ? null : _mapUom(row);
+  }
+
+  Future<ResolvedBarcodeItem?> resolveBarcode(
+    String orgId,
+    String barcode,
+  ) async {
+    final query = select(productBarcodesTable).join([
+      innerJoin(
+        productsTable,
+        productsTable.id.equalsExp(productBarcodesTable.productId),
+      ),
+      innerJoin(
+        productUomsTable,
+        productUomsTable.id.equalsExp(productBarcodesTable.productUomId),
+      ),
+    ])
+      ..where(
+        productBarcodesTable.orgId.equals(orgId) &
+            productBarcodesTable.barcode.equals(barcode) &
+            productsTable.isActive.equals(true),
+      );
+
+    final row = await query.getSingleOrNull();
+    if (row == null) return null;
+
+    return ResolvedBarcodeItem(
+      barcode: row.readTable(productBarcodesTable).barcode,
+      product: _mapProduct(row.readTable(productsTable)),
+      uom: _mapUom(row.readTable(productUomsTable)),
+    );
+  }
+
+  StockNode _mapNode(StockNodeRow row) => StockNode(
+        id: row.id,
+        orgId: row.orgId,
+        parentId: row.parentId,
+        nodeType: StockNodeType.fromWire(row.nodeType),
+        code: row.code,
+        name: row.name,
+        isSystem: row.isSystem,
+        allowNegativeStock: row.allowNegativeStock,
+        isActive: row.isActive,
+        syncSeq: row.syncSeq,
+      );
+
+  PosTerminal _mapTerminal(PosTerminalRow row) => PosTerminal(
+        id: row.id,
+        orgId: row.orgId,
+        locationNodeId: row.locationNodeId,
+        stockNodeId: row.stockNodeId,
+        code: row.code,
+        name: row.name,
+        isActive: row.isActive,
+        syncSeq: row.syncSeq,
+      );
+
+  Product _mapProduct(ProductRow row) => Product(
+        id: row.id,
+        orgId: row.orgId,
+        sku: row.sku,
+        name: row.name,
+        baseUom: row.baseUom,
+        costMinor: row.costMinor,
+        priceMinor: row.priceMinor,
+        isActive: row.isActive,
+        syncSeq: row.syncSeq,
+      );
+
+  ProductUom _mapUom(ProductUomRow row) => ProductUom(
+        id: row.id,
+        orgId: row.orgId,
+        productId: row.productId,
+        uomCode: row.uomCode,
+        name: row.name,
+        multiplierToBase: row.multiplierToBase,
+        sellPriceMinor: row.sellPriceMinor,
+        isDefaultReceive: row.isDefaultReceive,
+        isDefaultSell: row.isDefaultSell,
+        syncSeq: row.syncSeq,
+      );
+}

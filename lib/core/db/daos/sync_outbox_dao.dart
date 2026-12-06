@@ -1,0 +1,404 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:drift/drift.dart';
+import 'package:gx_sync/core/db/app_database.dart';
+import 'package:gx_sync/core/db/tables/catalog_tables.dart';
+import 'package:gx_sync/core/db/tables/inventory_tables.dart';
+import 'package:gx_sync/core/db/tables/stock_node_tables.dart';
+import 'package:gx_sync/core/db/tables/sync_tables.dart';
+import 'package:gx_sync/core/db/tables/transfer_tables.dart';
+import 'package:gx_sync/core/models/sync_event.dart';
+
+part 'sync_outbox_dao.g.dart';
+
+@DriftAccessor(
+  tables: [
+    SyncOutboxTable,
+    LocalPendingDeltasTable,
+    SyncCursorsTable,
+    StockNodesTable,
+    PosTerminalsTable,
+    ProductsTable,
+    ProductUomsTable,
+    ProductBarcodesTable,
+    StockBalancesTable,
+    StockTransfersTable,
+    StockTransferLinesTable,
+    StockDiscrepanciesTable,
+  ],
+)
+class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
+    with _$SyncOutboxDaoMixin {
+  SyncOutboxDao(super.db);
+
+  /// Atomically enqueues an offline event, its optimistic stock deltas, and any local projection.
+  Future<void> enqueueEvent(
+    SyncEvent event, {
+    DateTime? createdAt,
+    Future<void> Function()? extraLocalWrites,
+  }) async {
+    final now = (createdAt ?? DateTime.now()).toUtc();
+    final deltas = event.toLocalDeltas();
+
+    await transaction(() async {
+      await into(syncOutboxTable).insert(
+        SyncOutboxTableCompanion.insert(
+          idempotencyKey: event.idempotencyKey,
+          orgId: event.orgId,
+          deviceId: event.deviceId,
+          eventType: event.eventType,
+          payloadJson: jsonEncode(event.toRpcJson()),
+          occurredAt: event.occurredAt.toUtc(),
+          createdAt: now,
+        ),
+      );
+
+      if (deltas.isNotEmpty) {
+        await batch((b) {
+          b.insertAll(
+            localPendingDeltasTable,
+            [
+              for (final d in deltas)
+                LocalPendingDeltasTableCompanion.insert(
+                  idempotencyKey: event.idempotencyKey,
+                  orgId: event.orgId,
+                  nodeId: d.nodeId,
+                  productId: d.productId,
+                  deltaBase: d.deltaBase,
+                ),
+            ],
+          );
+        });
+      }
+
+      if (extraLocalWrites != null) {
+        await extraLocalWrites();
+      }
+    });
+  }
+
+  Future<List<SyncOutboxRow>> fetchPendingBatch(
+    String orgId, {
+    int limit = 50,
+    required DateTime now,
+  }) {
+    final nowUtc = now.toUtc();
+    final query = select(syncOutboxTable)
+      ..where(
+        (t) =>
+            t.orgId.equals(orgId) &
+            t.status.equals('pending') &
+            (t.nextRetryAt.isNull() |
+                t.nextRetryAt.isSmallerOrEqualValue(nowUtc)),
+      )
+      ..orderBy([
+        (t) => OrderingTerm.asc(t.createdAt),
+        (t) => OrderingTerm.asc(t.idempotencyKey),
+      ])
+      ..limit(limit);
+    return query.get();
+  }
+
+  Stream<int> watchPendingCount(String orgId) {
+    final countExp = syncOutboxTable.idempotencyKey.count();
+    final query = selectOnly(syncOutboxTable)
+      ..addColumns([countExp])
+      ..where(
+        syncOutboxTable.orgId.equals(orgId) &
+            syncOutboxTable.status.equals('pending'),
+      );
+    return query.watchSingle().map((row) => row.read(countExp) ?? 0);
+  }
+
+  // Gene - Dec, 6, 2026: synchronous count check used before disabling Offline Mode
+  Future<int> countPending({String? orgId}) async {
+    final countExp = syncOutboxTable.idempotencyKey.count();
+    final query = selectOnly(syncOutboxTable)..addColumns([countExp]);
+    if (orgId != null) {
+      query.where(
+        syncOutboxTable.orgId.equals(orgId) &
+            syncOutboxTable.status.equals('pending'),
+      );
+    } else {
+      query.where(syncOutboxTable.status.equals('pending'));
+    }
+    final row = await query.getSingle();
+    return row.read(countExp) ?? 0;
+  }
+
+  Stream<List<SyncOutboxRow>> watchFailedEvents(String orgId) {
+    final query = select(syncOutboxTable)
+      ..where((t) => t.orgId.equals(orgId) & t.status.equals('failed'))
+      ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]);
+    return query.watch();
+  }
+
+  /// Applies server push acks atomically and clears optimistic pending deltas for acked/rejected keys.
+  Future<void> applyPushAcks(List<SyncEventAck> acks) async {
+    if (acks.isEmpty) return;
+
+    await transaction(() async {
+      for (final ack in acks) {
+        final isSuccess = ack.status == SyncAckStatus.applied ||
+            ack.status == SyncAckStatus.duplicate;
+
+        await (update(syncOutboxTable)
+              ..where((t) => t.idempotencyKey.equals(ack.idempotencyKey)))
+            .write(
+          SyncOutboxTableCompanion(
+            status: Value(isSuccess ? 'acked' : 'failed'),
+            errorMessage: Value(isSuccess ? null : ack.errorMessage),
+          ),
+        );
+
+        // Clear local delta both on success (server snapshot takes over) and on reject (rollback).
+        await (delete(localPendingDeltasTable)
+              ..where((t) => t.idempotencyKey.equals(ack.idempotencyKey)))
+            .go();
+      }
+    });
+  }
+
+  /// Marks a failed network batch for exponential backoff retry (2s..60s).
+  Future<void> markBatchRetry(
+    List<String> idempotencyKeys, {
+    required String errorMessage,
+    required DateTime now,
+  }) async {
+    if (idempotencyKeys.isEmpty) return;
+    final nowUtc = now.toUtc();
+
+    await transaction(() async {
+      final rows = await (select(syncOutboxTable)
+            ..where((t) => t.idempotencyKey.isIn(idempotencyKeys)))
+          .get();
+
+      for (final row in rows) {
+        final nextRetryCount = row.retryCount + 1;
+        final delaySeconds =
+            math.min(60, math.pow(2, nextRetryCount).toInt());
+        await (update(syncOutboxTable)
+              ..where((t) => t.idempotencyKey.equals(row.idempotencyKey)))
+            .write(
+          SyncOutboxTableCompanion(
+            retryCount: Value(nextRetryCount),
+            nextRetryAt: Value(nowUtc.add(Duration(seconds: delaySeconds))),
+            errorMessage: Value(errorMessage),
+          ),
+        );
+      }
+    });
+  }
+
+  Future<int> getCursor(String orgId, String scopeKey) async {
+    final row = await (select(syncCursorsTable)
+          ..where((t) => t.orgId.equals(orgId) & t.scopeKey.equals(scopeKey)))
+        .getSingleOrNull();
+    return row?.lastSyncSeq ?? 0;
+  }
+
+  /// Atomically applies a cursor pull page across all synced tables and advances the cursor.
+  Future<void> applyPullPage(
+    String orgId,
+    String scopeKey,
+    SyncPullResponse page, {
+    DateTime? syncedAt,
+  }) async {
+    final now = (syncedAt ?? DateTime.now()).toUtc();
+
+    await transaction(() async {
+      await batch((b) {
+        if (page.stockNodes.isNotEmpty) {
+          b.insertAllOnConflictUpdate(
+            stockNodesTable,
+            [
+              for (final n in page.stockNodes)
+                StockNodesTableCompanion(
+                  id: Value(n.id),
+                  orgId: Value(n.orgId),
+                  parentId: Value(n.parentId),
+                  nodeType: Value(n.nodeType.wire),
+                  code: Value(n.code),
+                  name: Value(n.name),
+                  isSystem: Value(n.isSystem),
+                  allowNegativeStock: Value(n.allowNegativeStock),
+                  isActive: Value(n.isActive),
+                  syncSeq: Value(n.syncSeq),
+                ),
+            ],
+          );
+        }
+
+        if (page.posTerminals.isNotEmpty) {
+          b.insertAllOnConflictUpdate(
+            posTerminalsTable,
+            [
+              for (final t in page.posTerminals)
+                PosTerminalsTableCompanion(
+                  id: Value(t.id),
+                  orgId: Value(t.orgId),
+                  locationNodeId: Value(t.locationNodeId),
+                  stockNodeId: Value(t.stockNodeId),
+                  code: Value(t.code),
+                  name: Value(t.name),
+                  isActive: Value(t.isActive),
+                  syncSeq: Value(t.syncSeq),
+                ),
+            ],
+          );
+        }
+
+        if (page.products.isNotEmpty) {
+          b.insertAllOnConflictUpdate(
+            productsTable,
+            [
+              for (final p in page.products)
+                ProductsTableCompanion(
+                  id: Value(p.id),
+                  orgId: Value(p.orgId),
+                  sku: Value(p.sku),
+                  name: Value(p.name),
+                  baseUom: Value(p.baseUom),
+                  costMinor: Value(p.costMinor),
+                  priceMinor: Value(p.priceMinor),
+                  isActive: Value(p.isActive),
+                  syncSeq: Value(p.syncSeq),
+                ),
+            ],
+          );
+        }
+
+        if (page.productUoms.isNotEmpty) {
+          b.insertAllOnConflictUpdate(
+            productUomsTable,
+            [
+              for (final u in page.productUoms)
+                ProductUomsTableCompanion(
+                  id: Value(u.id),
+                  orgId: Value(u.orgId),
+                  productId: Value(u.productId),
+                  uomCode: Value(u.uomCode),
+                  name: Value(u.name),
+                  multiplierToBase: Value(u.multiplierToBase),
+                  sellPriceMinor: Value(u.sellPriceMinor),
+                  isDefaultReceive: Value(u.isDefaultReceive),
+                  isDefaultSell: Value(u.isDefaultSell),
+                  syncSeq: Value(u.syncSeq),
+                ),
+            ],
+          );
+        }
+
+        if (page.productBarcodes.isNotEmpty) {
+          b.insertAllOnConflictUpdate(
+            productBarcodesTable,
+            [
+              for (final bc in page.productBarcodes)
+                ProductBarcodesTableCompanion(
+                  id: Value(bc.id),
+                  orgId: Value(bc.orgId),
+                  productId: Value(bc.productId),
+                  productUomId: Value(bc.productUomId),
+                  barcode: Value(bc.barcode),
+                  syncSeq: Value(bc.syncSeq),
+                ),
+            ],
+          );
+        }
+
+        if (page.stockBalances.isNotEmpty) {
+          b.insertAllOnConflictUpdate(
+            stockBalancesTable,
+            [
+              for (final bal in page.stockBalances)
+                StockBalancesTableCompanion(
+                  orgId: Value(bal.orgId),
+                  nodeId: Value(bal.nodeId),
+                  productId: Value(bal.productId),
+                  onHandBase: Value(bal.onHandBase),
+                  updatedAt: Value(bal.updatedAt),
+                  syncSeq: Value(bal.syncSeq),
+                ),
+            ],
+          );
+        }
+
+        if (page.stockTransfers.isNotEmpty) {
+          b.insertAllOnConflictUpdate(
+            stockTransfersTable,
+            [
+              for (final trf in page.stockTransfers)
+                StockTransfersTableCompanion(
+                  id: Value(trf.id),
+                  orgId: Value(trf.orgId),
+                  transferNo: Value(trf.transferNo),
+                  fromNodeId: Value(trf.fromNodeId),
+                  toNodeId: Value(trf.toNodeId),
+                  status: Value(trf.status.wire),
+                  notes: Value(trf.notes),
+                  dispatchedAt: Value(trf.dispatchedAt),
+                  receivedAt: Value(trf.receivedAt),
+                  syncSeq: Value(trf.syncSeq),
+                ),
+            ],
+          );
+        }
+
+        if (page.stockTransferLines.isNotEmpty) {
+          b.insertAllOnConflictUpdate(
+            stockTransferLinesTable,
+            [
+              for (final line in page.stockTransferLines)
+                StockTransferLinesTableCompanion(
+                  id: Value(line.id),
+                  orgId: Value(line.orgId),
+                  transferId: Value(line.transferId),
+                  productId: Value(line.productId),
+                  inputUomId: Value(line.inputUomId),
+                  requestedBase: Value(line.requestedBase),
+                  dispatchedBase: Value(line.dispatchedBase),
+                  receivedBase: Value(line.receivedBase),
+                  damagedBase: Value(line.damagedBase),
+                  syncSeq: Value(line.syncSeq),
+                ),
+            ],
+          );
+        }
+
+        if (page.stockDiscrepancies.isNotEmpty) {
+          b.insertAllOnConflictUpdate(
+            stockDiscrepanciesTable,
+            [
+              for (final d in page.stockDiscrepancies)
+                StockDiscrepanciesTableCompanion(
+                  id: Value(d.id),
+                  orgId: Value(d.orgId),
+                  nodeId: Value(d.nodeId),
+                  productId: Value(d.productId),
+                  discrepancyType: Value(d.discrepancyType.wire),
+                  expectedBase: Value(d.expectedBase),
+                  actualBase: Value(d.actualBase),
+                  varianceBase: Value(d.varianceBase),
+                  referenceType: Value(d.referenceType),
+                  referenceId: Value(d.referenceId),
+                  status: Value(d.status),
+                  resolutionNote: Value(d.resolutionNote),
+                  syncSeq: Value(d.syncSeq),
+                ),
+            ],
+          );
+        }
+      });
+
+      await into(syncCursorsTable).insertOnConflictUpdate(
+        SyncCursorsTableCompanion(
+          orgId: Value(orgId),
+          scopeKey: Value(scopeKey),
+          lastSyncSeq: Value(page.nextCursor),
+          updatedAt: Value(now),
+        ),
+      );
+    });
+  }
+}
