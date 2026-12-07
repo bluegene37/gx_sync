@@ -18,7 +18,11 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <!-- Gene - Dec, 8, 2026: set web admin description and theme colors for light/dark paint -->
+  <meta name="description" content="Multi-warehouse, location, and hybrid POS inventory admin console.">
+  <!-- <meta name="description" content="A new Flutter project."> -->
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#E0E5EC">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1E222A">
 
   <!--
     Uncomment the tag below to lay the app out underneath the parts of the
@@ -31,18 +35,36 @@
     which is what `SafeArea` is for.
   -->
   <!-- <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"> -->
+  <!-- Gene - Dec, 8, 2026: enable responsive viewport for desktop and mobile web -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="gx_sync">
+  <!-- Gene - Dec, 8, 2026: brand web admin app title -->
+  <meta name="apple-mobile-web-app-title" content="gx_sync Admin">
+  <!-- <meta name="apple-mobile-web-app-title" content="gx_sync"> -->
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>gx_sync</title>
+  <!-- Gene - Dec, 8, 2026: set web admin page title and initial canvas background -->
+  <title>gx_sync Admin</title>
+  <!-- <title>gx_sync</title> -->
   <link rel="manifest" href="manifest.json">
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background-color: #E0E5EC;
+    }
+    @media (prefers-color-scheme: dark) {
+      html, body {
+        background-color: #1E222A;
+      }
+    }
+  </style>
 </head>
 <body>
   <!--

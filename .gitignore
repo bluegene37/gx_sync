@@ -81,3 +81,8 @@ plan.md
 implementation_plan.md
 walkthrough.md
 task.md
+
+# Gene - Dec, 8, 2026: keep .env.example trackable and ignore Vercel local build folders
+!.env.example
+.vercel/
+.vercel_flutter/

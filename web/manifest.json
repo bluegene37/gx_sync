@@ -1,12 +1,12 @@
 {
-    "name": "gx_sync",
+    "name": "gx_sync Admin",
     "short_name": "gx_sync",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#E0E5EC",
+    "theme_color": "#2563EB",
+    "description": "Multi-warehouse, location, and hybrid POS inventory admin console.",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {
