@@ -1,10 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:gx_sync/core/db/app_database.dart';
-import 'package:gx_sync/core/models/sync_event.dart';
-import 'package:gx_sync/core/services/connectivity_service.dart';
-import 'package:gx_sync/core/services/supabase_sync_service.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/db/app_database.dart';
+import 'package:genexync/core/models/sync_event.dart';
+import 'package:genexync/core/services/connectivity_service.dart';
+import 'package:genexync/core/services/supabase_sync_service.dart';
+// import 'package:gx_sync/core/db/app_database.dart';
+// import 'package:gx_sync/core/models/sync_event.dart';
+// import 'package:gx_sync/core/services/connectivity_service.dart';
+// import 'package:gx_sync/core/services/supabase_sync_service.dart';
 
 class SyncCycleResult {
   const SyncCycleResult({

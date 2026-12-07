@@ -1,6 +1,6 @@
 {
-    "name": "gx_sync Admin",
-    "short_name": "gx_sync",
+    "name": "genexync Admin",
+    "short_name": "genexync",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#E0E5EC",

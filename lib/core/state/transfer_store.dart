@@ -1,8 +1,11 @@
 import 'dart:async';
 
-import 'package:gx_sync/core/db/app_database.dart';
-import 'package:gx_sync/core/models/stock_transfer.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/db/app_database.dart';
+import 'package:genexync/core/models/stock_transfer.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+// import 'package:gx_sync/core/db/app_database.dart';
+// import 'package:gx_sync/core/models/stock_transfer.dart';
 
 class TransferStore {
   TransferStore({

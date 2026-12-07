@@ -1,22 +1,38 @@
 import 'dart:async';
 
-import 'package:gx_sync/core/db/app_database.dart';
-import 'package:gx_sync/core/repositories/catalog_repository.dart';
-import 'package:gx_sync/core/repositories/inventory_repository.dart';
-import 'package:gx_sync/core/services/connectivity_service.dart';
-import 'package:gx_sync/core/services/local_demo_backend.dart';
-import 'package:gx_sync/core/services/supabase_admin_service.dart';
-import 'package:gx_sync/core/services/supabase_sync_service.dart';
-import 'package:gx_sync/core/services/workspace_admin_service.dart';
-import 'package:gx_sync/core/state/catalog_store.dart';
-import 'package:gx_sync/core/state/inventory_store.dart';
-import 'package:gx_sync/core/state/node_tree_store.dart';
-import 'package:gx_sync/core/state/settings_store.dart';
-import 'package:gx_sync/core/state/sync_status_store.dart';
-import 'package:gx_sync/core/state/transfer_store.dart';
-import 'package:gx_sync/core/sync/sync_engine.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/db/app_database.dart';
+import 'package:genexync/core/repositories/catalog_repository.dart';
+import 'package:genexync/core/repositories/inventory_repository.dart';
+import 'package:genexync/core/services/connectivity_service.dart';
+import 'package:genexync/core/services/local_demo_backend.dart';
+import 'package:genexync/core/services/supabase_admin_service.dart';
+import 'package:genexync/core/services/supabase_sync_service.dart';
+import 'package:genexync/core/services/workspace_admin_service.dart';
+import 'package:genexync/core/state/catalog_store.dart';
+import 'package:genexync/core/state/inventory_store.dart';
+import 'package:genexync/core/state/node_tree_store.dart';
+import 'package:genexync/core/state/settings_store.dart';
+import 'package:genexync/core/state/sync_status_store.dart';
+import 'package:genexync/core/state/transfer_store.dart';
+import 'package:genexync/core/sync/sync_engine.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+// import 'package:gx_sync/core/db/app_database.dart';
+// import 'package:gx_sync/core/repositories/catalog_repository.dart';
+// import 'package:gx_sync/core/repositories/inventory_repository.dart';
+// import 'package:gx_sync/core/services/connectivity_service.dart';
+// import 'package:gx_sync/core/services/local_demo_backend.dart';
+// import 'package:gx_sync/core/services/supabase_admin_service.dart';
+// import 'package:gx_sync/core/services/supabase_sync_service.dart';
+// import 'package:gx_sync/core/services/workspace_admin_service.dart';
+// import 'package:gx_sync/core/state/catalog_store.dart';
+// import 'package:gx_sync/core/state/inventory_store.dart';
+// import 'package:gx_sync/core/state/node_tree_store.dart';
+// import 'package:gx_sync/core/state/settings_store.dart';
+// import 'package:gx_sync/core/state/sync_status_store.dart';
+// import 'package:gx_sync/core/state/transfer_store.dart';
+// import 'package:gx_sync/core/sync/sync_engine.dart';
 
 /// Controllable connectivity monitor for Local Demo mode so users can test
 /// Online-Only blocking vs Offline Mode queueing directly in the UI.
@@ -139,7 +155,9 @@ class WorkspaceSessionStore {
   WorkspaceSessionStore({
     required this._db,
     required this.isSupabaseConfigured,
-    this.deviceId = 'gx-device-local',
+    // Gene - Dec, 8, 2026: use genexync default local device id
+    this.deviceId = 'genexync-device-local',
+    // this.deviceId = 'gx-device-local',
     this._supabaseClientProvider,
   }) {
   // WorkspaceSessionStore({

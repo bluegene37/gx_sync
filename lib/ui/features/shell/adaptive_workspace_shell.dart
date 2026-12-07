@@ -1,13 +1,23 @@
-import 'package:gx_sync/core/state/workspace_session_store.dart';
-import 'package:gx_sync/ui/features/catalog/catalog_setup_screen.dart';
-import 'package:gx_sync/ui/features/overview/overview_screen.dart';
-import 'package:gx_sync/ui/features/receiving/receive_adjust_screen.dart';
-import 'package:gx_sync/ui/features/settings/settings_sync_screen.dart';
-import 'package:gx_sync/ui/features/transfers/transfers_screen.dart';
-import 'package:gx_sync/ui/theme/app_theme.dart';
-import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/state/workspace_session_store.dart';
+import 'package:genexync/ui/features/catalog/catalog_setup_screen.dart';
+import 'package:genexync/ui/features/overview/overview_screen.dart';
+import 'package:genexync/ui/features/receiving/receive_adjust_screen.dart';
+import 'package:genexync/ui/features/settings/settings_sync_screen.dart';
+import 'package:genexync/ui/features/transfers/transfers_screen.dart';
+import 'package:genexync/ui/theme/app_theme.dart';
+import 'package:genexync/ui/widgets/genexync_logo.dart';
+import 'package:genexync/ui/widgets/neumorphic_surface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+// import 'package:gx_sync/core/state/workspace_session_store.dart';
+// import 'package:gx_sync/ui/features/catalog/catalog_setup_screen.dart';
+// import 'package:gx_sync/ui/features/overview/overview_screen.dart';
+// import 'package:gx_sync/ui/features/receiving/receive_adjust_screen.dart';
+// import 'package:gx_sync/ui/features/settings/settings_sync_screen.dart';
+// import 'package:gx_sync/ui/features/transfers/transfers_screen.dart';
+// import 'package:gx_sync/ui/theme/app_theme.dart';
+// import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
 
 class _NavItem {
   const _NavItem({
@@ -81,7 +91,9 @@ class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final statusColors = GxStatusColors.of(context);
+    // Gene - Dec, 8, 2026: rename GxStatusColors to GenexyncStatusColors
+    final statusColors = GenexyncStatusColors.of(context);
+    // final statusColors = GxStatusColors.of(context);
     final ws = widget.workspace;
 
     return LayoutBuilder(
@@ -100,7 +112,8 @@ class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Flexible(
-                  child: GxStatusBadge(
+                  // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
+                  child: GenexyncStatusBadge(
                     label: offlineMode
                         ? (pending > 0 ? 'Offline ($pending)' : 'Offline ON')
                         : (online ? 'Online-Only' : 'No Network'),
@@ -110,6 +123,16 @@ class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
                             ? statusColors.warning
                             : statusColors.synced),
                   ),
+                  // child: GxStatusBadge(
+                  //   label: offlineMode
+                  //       ? (pending > 0 ? 'Offline ($pending)' : 'Offline ON')
+                  //       : (online ? 'Online-Only' : 'No Network'),
+                  //   color: !online
+                  //       ? statusColors.critical
+                  //       : (offlineMode
+                  //           ? statusColors.warning
+                  //           : statusColors.synced),
+                  // ),
                 ),
                 const SizedBox(width: 4),
                 IconButton(
@@ -157,19 +180,51 @@ class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Text(
-                            ws.org.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleMedium,
+                          // Gene - Dec, 8, 2026: pair genexync logo with org and mode header in wide sidebar
+                          Row(
+                            children: [
+                              const GenexyncLogo(size: 32),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      ws.org.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.titleMedium,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      ws.isDemoMode
+                                          ? 'genexync · Local Demo'
+                                          : 'genexync · Supabase Cloud',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style:
+                                          theme.textTheme.labelSmall?.copyWith(
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            ws.isDemoMode ? 'Local Demo Mode' : 'Supabase Cloud',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
+                          // Text(
+                          //   ws.org.name,
+                          //   maxLines: 1,
+                          //   overflow: TextOverflow.ellipsis,
+                          //   style: theme.textTheme.titleMedium,
+                          // ),
+                          // const SizedBox(height: 4),
+                          // Text(
+                          //   ws.isDemoMode ? 'Local Demo Mode' : 'Supabase Cloud',
+                          //   style: theme.textTheme.labelSmall?.copyWith(
+                          //     color: scheme.onSurfaceVariant,
+                          //   ),
+                          // ),
                           const Divider(height: 24),
                           Expanded(
                             child: SignalBuilder(
@@ -215,12 +270,19 @@ class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
                                                   : FontWeight.w500,
                                             ),
                                           ),
+                                          // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
                                           trailing: badgeCount > 0
-                                              ? GxStatusBadge(
+                                              ? GenexyncStatusBadge(
                                                   label: '$badgeCount',
                                                   color: statusColors.warning,
                                                 )
                                               : null,
+                                          // trailing: badgeCount > 0
+                                          //     ? GxStatusBadge(
+                                          //         label: '$badgeCount',
+                                          //         color: statusColors.warning,
+                                          //       )
+                                          //     : null,
                                           onTap: () =>
                                               setState(() => _index = i),
                                         ),
@@ -257,7 +319,20 @@ class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
         if (isMedium) {
           return Scaffold(
             appBar: AppBar(
-              title: Text('${ws.org.name} · ${_items[_index].label}'),
+              // Gene - Dec, 8, 2026: show genexync logo in medium app bar without horizontal overflow
+              title: Row(
+                children: [
+                  const GenexyncLogo(size: 24),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${ws.org.name} · ${_items[_index].label}',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+              // title: Text('${ws.org.name} · ${_items[_index].label}'),
               actions: [statusPill],
             ),
             body: Row(
@@ -285,10 +360,23 @@ class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
         // Compact (< 600dp): bottom NavigationBar
         return Scaffold(
           appBar: AppBar(
-            title: Text(
-              _items[_index].label,
-              overflow: TextOverflow.ellipsis,
+            // Gene - Dec, 8, 2026: show genexync logo in compact app bar without horizontal overflow
+            title: Row(
+              children: [
+                const GenexyncLogo(size: 24),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _items[_index].label,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
             ),
+            // title: Text(
+            //   _items[_index].label,
+            //   overflow: TextOverflow.ellipsis,
+            // ),
             actions: [statusPill],
           ),
           body: _buildBody(),

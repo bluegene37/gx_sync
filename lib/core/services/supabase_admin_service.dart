@@ -1,7 +1,11 @@
-import 'package:gx_sync/core/models/product_catalog.dart';
-import 'package:gx_sync/core/models/stock_node.dart';
-import 'package:gx_sync/core/services/workspace_admin_service.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/models/product_catalog.dart';
+import 'package:genexync/core/models/stock_node.dart';
+import 'package:genexync/core/services/workspace_admin_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+// import 'package:gx_sync/core/models/product_catalog.dart';
+// import 'package:gx_sync/core/models/stock_node.dart';
+// import 'package:gx_sync/core/services/workspace_admin_service.dart';
 
 /// Live Supabase Cloud implementation backed by Postgres RLS policies and RPCs.
 class SupabaseAdminService implements WorkspaceAdminService {

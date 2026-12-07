@@ -1,6 +1,9 @@
 import 'package:drift/drift.dart';
-import 'package:gx_sync/core/db/app_database.dart';
-import 'package:gx_sync/core/db/tables/settings_tables.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/db/app_database.dart';
+import 'package:genexync/core/db/tables/settings_tables.dart';
+// import 'package:gx_sync/core/db/app_database.dart';
+// import 'package:gx_sync/core/db/tables/settings_tables.dart';
 
 part 'settings_dao.g.dart';
 

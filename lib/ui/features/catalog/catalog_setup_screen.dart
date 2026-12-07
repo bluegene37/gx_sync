@@ -1,11 +1,18 @@
-import 'package:gx_sync/core/models/product_catalog.dart';
-import 'package:gx_sync/core/models/stock_node.dart';
-import 'package:gx_sync/core/state/workspace_session_store.dart';
-import 'package:gx_sync/ui/theme/app_theme.dart';
-import 'package:gx_sync/ui/widgets/formatters.dart';
-import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/models/product_catalog.dart';
+import 'package:genexync/core/models/stock_node.dart';
+import 'package:genexync/core/state/workspace_session_store.dart';
+import 'package:genexync/ui/theme/app_theme.dart';
+import 'package:genexync/ui/widgets/formatters.dart';
+import 'package:genexync/ui/widgets/neumorphic_surface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+// import 'package:gx_sync/core/models/product_catalog.dart';
+// import 'package:gx_sync/core/models/stock_node.dart';
+// import 'package:gx_sync/core/state/workspace_session_store.dart';
+// import 'package:gx_sync/ui/theme/app_theme.dart';
+// import 'package:gx_sync/ui/widgets/formatters.dart';
+// import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
 
 class CatalogSetupScreen extends StatefulWidget {
   const CatalogSetupScreen({super.key, required this.workspace});
@@ -534,7 +541,9 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final statusColors = GxStatusColors.of(context);
+    // Gene - Dec, 8, 2026: rename GxStatusColors to GenexyncStatusColors
+    final statusColors = GenexyncStatusColors.of(context);
+    // final statusColors = GxStatusColors.of(context);
     final ws = widget.workspace;
 
     return SignalBuilder(
@@ -648,12 +657,19 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                         ],
                                       ),
                                     ),
-                                    GxStatusBadge(
+                                    // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
+                                    GenexyncStatusBadge(
                                       label: GxFormatters.nodeTypeLabel(
                                         n.nodeType,
                                       ),
                                       color: scheme.primary,
                                     ),
+                                    // GxStatusBadge(
+                                    //   label: GxFormatters.nodeTypeLabel(
+                                    //     n.nodeType,
+                                    //   ),
+                                    //   color: scheme.primary,
+                                    // ),
                                   ],
                                 ),
                               ),
@@ -706,7 +722,8 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                         ],
                                       ),
                                     ),
-                                    GxStatusBadge(
+                                    // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
+                                    GenexyncStatusBadge(
                                       label: pos.usesSharedPool
                                           ? 'Shared Pool'
                                           : 'Dedicated Stock',
@@ -714,6 +731,14 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                           ? scheme.primary
                                           : statusColors.warning,
                                     ),
+                                    // GxStatusBadge(
+                                    //   label: pos.usesSharedPool
+                                    //       ? 'Shared Pool'
+                                    //       : 'Dedicated Stock',
+                                    //   color: pos.usesSharedPool
+                                    //       ? scheme.primary
+                                    //       : statusColors.warning,
+                                    // ),
                                   ],
                                 ),
                               ),
@@ -780,13 +805,21 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                     runSpacing: 6,
                                     children: [
                                       for (final u in uoms)
-                                        GxStatusBadge(
+                                        // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
+                                        GenexyncStatusBadge(
                                           label:
                                               '${u.uomCode} (x${u.multiplierToBase})${u.sellPriceMinor != null ? ' · ${GxFormatters.formatMinor(u.sellPriceMinor!)}' : ''}',
                                           color: u.isDefaultReceive
                                               ? statusColors.synced
                                               : scheme.primary,
                                         ),
+                                        // GxStatusBadge(
+                                        //   label:
+                                        //       '${u.uomCode} (x${u.multiplierToBase})${u.sellPriceMinor != null ? ' · ${GxFormatters.formatMinor(u.sellPriceMinor!)}' : ''}',
+                                        //   color: u.isDefaultReceive
+                                        //       ? statusColors.synced
+                                        //       : scheme.primary,
+                                        // ),
                                     ],
                                   );
                                 },

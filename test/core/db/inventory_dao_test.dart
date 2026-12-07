@@ -1,11 +1,18 @@
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:gx_sync/core/db/app_database.dart';
-import 'package:gx_sync/core/models/inventory_balance.dart';
-import 'package:gx_sync/core/models/pos_sale.dart';
-import 'package:gx_sync/core/models/product_catalog.dart';
-import 'package:gx_sync/core/models/stock_node.dart';
-import 'package:gx_sync/core/models/sync_event.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/db/app_database.dart';
+import 'package:genexync/core/models/inventory_balance.dart';
+import 'package:genexync/core/models/pos_sale.dart';
+import 'package:genexync/core/models/product_catalog.dart';
+import 'package:genexync/core/models/stock_node.dart';
+import 'package:genexync/core/models/sync_event.dart';
+// import 'package:gx_sync/core/db/app_database.dart';
+// import 'package:gx_sync/core/models/inventory_balance.dart';
+// import 'package:gx_sync/core/models/pos_sale.dart';
+// import 'package:gx_sync/core/models/product_catalog.dart';
+// import 'package:gx_sync/core/models/stock_node.dart';
+// import 'package:gx_sync/core/models/sync_event.dart';
 
 void main() {
   late AppDatabase db;

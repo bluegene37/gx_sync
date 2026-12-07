@@ -1,9 +1,14 @@
-import 'package:gx_sync/core/state/settings_store.dart';
-import 'package:gx_sync/core/state/workspace_session_store.dart';
-import 'package:gx_sync/ui/theme/app_theme.dart';
-import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/state/settings_store.dart';
+import 'package:genexync/core/state/workspace_session_store.dart';
+import 'package:genexync/ui/theme/app_theme.dart';
+import 'package:genexync/ui/widgets/neumorphic_surface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+// import 'package:gx_sync/core/state/settings_store.dart';
+// import 'package:gx_sync/core/state/workspace_session_store.dart';
+// import 'package:gx_sync/ui/theme/app_theme.dart';
+// import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
 
 class SettingsSyncScreen extends StatefulWidget {
   const SettingsSyncScreen({
@@ -35,7 +40,9 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final statusColors = GxStatusColors.of(context);
+    // Gene - Dec, 8, 2026: rename GxStatusColors to GenexyncStatusColors
+    final statusColors = GenexyncStatusColors.of(context);
+    // final statusColors = GxStatusColors.of(context);
     final ws = widget.workspace;
 
     return SingleChildScrollView(
@@ -85,23 +92,41 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                           spacing: 8,
                           runSpacing: 8,
                           children: [
-                            GxStatusBadge(
+                            // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
+                            GenexyncStatusBadge(
                               label: isOnline ? 'Online' : 'Offline',
                               color: isOnline
                                   ? statusColors.synced
                                   : statusColors.critical,
                             ),
-                            GxStatusBadge(
+                            GenexyncStatusBadge(
                               label: '$pending pending outbox',
                               color: pending > 0
                                   ? statusColors.warning
                                   : statusColors.synced,
                             ),
                             if (failed.isNotEmpty)
-                              GxStatusBadge(
+                              GenexyncStatusBadge(
                                 label: '${failed.length} failed',
                                 color: statusColors.critical,
                               ),
+                            // GxStatusBadge(
+                            //   label: isOnline ? 'Online' : 'Offline',
+                            //   color: isOnline
+                            //       ? statusColors.synced
+                            //       : statusColors.critical,
+                            // ),
+                            // GxStatusBadge(
+                            //   label: '$pending pending outbox',
+                            //   color: pending > 0
+                            //       ? statusColors.warning
+                            //       : statusColors.synced,
+                            // ),
+                            // if (failed.isNotEmpty)
+                            //   GxStatusBadge(
+                            //     label: '${failed.length} failed',
+                            //     color: statusColors.critical,
+                            //   ),
                           ],
                         ),
                         const SizedBox(height: 10),

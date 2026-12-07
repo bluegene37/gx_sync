@@ -1,5 +1,7 @@
-import 'package:gx_sync/ui/theme/app_theme.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/ui/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
+// import 'package:gx_sync/ui/theme/app_theme.dart';
 
 /// Soft Neumorphic card container supporting raised extrusion and recessed trays.
 class NeumorphicSurface extends StatelessWidget {
@@ -112,8 +114,9 @@ class NeumorphicSurface extends StatelessWidget {
 }
 
 /// Compact pill badge for sync health, offline status, and stock states.
-class GxStatusBadge extends StatelessWidget {
-  const GxStatusBadge({
+// Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
+class GenexyncStatusBadge extends StatelessWidget {
+  const GenexyncStatusBadge({
     super.key,
     required this.label,
     required this.color,
@@ -147,7 +150,6 @@ class GxStatusBadge extends StatelessWidget {
             ),
             const SizedBox(width: 6),
           ],
-          // Gene - Dec, 6, 2026: wrap badge text in Flexible with ellipsis to prevent tight-width overflow
           Flexible(
             child: Text(
               label,
@@ -160,16 +162,70 @@ class GxStatusBadge extends StatelessWidget {
               ),
             ),
           ),
-          // Text(
-          //   label,
-          //   style: TextStyle(
-          //     fontSize: 12,
-          //     fontWeight: FontWeight.w600,
-          //     color: color,
-          //   ),
-          // ),
         ],
       ),
     );
   }
 }
+
+// class GxStatusBadge extends StatelessWidget {
+//   const GxStatusBadge({
+//     super.key,
+//     required this.label,
+//     required this.color,
+//     this.icon,
+//   });
+//
+//   final String label;
+//   final Color color;
+//   final IconData? icon;
+//
+//   @override
+//   Widget build(BuildContext context) {
+//     return Container(
+//       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+//       decoration: BoxDecoration(
+//         color: color.withValues(alpha: 0.12),
+//         borderRadius: BorderRadius.circular(20),
+//         border: Border.all(color: color.withValues(alpha: 0.28)),
+//       ),
+//       child: Row(
+//         mainAxisSize: MainAxisSize.min,
+//         children: [
+//           if (icon != null) ...[
+//             Icon(icon, size: 13, color: color),
+//             const SizedBox(width: 5),
+//           ] else ...[
+//             Container(
+//               width: 7,
+//               height: 7,
+//               decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+//             ),
+//             const SizedBox(width: 6),
+//           ],
+//           // Gene - Dec, 6, 2026: wrap badge text in Flexible with ellipsis to prevent tight-width overflow
+//           Flexible(
+//             child: Text(
+//               label,
+//               maxLines: 1,
+//               overflow: TextOverflow.ellipsis,
+//               style: TextStyle(
+//                 fontSize: 12,
+//                 fontWeight: FontWeight.w600,
+//                 color: color,
+//               ),
+//             ),
+//           ),
+//           // Text(
+//           //   label,
+//           //   style: TextStyle(
+//           //     fontSize: 12,
+//           //     fontWeight: FontWeight.w600,
+//           //     color: color,
+//           //   ),
+//           // ),
+//         ],
+//       ),
+//     );
+//   }
+// }

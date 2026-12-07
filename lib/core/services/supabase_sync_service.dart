@@ -1,5 +1,7 @@
-import 'package:gx_sync/core/models/sync_event.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/models/sync_event.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+// import 'package:gx_sync/core/models/sync_event.dart';
 
 abstract interface class SyncRemoteService {
   Future<List<SyncEventAck>> pushBatch({
@@ -16,7 +18,8 @@ abstract interface class SyncRemoteService {
   });
 }
 
-/// Thin typed wrapper over the gx_sync Supabase Postgres RPC endpoints.
+/// Thin typed wrapper over the genexync Supabase Postgres RPC endpoints.
+// /// Thin typed wrapper over the gx_sync Supabase Postgres RPC endpoints.
 class SupabaseSyncService implements SyncRemoteService {
   SupabaseSyncService(this._client);
 

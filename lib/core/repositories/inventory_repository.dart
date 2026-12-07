@@ -1,12 +1,20 @@
-import 'package:gx_sync/core/db/app_database.dart';
-import 'package:gx_sync/core/models/pos_sale.dart';
-import 'package:gx_sync/core/models/stock_node.dart';
-import 'package:gx_sync/core/models/stock_transfer.dart';
-import 'package:gx_sync/core/models/sync_event.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/db/app_database.dart';
+import 'package:genexync/core/models/pos_sale.dart';
+import 'package:genexync/core/models/stock_node.dart';
+import 'package:genexync/core/models/stock_transfer.dart';
+import 'package:genexync/core/models/sync_event.dart';
 // Gene - Dec, 6, 2026: support direct online push when device Offline Mode is off
-import 'package:gx_sync/core/services/connectivity_service.dart';
-import 'package:gx_sync/core/services/supabase_sync_service.dart';
+import 'package:genexync/core/services/connectivity_service.dart';
+import 'package:genexync/core/services/supabase_sync_service.dart';
 import 'package:uuid/uuid.dart';
+// import 'package:gx_sync/core/db/app_database.dart';
+// import 'package:gx_sync/core/models/pos_sale.dart';
+// import 'package:gx_sync/core/models/stock_node.dart';
+// import 'package:gx_sync/core/models/stock_transfer.dart';
+// import 'package:gx_sync/core/models/sync_event.dart';
+// import 'package:gx_sync/core/services/connectivity_service.dart';
+// import 'package:gx_sync/core/services/supabase_sync_service.dart';
 
 class OfflineModeDisabledException implements Exception {
   const OfflineModeDisabledException(this.message);

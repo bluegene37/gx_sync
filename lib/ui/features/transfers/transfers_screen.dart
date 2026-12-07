@@ -1,14 +1,23 @@
 import 'package:collection/collection.dart';
-import 'package:gx_sync/core/models/product_catalog.dart';
-import 'package:gx_sync/core/models/stock_node.dart';
-import 'package:gx_sync/core/models/stock_transfer.dart';
-import 'package:gx_sync/core/repositories/inventory_repository.dart';
-import 'package:gx_sync/core/state/workspace_session_store.dart';
-import 'package:gx_sync/ui/theme/app_theme.dart';
-import 'package:gx_sync/ui/widgets/formatters.dart';
-import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/models/product_catalog.dart';
+import 'package:genexync/core/models/stock_node.dart';
+import 'package:genexync/core/models/stock_transfer.dart';
+import 'package:genexync/core/repositories/inventory_repository.dart';
+import 'package:genexync/core/state/workspace_session_store.dart';
+import 'package:genexync/ui/theme/app_theme.dart';
+import 'package:genexync/ui/widgets/formatters.dart';
+import 'package:genexync/ui/widgets/neumorphic_surface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+// import 'package:gx_sync/core/models/product_catalog.dart';
+// import 'package:gx_sync/core/models/stock_node.dart';
+// import 'package:gx_sync/core/models/stock_transfer.dart';
+// import 'package:gx_sync/core/repositories/inventory_repository.dart';
+// import 'package:gx_sync/core/state/workspace_session_store.dart';
+// import 'package:gx_sync/ui/theme/app_theme.dart';
+// import 'package:gx_sync/ui/widgets/formatters.dart';
+// import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
 
 class TransfersScreen extends StatefulWidget {
   const TransfersScreen({super.key, required this.workspace});
@@ -277,7 +286,9 @@ class _TransfersScreenState extends State<TransfersScreen> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) {
-          final statusColors = GxStatusColors.of(context);
+          // Gene - Dec, 8, 2026: rename GxStatusColors to GenexyncStatusColors
+          final statusColors = GenexyncStatusColors.of(context);
+          // final statusColors = GxStatusColors.of(context);
           var valid = true;
           return AlertDialog(
             title: Text('Receive & Verify ${transfer.transferNo}'),
@@ -374,17 +385,29 @@ class _TransfersScreenState extends State<TransfersScreen> {
                                     Wrap(
                                       spacing: 8,
                                       children: [
-                                        GxStatusBadge(
+                                        // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
+                                        GenexyncStatusBadge(
                                           label: 'Shortage: $shortage',
                                           color: shortage > 0
                                               ? statusColors.critical
                                               : statusColors.synced,
                                         ),
                                         if (dmg > 0)
-                                          GxStatusBadge(
+                                          GenexyncStatusBadge(
                                             label: 'Quarantine: $dmg',
                                             color: statusColors.warning,
                                           ),
+                                        // GxStatusBadge(
+                                        //   label: 'Shortage: $shortage',
+                                        //   color: shortage > 0
+                                        //       ? statusColors.critical
+                                        //       : statusColors.synced,
+                                        // ),
+                                        // if (dmg > 0)
+                                        //   GxStatusBadge(
+                                        //     label: 'Quarantine: $dmg',
+                                        //     color: statusColors.warning,
+                                        //   ),
                                       ],
                                     ),
                                 ],
@@ -488,7 +511,9 @@ class _TransfersScreenState extends State<TransfersScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final statusColors = GxStatusColors.of(context);
+    // Gene - Dec, 8, 2026: rename GxStatusColors to GenexyncStatusColors
+    final statusColors = GenexyncStatusColors.of(context);
+    // final statusColors = GxStatusColors.of(context);
     final ws = widget.workspace;
 
     return SignalBuilder(
@@ -593,7 +618,8 @@ class _TransfersScreenState extends State<TransfersScreen> {
                                       style: theme.textTheme.titleMedium
                                           ?.copyWith(fontFamily: 'monospace'),
                                     ),
-                                    GxStatusBadge(
+                                    // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
+                                    GenexyncStatusBadge(
                                       label: GxFormatters.transferStatusLabel(
                                         trf.status,
                                       ),
@@ -607,6 +633,20 @@ class _TransfersScreenState extends State<TransfersScreen> {
                                         _ => scheme.onSurfaceVariant,
                                       },
                                     ),
+                                    // GxStatusBadge(
+                                    //   label: GxFormatters.transferStatusLabel(
+                                    //     trf.status,
+                                    //   ),
+                                    //   color: switch (trf.status) {
+                                    //     TransferStatus.dispatched =>
+                                    //       statusColors.warning,
+                                    //     TransferStatus.received =>
+                                    //       statusColors.synced,
+                                    //     TransferStatus.partiallyReceived =>
+                                    //       statusColors.critical,
+                                    //     _ => scheme.onSurfaceVariant,
+                                    //   },
+                                    // ),
                                   ],
                                 ),
                                 const SizedBox(height: 8),

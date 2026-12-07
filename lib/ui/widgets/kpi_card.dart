@@ -1,5 +1,7 @@
-import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/ui/widgets/neumorphic_surface.dart';
 import 'package:material_ui/material_ui.dart';
+// import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
 
 class KpiCard extends StatelessWidget {
   const KpiCard({

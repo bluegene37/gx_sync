@@ -1,14 +1,23 @@
 import 'package:collection/collection.dart';
-import 'package:gx_sync/core/models/inventory_balance.dart';
-import 'package:gx_sync/core/models/product_catalog.dart';
-import 'package:gx_sync/core/models/stock_node.dart';
-import 'package:gx_sync/core/state/workspace_session_store.dart';
-import 'package:gx_sync/ui/theme/app_theme.dart';
-import 'package:gx_sync/ui/widgets/formatters.dart';
-import 'package:gx_sync/ui/widgets/kpi_card.dart';
-import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/models/inventory_balance.dart';
+import 'package:genexync/core/models/product_catalog.dart';
+import 'package:genexync/core/models/stock_node.dart';
+import 'package:genexync/core/state/workspace_session_store.dart';
+import 'package:genexync/ui/theme/app_theme.dart';
+import 'package:genexync/ui/widgets/formatters.dart';
+import 'package:genexync/ui/widgets/kpi_card.dart';
+import 'package:genexync/ui/widgets/neumorphic_surface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+// import 'package:gx_sync/core/models/inventory_balance.dart';
+// import 'package:gx_sync/core/models/product_catalog.dart';
+// import 'package:gx_sync/core/models/stock_node.dart';
+// import 'package:gx_sync/core/state/workspace_session_store.dart';
+// import 'package:gx_sync/ui/theme/app_theme.dart';
+// import 'package:gx_sync/ui/widgets/formatters.dart';
+// import 'package:gx_sync/ui/widgets/kpi_card.dart';
+// import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
 
 class OverviewScreen extends StatefulWidget {
   const OverviewScreen({super.key, required this.workspace});
@@ -116,7 +125,9 @@ class _OverviewScreenState extends State<OverviewScreen> {
   }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final statusColors = GxStatusColors.of(context);
+    // Gene - Dec, 8, 2026: rename GxStatusColors to GenexyncStatusColors
+    final statusColors = GenexyncStatusColors.of(context);
+    // final statusColors = GxStatusColors.of(context);
     final widgets = <Widget>[];
 
     for (final node in roots) {
@@ -188,12 +199,19 @@ class _OverviewScreenState extends State<OverviewScreen> {
                         posSelected ? FontWeight.w700 : FontWeight.w600,
                   ),
                 ),
-                trailing: GxStatusBadge(
+                // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
+                trailing: GenexyncStatusBadge(
                   label: pos.usesSharedPool ? 'Shared' : 'Dedicated',
                   color: pos.usesSharedPool
                       ? scheme.primary
                       : statusColors.warning,
                 ),
+                // trailing: GxStatusBadge(
+                //   label: pos.usesSharedPool ? 'Shared' : 'Dedicated',
+                //   color: pos.usesSharedPool
+                //       ? scheme.primary
+                //       : statusColors.warning,
+                // ),
                 onTap: () =>
                     widget.workspace.nodeTreeStore.selectTerminal(pos.id),
               ),
@@ -224,7 +242,9 @@ class _OverviewScreenState extends State<OverviewScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final statusColors = GxStatusColors.of(context);
+    // Gene - Dec, 8, 2026: rename GxStatusColors to GenexyncStatusColors
+    final statusColors = GenexyncStatusColors.of(context);
+    // final statusColors = GxStatusColors.of(context);
     final ws = widget.workspace;
 
     return SignalBuilder(
@@ -329,10 +349,15 @@ class _OverviewScreenState extends State<OverviewScreen> {
                       style: theme.textTheme.titleMedium,
                     ),
                   ),
-                  GxStatusBadge(
+                  // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
+                  GenexyncStatusBadge(
                     label: '${physicalNodes.length} nodes',
                     color: scheme.primary,
                   ),
+                  // GxStatusBadge(
+                  //   label: '${physicalNodes.length} nodes',
+                  //   color: scheme.primary,
+                  // ),
                 ],
               ),
               const SizedBox(height: 6),
@@ -380,12 +405,19 @@ class _OverviewScreenState extends State<OverviewScreen> {
                       style: theme.textTheme.titleMedium,
                     ),
                   ),
-                  GxStatusBadge(
+                  // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
+                  GenexyncStatusBadge(
                     label: '${discrepancies.length} open',
                     color: discrepancies.isEmpty
                         ? statusColors.synced
                         : statusColors.critical,
                   ),
+                  // GxStatusBadge(
+                  //   label: '${discrepancies.length} open',
+                  //   color: discrepancies.isEmpty
+                  //       ? statusColors.synced
+                  //       : statusColors.critical,
+                  // ),
                 ],
               ),
               const SizedBox(height: 10),
@@ -505,7 +537,9 @@ class _OverviewScreenState extends State<OverviewScreen> {
   }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final statusColors = GxStatusColors.of(context);
+    // Gene - Dec, 8, 2026: rename GxStatusColors to GenexyncStatusColors
+    final statusColors = GenexyncStatusColors.of(context);
+    // final statusColors = GxStatusColors.of(context);
 
     final rows = <_StockDisplayRow>[];
     if (_includeSubtreeRollup) {
@@ -628,11 +662,17 @@ class _OverviewScreenState extends State<OverviewScreen> {
                         ),
                       ),
                       if (row.pendingDelta != 0) ...[
-                        GxStatusBadge(
+                        // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
+                        GenexyncStatusBadge(
                           label:
                               '${row.pendingDelta > 0 ? '+' : ''}${row.pendingDelta} pending',
                           color: statusColors.warning,
                         ),
+                        // GxStatusBadge(
+                        //   label:
+                        //       '${row.pendingDelta > 0 ? '+' : ''}${row.pendingDelta} pending',
+                        //   color: statusColors.warning,
+                        // ),
                         const SizedBox(width: 10),
                       ],
                       Text(

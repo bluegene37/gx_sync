@@ -2,7 +2,9 @@
 # https://supabase.com/docs/guides/local-development/cli/config
 # A string used to distinguish different Supabase projects on the same host. Defaults to the
 # working directory name when running `supabase init`.
-project_id = "gx_sync"
+# Gene - Dec, 8, 2026: rename local supabase project id to genexync
+project_id = "genexync"
+# project_id = "gx_sync"
 
 [api]
 enabled = true

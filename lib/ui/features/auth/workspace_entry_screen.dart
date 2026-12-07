@@ -1,9 +1,15 @@
-import 'package:gx_sync/core/state/settings_store.dart';
-import 'package:gx_sync/core/state/workspace_session_store.dart';
-import 'package:gx_sync/ui/theme/app_theme.dart';
-import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/state/settings_store.dart';
+import 'package:genexync/core/state/workspace_session_store.dart';
+import 'package:genexync/ui/theme/app_theme.dart';
+import 'package:genexync/ui/widgets/genexync_logo.dart';
+import 'package:genexync/ui/widgets/neumorphic_surface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+// import 'package:gx_sync/core/state/settings_store.dart';
+// import 'package:gx_sync/core/state/workspace_session_store.dart';
+// import 'package:gx_sync/ui/theme/app_theme.dart';
+// import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
 
 class WorkspaceEntryScreen extends StatefulWidget {
   const WorkspaceEntryScreen({
@@ -47,11 +53,22 @@ class _WorkspaceEntryScreenState extends State<WorkspaceEntryScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final statusColors = GxStatusColors.of(context);
+    // Gene - Dec, 8, 2026: rename GxStatusColors to GenexyncStatusColors
+    final statusColors = GenexyncStatusColors.of(context);
+    // final statusColors = GxStatusColors.of(context);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('gx_sync'),
+        // Gene - Dec, 8, 2026: show genexync logo and brand name in entry app bar
+        title: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GenexyncLogo(size: 26),
+            SizedBox(width: 10),
+            Text('genexync'),
+          ],
+        ),
+        // title: const Text('gx_sync'),
         actions: [
           SignalBuilder(
             builder: (context) {
@@ -99,27 +116,34 @@ class _WorkspaceEntryScreenState extends State<WorkspaceEntryScreen> {
                         children: [
                           Row(
                             children: [
-                              Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: scheme.primary.withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: Icon(
-                                  Icons.account_tree_outlined,
-                                  color: scheme.primary,
-                                  size: 24,
-                                ),
-                              ),
+                              // Gene - Dec, 8, 2026: replace placeholder icon box with GenexyncLogo
+                              const GenexyncLogo(size: 46),
+                              // Container(
+                              //   padding: const EdgeInsets.all(10),
+                              //   decoration: BoxDecoration(
+                              //     color: scheme.primary.withValues(alpha: 0.12),
+                              //     borderRadius: BorderRadius.circular(12),
+                              //   ),
+                              //   child: Icon(
+                              //     Icons.account_tree_outlined,
+                              //     color: scheme.primary,
+                              //     size: 24,
+                              //   ),
+                              // ),
                               const SizedBox(width: 12),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
+                                    // Gene - Dec, 8, 2026: rename hero title to genexync Inventory
                                     Text(
-                                      'gx_sync Inventory',
+                                      'genexync Inventory',
                                       style: theme.textTheme.titleLarge,
                                     ),
+                                    // Text(
+                                    //   'gx_sync Inventory',
+                                    //   style: theme.textTheme.titleLarge,
+                                    // ),
                                     Text(
                                       'Multi-warehouse, location & hybrid POS core',
                                       style:
@@ -137,7 +161,8 @@ class _WorkspaceEntryScreenState extends State<WorkspaceEntryScreen> {
                             spacing: 8,
                             runSpacing: 8,
                             children: [
-                              GxStatusBadge(
+                              // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
+                              GenexyncStatusBadge(
                                 label: cloudReady
                                     ? 'Supabase Cloud Linked'
                                     : 'Local Sandbox Ready',
@@ -145,7 +170,7 @@ class _WorkspaceEntryScreenState extends State<WorkspaceEntryScreen> {
                                     ? statusColors.synced
                                     : scheme.primary,
                               ),
-                              GxStatusBadge(
+                              GenexyncStatusBadge(
                                 label: widget.settingsStore.offlineModeEnabled
                                         .value
                                     ? 'Offline Mode ON'
@@ -155,6 +180,24 @@ class _WorkspaceEntryScreenState extends State<WorkspaceEntryScreen> {
                                     ? statusColors.warning
                                     : scheme.onSurfaceVariant,
                               ),
+                              // GxStatusBadge(
+                              //   label: cloudReady
+                              //       ? 'Supabase Cloud Linked'
+                              //       : 'Local Sandbox Ready',
+                              //   color: cloudReady
+                              //       ? statusColors.synced
+                              //       : scheme.primary,
+                              // ),
+                              // GxStatusBadge(
+                              //   label: widget.settingsStore.offlineModeEnabled
+                              //           .value
+                              //       ? 'Offline Mode ON'
+                              //       : 'Online-Only Default',
+                              //   color: widget.settingsStore.offlineModeEnabled
+                              //           .value
+                              //       ? statusColors.warning
+                              //       : scheme.onSurfaceVariant,
+                              // ),
                             ],
                           ),
                           if (err != null) ...[

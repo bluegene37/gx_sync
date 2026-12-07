@@ -5,10 +5,14 @@
 // 'flutter create' template.
 
 // The application's name. By default this is also the title of the Flutter window.
-PRODUCT_NAME = gx_sync
+// Gene - Dec, 8, 2026: rename macOS app name, bundle id, and copyright to genexync
+PRODUCT_NAME = genexync
+// PRODUCT_NAME = gx_sync
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.gxsync.gxSync
+PRODUCT_BUNDLE_IDENTIFIER = com.genexync.genexync
+// PRODUCT_BUNDLE_IDENTIFIER = com.gxsync.gxSync
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 com.gxsync. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 com.genexync. All rights reserved.
+// PRODUCT_COPYRIGHT = Copyright © 2026 com.gxsync. All rights reserved.

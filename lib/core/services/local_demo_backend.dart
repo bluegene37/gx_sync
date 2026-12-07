@@ -1,11 +1,19 @@
-import 'package:gx_sync/core/models/inventory_balance.dart';
-import 'package:gx_sync/core/models/product_catalog.dart';
-import 'package:gx_sync/core/models/stock_node.dart';
-import 'package:gx_sync/core/models/stock_transfer.dart';
-import 'package:gx_sync/core/models/sync_event.dart';
-import 'package:gx_sync/core/services/supabase_sync_service.dart';
-import 'package:gx_sync/core/services/workspace_admin_service.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/models/inventory_balance.dart';
+import 'package:genexync/core/models/product_catalog.dart';
+import 'package:genexync/core/models/stock_node.dart';
+import 'package:genexync/core/models/stock_transfer.dart';
+import 'package:genexync/core/models/sync_event.dart';
+import 'package:genexync/core/services/supabase_sync_service.dart';
+import 'package:genexync/core/services/workspace_admin_service.dart';
 import 'package:uuid/uuid.dart';
+// import 'package:gx_sync/core/models/inventory_balance.dart';
+// import 'package:gx_sync/core/models/product_catalog.dart';
+// import 'package:gx_sync/core/models/stock_node.dart';
+// import 'package:gx_sync/core/models/stock_transfer.dart';
+// import 'package:gx_sync/core/models/sync_event.dart';
+// import 'package:gx_sync/core/services/supabase_sync_service.dart';
+// import 'package:gx_sync/core/services/workspace_admin_service.dart';
 
 /// In-memory server mirror for Local Demo mode so all Phase 2 screens work
 /// identically in Online-Only and Offline Mode without requiring cloud keys.

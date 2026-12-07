@@ -2,13 +2,21 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:drift/drift.dart';
-import 'package:gx_sync/core/db/app_database.dart';
-import 'package:gx_sync/core/db/tables/catalog_tables.dart';
-import 'package:gx_sync/core/db/tables/inventory_tables.dart';
-import 'package:gx_sync/core/db/tables/stock_node_tables.dart';
-import 'package:gx_sync/core/db/tables/sync_tables.dart';
-import 'package:gx_sync/core/db/tables/transfer_tables.dart';
-import 'package:gx_sync/core/models/sync_event.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/db/app_database.dart';
+import 'package:genexync/core/db/tables/catalog_tables.dart';
+import 'package:genexync/core/db/tables/inventory_tables.dart';
+import 'package:genexync/core/db/tables/stock_node_tables.dart';
+import 'package:genexync/core/db/tables/sync_tables.dart';
+import 'package:genexync/core/db/tables/transfer_tables.dart';
+import 'package:genexync/core/models/sync_event.dart';
+// import 'package:gx_sync/core/db/app_database.dart';
+// import 'package:gx_sync/core/db/tables/catalog_tables.dart';
+// import 'package:gx_sync/core/db/tables/inventory_tables.dart';
+// import 'package:gx_sync/core/db/tables/stock_node_tables.dart';
+// import 'package:gx_sync/core/db/tables/sync_tables.dart';
+// import 'package:gx_sync/core/db/tables/transfer_tables.dart';
+// import 'package:gx_sync/core/models/sync_event.dart';
 
 part 'sync_outbox_dao.g.dart';
 

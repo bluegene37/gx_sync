@@ -1,8 +1,14 @@
-import 'package:gx_sync/core/models/inventory_balance.dart';
-import 'package:gx_sync/core/models/pos_sale.dart';
-import 'package:gx_sync/core/models/product_catalog.dart';
-import 'package:gx_sync/core/models/stock_node.dart';
-import 'package:gx_sync/core/models/stock_transfer.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/models/inventory_balance.dart';
+import 'package:genexync/core/models/pos_sale.dart';
+import 'package:genexync/core/models/product_catalog.dart';
+import 'package:genexync/core/models/stock_node.dart';
+import 'package:genexync/core/models/stock_transfer.dart';
+// import 'package:gx_sync/core/models/inventory_balance.dart';
+// import 'package:gx_sync/core/models/pos_sale.dart';
+// import 'package:gx_sync/core/models/product_catalog.dart';
+// import 'package:gx_sync/core/models/stock_node.dart';
+// import 'package:gx_sync/core/models/stock_transfer.dart';
 
 class LocalStockDelta {
   const LocalStockDelta({

@@ -1,12 +1,20 @@
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:gx_sync/core/db/app_database.dart';
-import 'package:gx_sync/core/models/stock_node.dart';
-import 'package:gx_sync/core/models/stock_transfer.dart';
-import 'package:gx_sync/core/models/sync_event.dart';
-import 'package:gx_sync/core/services/local_demo_backend.dart';
-import 'package:gx_sync/core/state/transfer_store.dart';
-import 'package:gx_sync/ui/widgets/formatters.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/db/app_database.dart';
+import 'package:genexync/core/models/stock_node.dart';
+import 'package:genexync/core/models/stock_transfer.dart';
+import 'package:genexync/core/models/sync_event.dart';
+import 'package:genexync/core/services/local_demo_backend.dart';
+import 'package:genexync/core/state/transfer_store.dart';
+import 'package:genexync/ui/widgets/formatters.dart';
+// import 'package:gx_sync/core/db/app_database.dart';
+// import 'package:gx_sync/core/models/stock_node.dart';
+// import 'package:gx_sync/core/models/stock_transfer.dart';
+// import 'package:gx_sync/core/models/sync_event.dart';
+// import 'package:gx_sync/core/services/local_demo_backend.dart';
+// import 'package:gx_sync/core/state/transfer_store.dart';
+// import 'package:gx_sync/ui/widgets/formatters.dart';
 
 void main() {
   test('GxFormatters parses and formats minor units without float drift', () {

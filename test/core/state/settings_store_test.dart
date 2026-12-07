@@ -2,16 +2,26 @@ import 'dart:async';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:gx_sync/core/db/app_database.dart';
-import 'package:gx_sync/core/models/product_catalog.dart';
-import 'package:gx_sync/core/models/stock_node.dart';
-import 'package:gx_sync/core/models/sync_event.dart';
-import 'package:gx_sync/core/repositories/inventory_repository.dart';
-import 'package:gx_sync/core/services/connectivity_service.dart';
-import 'package:gx_sync/core/services/supabase_sync_service.dart';
-import 'package:gx_sync/core/state/settings_store.dart';
-import 'package:gx_sync/core/sync/sync_engine.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/db/app_database.dart';
+import 'package:genexync/core/models/product_catalog.dart';
+import 'package:genexync/core/models/stock_node.dart';
+import 'package:genexync/core/models/sync_event.dart';
+import 'package:genexync/core/repositories/inventory_repository.dart';
+import 'package:genexync/core/services/connectivity_service.dart';
+import 'package:genexync/core/services/supabase_sync_service.dart';
+import 'package:genexync/core/state/settings_store.dart';
+import 'package:genexync/core/sync/sync_engine.dart';
 import 'package:material_ui/material_ui.dart';
+// import 'package:gx_sync/core/db/app_database.dart';
+// import 'package:gx_sync/core/models/product_catalog.dart';
+// import 'package:gx_sync/core/models/stock_node.dart';
+// import 'package:gx_sync/core/models/sync_event.dart';
+// import 'package:gx_sync/core/repositories/inventory_repository.dart';
+// import 'package:gx_sync/core/services/connectivity_service.dart';
+// import 'package:gx_sync/core/services/supabase_sync_service.dart';
+// import 'package:gx_sync/core/state/settings_store.dart';
+// import 'package:gx_sync/core/sync/sync_engine.dart';
 
 class _ToggleConnectivity implements ConnectivityMonitor {
   _ToggleConnectivity(this._online);

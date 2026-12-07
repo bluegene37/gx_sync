@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gene - Dec, 8, 2026: build Flutter Web admin for Vercel with compile-time Supabase defines
+# Gene - Dec, 8, 2026: build genexync Flutter Web admin for Vercel with compile-time Supabase defines
 set -euo pipefail
 
 export CI=true
@@ -31,7 +31,7 @@ if [ -n "$RESOLVED_SUPABASE_ANON_KEY" ]; then
 fi
 
 if [ -z "$RESOLVED_SUPABASE_URL" ] || { [ -z "$RESOLVED_SUPABASE_PUBLISHABLE_KEY" ] && [ -z "$RESOLVED_SUPABASE_ANON_KEY" ]; }; then
-  echo "Warning: SUPABASE_URL or Supabase key is missing; building web admin in Local Demo mode."
+  echo "Warning: SUPABASE_URL or Supabase key is missing; building genexync web admin in Local Demo mode."
 else
   echo "Supabase Cloud configuration detected; injecting compile-time defines."
 fi
@@ -54,4 +54,4 @@ for artifact in \
   fi
 done
 
-echo "Verified build/web output artifacts."
+echo "Verified genexync build/web output artifacts."

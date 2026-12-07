@@ -1,8 +1,13 @@
 import 'package:drift/drift.dart';
-import 'package:gx_sync/core/db/app_database.dart';
-import 'package:gx_sync/core/db/tables/inventory_tables.dart';
-import 'package:gx_sync/core/db/tables/sync_tables.dart';
-import 'package:gx_sync/core/models/inventory_balance.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/db/app_database.dart';
+import 'package:genexync/core/db/tables/inventory_tables.dart';
+import 'package:genexync/core/db/tables/sync_tables.dart';
+import 'package:genexync/core/models/inventory_balance.dart';
+// import 'package:gx_sync/core/db/app_database.dart';
+// import 'package:gx_sync/core/db/tables/inventory_tables.dart';
+// import 'package:gx_sync/core/db/tables/sync_tables.dart';
+// import 'package:gx_sync/core/models/inventory_balance.dart';
 
 part 'inventory_dao.g.dart';
 

@@ -89,14 +89,23 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.gxsync" "\0"
-            VALUE "FileDescription", "gx_sync" "\0"
+            // Gene - Dec, 8, 2026: rename Windows version metadata to genexync
+            VALUE "CompanyName", "com.genexync" "\0"
+            VALUE "FileDescription", "genexync" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "gx_sync" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.gxsync. All rights reserved." "\0"
-            VALUE "OriginalFilename", "gx_sync.exe" "\0"
-            VALUE "ProductName", "gx_sync" "\0"
+            VALUE "InternalName", "genexync" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 com.genexync. All rights reserved." "\0"
+            VALUE "OriginalFilename", "genexync.exe" "\0"
+            VALUE "ProductName", "genexync" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
+            // VALUE "CompanyName", "com.gxsync" "\0"
+            // VALUE "FileDescription", "gx_sync" "\0"
+            // VALUE "FileVersion", VERSION_AS_STRING "\0"
+            // VALUE "InternalName", "gx_sync" "\0"
+            // VALUE "LegalCopyright", "Copyright (C) 2026 com.gxsync. All rights reserved." "\0"
+            // VALUE "OriginalFilename", "gx_sync.exe" "\0"
+            // VALUE "ProductName", "gx_sync" "\0"
+            // VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
     BLOCK "VarFileInfo"

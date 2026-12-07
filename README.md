@@ -1,6 +1,6 @@
-# gx_sync
+# genexync
 
-A new Flutter project.
+Multi-warehouse, location, and hybrid POS inventory sync.
 
 ## Getting Started
 

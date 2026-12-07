@@ -1,9 +1,15 @@
 import 'package:drift/drift.dart';
-import 'package:gx_sync/core/db/app_database.dart';
-import 'package:gx_sync/core/db/tables/catalog_tables.dart';
-import 'package:gx_sync/core/db/tables/stock_node_tables.dart';
-import 'package:gx_sync/core/models/product_catalog.dart';
-import 'package:gx_sync/core/models/stock_node.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/db/app_database.dart';
+import 'package:genexync/core/db/tables/catalog_tables.dart';
+import 'package:genexync/core/db/tables/stock_node_tables.dart';
+import 'package:genexync/core/models/product_catalog.dart';
+import 'package:genexync/core/models/stock_node.dart';
+// import 'package:gx_sync/core/db/app_database.dart';
+// import 'package:gx_sync/core/db/tables/catalog_tables.dart';
+// import 'package:gx_sync/core/db/tables/stock_node_tables.dart';
+// import 'package:gx_sync/core/models/product_catalog.dart';
+// import 'package:gx_sync/core/models/stock_node.dart';
 
 part 'catalog_dao.g.dart';
 

@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Gene - Dec, 8, 2026: rename Android launcher label from gx_sync to genexync -->
     <application
-        android:label="gx_sync"
+        android:label="genexync"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

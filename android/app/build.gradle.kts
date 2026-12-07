@@ -5,7 +5,9 @@ plugins {
 }
 
 android {
-    namespace = "com.gxsync.gx_sync"
+    // Gene - Dec, 8, 2026: rename Android namespace to com.genexync.genexync
+    namespace = "com.genexync.genexync"
+    // namespace = "com.gxsync.gx_sync"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -16,7 +18,9 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.gxsync.gx_sync"
+        // Gene - Dec, 8, 2026: rename Android applicationId to com.genexync.genexync
+        applicationId = "com.genexync.genexync"
+        // applicationId = "com.gxsync.gx_sync"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

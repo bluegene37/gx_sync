@@ -1,4 +1,6 @@
--- Integration test suite for gx_sync Postgres schema, RLS, and inventory/sync RPCs.
+-- Gene - Dec, 8, 2026: rename integration test comments and notice to genexync
+-- Integration test suite for genexync Postgres schema, RLS, and inventory/sync RPCs.
+-- -- Integration test suite for gx_sync Postgres schema, RLS, and inventory/sync RPCs.
 -- Runs cleanly against Supabase Postgres (or local Postgres with auth.uid() stub).
 
 begin;
@@ -280,7 +282,9 @@ begin
   end;
   assert v_failed_cross_tenant, 'User B should not be allowed to push into Org A';
 
-  raise notice 'ALL 11 GX_SYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
+  -- Gene - Dec, 8, 2026: update pass notice to GENEXYNC
+  raise notice 'ALL 11 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
+  -- raise notice 'ALL 11 GX_SYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
 end;
 $$;
 

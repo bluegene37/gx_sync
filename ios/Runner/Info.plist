@@ -7,7 +7,9 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Gx Sync</string>
+	<!-- Gene - Dec, 8, 2026: rename iOS display name to genexync -->
+	<string>genexync</string>
+	<!-- <string>Gx Sync</string> -->
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -15,7 +17,9 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>gx_sync</string>
+	<!-- Gene - Dec, 8, 2026: rename iOS bundle name to genexync -->
+	<string>genexync</string>
+	<!-- <string>gx_sync</string> -->
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

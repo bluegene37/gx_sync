@@ -1,10 +1,13 @@
 # Project-level configuration.
 cmake_minimum_required(VERSION 3.14)
-project(gx_sync LANGUAGES CXX)
+# Gene - Dec, 8, 2026: rename Windows project and binary to genexync
+project(genexync LANGUAGES CXX)
+# project(gx_sync LANGUAGES CXX)
 
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
-set(BINARY_NAME "gx_sync")
+set(BINARY_NAME "genexync")
+# set(BINARY_NAME "gx_sync")
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.

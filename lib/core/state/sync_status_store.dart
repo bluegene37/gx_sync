@@ -1,8 +1,11 @@
 import 'dart:async';
 
-import 'package:gx_sync/core/db/app_database.dart';
-import 'package:gx_sync/core/sync/sync_engine.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/db/app_database.dart';
+import 'package:genexync/core/sync/sync_engine.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+// import 'package:gx_sync/core/db/app_database.dart';
+// import 'package:gx_sync/core/sync/sync_engine.dart';
 
 class SyncStatusStore {
   SyncStatusStore({

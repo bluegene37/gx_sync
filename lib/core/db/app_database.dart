@@ -1,18 +1,32 @@
 import 'package:drift/drift.dart';
-import 'package:gx_sync/core/db/daos/catalog_dao.dart';
-import 'package:gx_sync/core/db/daos/inventory_dao.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/db/daos/catalog_dao.dart';
+import 'package:genexync/core/db/daos/inventory_dao.dart';
 // Gene - Dec, 6, 2026: register SettingsDao and AppSettingsTable for device settings
-import 'package:gx_sync/core/db/daos/settings_dao.dart';
-import 'package:gx_sync/core/db/daos/sync_outbox_dao.dart';
-import 'package:gx_sync/core/db/daos/transfer_dao.dart';
-import 'package:gx_sync/core/db/database_connection.dart';
-import 'package:gx_sync/core/db/tables/catalog_tables.dart';
-import 'package:gx_sync/core/db/tables/inventory_tables.dart';
-import 'package:gx_sync/core/db/tables/pos_sale_tables.dart';
-import 'package:gx_sync/core/db/tables/settings_tables.dart';
-import 'package:gx_sync/core/db/tables/stock_node_tables.dart';
-import 'package:gx_sync/core/db/tables/sync_tables.dart';
-import 'package:gx_sync/core/db/tables/transfer_tables.dart';
+import 'package:genexync/core/db/daos/settings_dao.dart';
+import 'package:genexync/core/db/daos/sync_outbox_dao.dart';
+import 'package:genexync/core/db/daos/transfer_dao.dart';
+import 'package:genexync/core/db/database_connection.dart';
+import 'package:genexync/core/db/tables/catalog_tables.dart';
+import 'package:genexync/core/db/tables/inventory_tables.dart';
+import 'package:genexync/core/db/tables/pos_sale_tables.dart';
+import 'package:genexync/core/db/tables/settings_tables.dart';
+import 'package:genexync/core/db/tables/stock_node_tables.dart';
+import 'package:genexync/core/db/tables/sync_tables.dart';
+import 'package:genexync/core/db/tables/transfer_tables.dart';
+// import 'package:gx_sync/core/db/daos/catalog_dao.dart';
+// import 'package:gx_sync/core/db/daos/inventory_dao.dart';
+// import 'package:gx_sync/core/db/daos/settings_dao.dart';
+// import 'package:gx_sync/core/db/daos/sync_outbox_dao.dart';
+// import 'package:gx_sync/core/db/daos/transfer_dao.dart';
+// import 'package:gx_sync/core/db/database_connection.dart';
+// import 'package:gx_sync/core/db/tables/catalog_tables.dart';
+// import 'package:gx_sync/core/db/tables/inventory_tables.dart';
+// import 'package:gx_sync/core/db/tables/pos_sale_tables.dart';
+// import 'package:gx_sync/core/db/tables/settings_tables.dart';
+// import 'package:gx_sync/core/db/tables/stock_node_tables.dart';
+// import 'package:gx_sync/core/db/tables/sync_tables.dart';
+// import 'package:gx_sync/core/db/tables/transfer_tables.dart';
 
 part 'app_database.g.dart';
 
@@ -44,8 +58,11 @@ part 'app_database.g.dart';
   ],
 )
 class AppDatabase extends _$AppDatabase {
-  AppDatabase({String name = 'gx_sync'})
-      : super(openGxSyncConnection(name: name));
+  // Gene - Dec, 8, 2026: rename default Drift DB name and opener to genexync
+  AppDatabase({String name = 'genexync'})
+      : super(openGenexyncConnection(name: name));
+  // AppDatabase({String name = 'gx_sync'})
+  //     : super(openGxSyncConnection(name: name));
 
   AppDatabase.forTesting(super.executor);
 

@@ -1,11 +1,17 @@
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:gx_sync/app/gx_sync_app.dart';
-import 'package:gx_sync/core/db/app_database.dart';
-import 'package:gx_sync/core/services/local_demo_backend.dart';
-import 'package:gx_sync/core/state/workspace_session_store.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/app/genexync_app.dart';
+import 'package:genexync/core/db/app_database.dart';
+import 'package:genexync/core/services/local_demo_backend.dart';
+import 'package:genexync/core/state/workspace_session_store.dart';
+import 'package:genexync/ui/widgets/genexync_logo.dart';
 import 'package:material_ui/material_ui.dart';
+// import 'package:gx_sync/app/gx_sync_app.dart';
+// import 'package:gx_sync/core/db/app_database.dart';
+// import 'package:gx_sync/core/services/local_demo_backend.dart';
+// import 'package:gx_sync/core/state/workspace_session_store.dart';
 
 void main() {
   setUpAll(() {
@@ -22,10 +28,13 @@ void main() {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
     final session = WorkspaceSessionStore(db: db, isSupabaseConfigured: false);
 
-    await tester.pumpWidget(GxSyncApp(database: db, sessionStore: session));
+    // Gene - Dec, 8, 2026: boot GenexyncApp and check GenexyncLogo in desktop flow
+    await tester.pumpWidget(GenexyncApp(database: db, sessionStore: session));
+    // await tester.pumpWidget(GxSyncApp(database: db, sessionStore: session));
     await tester.pump(const Duration(milliseconds: 100));
 
     // 1. Enter Local Demo Workspace from entry screen
+    expect(find.byType(GenexyncLogo), findsAtLeastNWidgets(1));
     expect(find.text('Open Local Demo Workspace'), findsOneWidget);
     await tester.tap(find.text('Open Local Demo Workspace'));
     await tester.pump(const Duration(milliseconds: 300));
@@ -129,7 +138,9 @@ void main() {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
     final session = WorkspaceSessionStore(db: db, isSupabaseConfigured: false);
 
-    await tester.pumpWidget(GxSyncApp(database: db, sessionStore: session));
+    // Gene - Dec, 8, 2026: boot GenexyncApp in mobile flow
+    await tester.pumpWidget(GenexyncApp(database: db, sessionStore: session));
+    // await tester.pumpWidget(GxSyncApp(database: db, sessionStore: session));
     await tester.pump(const Duration(milliseconds: 100));
 
     await tester.tap(find.text('Open Local Demo Workspace'));

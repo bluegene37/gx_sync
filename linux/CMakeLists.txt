@@ -4,10 +4,13 @@ project(runner LANGUAGES CXX)
 
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
-set(BINARY_NAME "gx_sync")
+# Gene - Dec, 8, 2026: rename Linux binary and application id to genexync
+set(BINARY_NAME "genexync")
+# set(BINARY_NAME "gx_sync")
 # The unique GTK application identifier for this application. See:
 # https://wiki.gnome.org/HowDoI/ChooseApplicationID
-set(APPLICATION_ID "com.gxsync.gx_sync")
+set(APPLICATION_ID "com.genexync.genexync")
+# set(APPLICATION_ID "com.gxsync.gx_sync")
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.

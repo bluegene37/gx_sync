@@ -49,8 +49,9 @@ abstract class AppColors {
 }
 
 /// Brightness-aware semantic colors for sync health, low stock, and discrepancies.
-class GxStatusColors {
-  const GxStatusColors._({
+// Gene - Dec, 8, 2026: rename GxStatusColors to GenexyncStatusColors
+class GenexyncStatusColors {
+  const GenexyncStatusColors._({
     required this.synced,
     required this.warning,
     required this.critical,
@@ -60,21 +61,48 @@ class GxStatusColors {
   final Color warning;
   final Color critical;
 
-  static GxStatusColors of(BuildContext context) {
+  static GenexyncStatusColors of(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return isDark
-        ? const GxStatusColors._(
+        ? const GenexyncStatusColors._(
             synced: AppColors.syncedDark,
             warning: AppColors.warningDark,
             critical: AppColors.criticalDark,
           )
-        : const GxStatusColors._(
+        : const GenexyncStatusColors._(
             synced: AppColors.synced,
             warning: AppColors.warning,
             critical: AppColors.critical,
           );
   }
 }
+
+// class GxStatusColors {
+//   const GxStatusColors._({
+//     required this.synced,
+//     required this.warning,
+//     required this.critical,
+//   });
+//
+//   final Color synced;
+//   final Color warning;
+//   final Color critical;
+//
+//   static GxStatusColors of(BuildContext context) {
+//     final isDark = Theme.of(context).brightness == Brightness.dark;
+//     return isDark
+//         ? const GxStatusColors._(
+//             synced: AppColors.syncedDark,
+//             warning: AppColors.warningDark,
+//             critical: AppColors.criticalDark,
+//           )
+//         : const GxStatusColors._(
+//             synced: AppColors.synced,
+//             warning: AppColors.warning,
+//             critical: AppColors.critical,
+//           );
+//   }
+// }
 
 /// Dual-shadow helpers for raised and soft Neumorphic surfaces.
 class NeumorphicTheme {

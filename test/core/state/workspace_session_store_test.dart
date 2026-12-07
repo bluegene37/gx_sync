@@ -1,8 +1,12 @@
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:gx_sync/core/db/app_database.dart';
-import 'package:gx_sync/core/services/local_demo_backend.dart';
-import 'package:gx_sync/core/state/workspace_session_store.dart';
+// Gene - Dec, 8, 2026: switch package imports to genexync
+import 'package:genexync/core/db/app_database.dart';
+import 'package:genexync/core/services/local_demo_backend.dart';
+import 'package:genexync/core/state/workspace_session_store.dart';
+// import 'package:gx_sync/core/db/app_database.dart';
+// import 'package:gx_sync/core/services/local_demo_backend.dart';
+// import 'package:gx_sync/core/state/workspace_session_store.dart';
 
 void main() {
   test('WorkspaceSessionStore boots Local Demo workspace with seeded hierarchy and disposes cleanly', () async {
