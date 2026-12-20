@@ -2,6 +2,8 @@
 import 'package:genexync/core/state/workspace_session_store.dart';
 import 'package:genexync/ui/features/catalog/catalog_setup_screen.dart';
 import 'package:genexync/ui/features/overview/overview_screen.dart';
+// Gene - Dec, 20, 2026: wire Phase 3 Hybrid POS screen into shell navigation
+import 'package:genexync/ui/features/pos/pos_terminal_screen.dart';
 import 'package:genexync/ui/features/receiving/receive_adjust_screen.dart';
 import 'package:genexync/ui/features/settings/settings_sync_screen.dart';
 import 'package:genexync/ui/features/transfers/transfers_screen.dart';
@@ -48,11 +50,17 @@ class AdaptiveWorkspaceShell extends StatefulWidget {
 class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
   int _index = 0;
 
+  // Gene - Dec, 20, 2026: add POS destination at index 1
   static const _items = [
     _NavItem(
       label: 'Overview',
       icon: Icons.account_tree_outlined,
       selectedIcon: Icons.account_tree,
+    ),
+    _NavItem(
+      label: 'POS',
+      icon: Icons.point_of_sale_outlined,
+      selectedIcon: Icons.point_of_sale,
     ),
     _NavItem(
       label: 'Receive & Adjust',
@@ -78,9 +86,10 @@ class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
 
   Widget _buildBody() => switch (_index) {
         0 => OverviewScreen(workspace: widget.workspace),
-        1 => ReceiveAdjustScreen(workspace: widget.workspace),
-        2 => TransfersScreen(workspace: widget.workspace),
-        3 => CatalogSetupScreen(workspace: widget.workspace),
+        1 => PosTerminalScreen(workspace: widget.workspace),
+        2 => ReceiveAdjustScreen(workspace: widget.workspace),
+        3 => TransfersScreen(workspace: widget.workspace),
+        4 => CatalogSetupScreen(workspace: widget.workspace),
         _ => SettingsSyncScreen(
             workspace: widget.workspace,
             sessionStore: widget.sessionStore,
@@ -198,8 +207,8 @@ class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
                                     const SizedBox(height: 2),
                                     Text(
                                       ws.isDemoMode
-                                          ? 'genexync · Local Demo'
-                                          : 'genexync · Supabase Cloud',
+                                          ? 'genexync · Local Demo (${ws.org.role})'
+                                          : 'genexync · Cloud (${ws.org.role})',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style:
@@ -238,9 +247,9 @@ class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
                                   itemBuilder: (context, i) {
                                     final item = _items[i];
                                     final selected = i == _index;
-                                    final badgeCount = i == 2
+                                    final badgeCount = i == 3
                                         ? inTransit
-                                        : (i == 4 ? pending : 0);
+                                        : (i == 5 ? pending : 0);
 
                                     return Padding(
                                       padding: const EdgeInsets.only(bottom: 8),

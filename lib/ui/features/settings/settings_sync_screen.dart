@@ -176,9 +176,44 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                                 recessed: true,
                                 borderRadius: AppTheme.controlRadius,
                                 padding: const EdgeInsets.all(10),
-                                child: Text(
-                                  '${row.eventType}: ${row.errorMessage ?? 'Rejected'}',
-                                  style: theme.textTheme.bodySmall,
+                                // Gene - Dec, 20, 2026: add Retry and Dismiss buttons on failed outbox items
+                                child: Wrap(
+                                  alignment: WrapAlignment.spaceBetween,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  children: [
+                                    Text(
+                                      '${row.eventType}: ${row.errorMessage ?? 'Rejected'}',
+                                      style: theme.textTheme.bodySmall,
+                                    ),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        TextButton.icon(
+                                          onPressed: () async {
+                                            await ws.db.syncOutboxDao
+                                                .retryFailedEvent(
+                                              row.idempotencyKey,
+                                            );
+                                            await ws.syncStatusStore.syncNow();
+                                          },
+                                          icon: const Icon(
+                                            Icons.refresh_rounded,
+                                            size: 15,
+                                          ),
+                                          label: const Text('Retry'),
+                                        ),
+                                        TextButton(
+                                          onPressed: () => ws.db.syncOutboxDao
+                                              .dismissFailedEvent(
+                                            row.idempotencyKey,
+                                          ),
+                                          child: const Text('Dismiss'),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
@@ -241,38 +276,106 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                           onSelectionChanged: (sel) =>
                               ws.settingsStore.setThemeMode(sel.first),
                         ),
+                        // Gene - Dec, 20, 2026: add currency symbol selector and show persistent device id
+                        const Divider(height: 22),
+                        Text(
+                          'Currency Symbol',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final symbol in [r'$', '₱', '€', '£', '¥'])
+                              ChoiceChip(
+                                label: Text(symbol),
+                                selected:
+                                    ws.settingsStore.currencySymbol.value ==
+                                        symbol,
+                                onSelected: (_) => ws.settingsStore
+                                    .setCurrencySymbol(symbol),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          'Device ID: ${ws.deviceId}',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontFamily: 'monospace',
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
                       ],
                     ),
                   ),
                   const SizedBox(height: 16),
                   NeumorphicSurface(
                     padding: const EdgeInsets.all(20),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                ws.org.name,
-                                style: theme.textTheme.titleMedium,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    ws.org.name,
+                                    style: theme.textTheme.titleMedium,
+                                  ),
+                                  Text(
+                                    '${ws.isDemoMode ? 'Local Demo Workspace' : 'Supabase Cloud'} · Role: ${ws.org.role}',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
                               ),
-                              Text(
-                                '${ws.isDemoMode ? 'Local Demo Workspace' : 'Supabase Cloud'} · Role: ${ws.org.role}',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: widget.sessionStore.signOut,
+                              icon: const Icon(Icons.logout_rounded, size: 16),
+                              label: Text(
+                                ws.isDemoMode ? 'Exit Demo' : 'Sign Out',
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
-                        OutlinedButton.icon(
-                          onPressed: widget.sessionStore.signOut,
-                          icon: const Icon(Icons.logout_rounded, size: 16),
-                          label: Text(
-                            ws.isDemoMode ? 'Exit Demo' : 'Sign Out',
+                        if (!ws.isDemoMode &&
+                            widget.sessionStore.availableOrgs.value.length >
+                                1) ...[
+                          const Divider(height: 22),
+                          Text(
+                            'Switch Organization',
+                            style: theme.textTheme.titleSmall,
                           ),
-                        ),
+                          const SizedBox(height: 8),
+                          for (final org
+                              in widget.sessionStore.availableOrgs.value)
+                            ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(
+                                org.id == ws.org.id
+                                    ? Icons.check_circle_rounded
+                                    : Icons.business_outlined,
+                                size: 18,
+                                color: org.id == ws.org.id
+                                    ? statusColors.synced
+                                    : scheme.onSurfaceVariant,
+                              ),
+                              title: Text(org.name),
+                              subtitle: Text('${org.slug} · ${org.role}'),
+                              onTap: org.id == ws.org.id
+                                  ? null
+                                  : () => widget.sessionStore
+                                      .switchSupabaseOrg(org),
+                            ),
+                        ],
                       ],
                     ),
                   ),

@@ -31,12 +31,17 @@ class SettingsStore {
     isUpdatingOfflineMode = signal<bool>(false);
     lastSettingsError = signal<String?>(null);
     themeMode = signal<ThemeMode>(ThemeMode.system);
+    // Gene - Dec, 20, 2026: track currency symbol and persistent device id
+    currencySymbol = signal<String>(r'$');
 
     _offlineSub = _db.settingsDao.watchOfflineModeEnabled().listen((enabled) {
       offlineModeEnabled.value = enabled;
     });
     _themeSub = _db.settingsDao.watchThemeModeName().listen((name) {
       themeMode.value = _parseThemeMode(name);
+    });
+    _currencySub = _db.settingsDao.watchCurrencySymbol().listen((symbol) {
+      currencySymbol.value = symbol;
     });
   }
 
@@ -80,9 +85,11 @@ class SettingsStore {
   late final Signal<String?> lastSettingsError;
   // Gene - Dec, 6, 2026: reactive ThemeMode signal
   late final Signal<ThemeMode> themeMode;
+  late final Signal<String> currencySymbol;
 
   StreamSubscription<bool>? _offlineSub;
   StreamSubscription<String>? _themeSub;
+  StreamSubscription<String>? _currencySub;
 
   static ThemeMode _parseThemeMode(String name) => switch (name) {
         'light' => ThemeMode.light,
@@ -93,6 +100,12 @@ class SettingsStore {
   Future<void> setThemeMode(ThemeMode mode) async {
     await _db.settingsDao.setThemeModeName(mode.name);
     themeMode.value = mode;
+  }
+
+  Future<void> setCurrencySymbol(String symbol) async {
+    final clean = symbol.trim().isEmpty ? r'$' : symbol.trim();
+    await _db.settingsDao.setCurrencySymbol(clean);
+    currencySymbol.value = clean;
   }
 
   /// Toggles Offline Mode for this device.
@@ -130,5 +143,6 @@ class SettingsStore {
     await _offlineSub?.cancel();
     // Gene - Dec, 6, 2026: cancel theme stream subscription on dispose
     await _themeSub?.cancel();
+    await _currencySub?.cancel();
   }
 }

@@ -80,4 +80,19 @@ class GxFormatters {
         DiscrepancyType.transferShortage => 'Transfer Shortage',
         DiscrepancyType.transferDamage => 'Transfer Damage',
       };
+
+  // Gene - Dec, 20, 2026: readable labels for stock_ledger movement reasons
+  static String ledgerReasonLabel(String reason) => switch (reason) {
+        'receive' => 'Inbound Receive',
+        'transfer_dispatch' => 'Transfer Dispatch',
+        'transfer_receive' => 'Transfer Receive',
+        'transfer_damage' => 'Transfer Damage',
+        'transfer_shortage' => 'Transfer Shortage',
+        'direct_transfer' => 'Direct Move',
+        'pos_sale' => 'POS Sale',
+        'pos_return' => 'POS Return',
+        'adjustment' => 'Stocktake Adj',
+        'opening_balance' => 'Opening Balance',
+        _ => reason,
+      };
 }

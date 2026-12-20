@@ -66,9 +66,12 @@ class AppDatabase extends _$AppDatabase {
 
   AppDatabase.forTesting(super.executor);
 
-  // Gene - Dec, 6, 2026: bump schema to v2 for app_settings table
+  // Gene - Dec, 20, 2026: bump schema to v3 for transfer pendingOutboxKey and unique line index
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
+  // // Gene - Dec, 6, 2026: bump schema to v2 for app_settings table
+  // @override
+  // int get schemaVersion => 2;
   // @override
   // int get schemaVersion => 1;
 
@@ -92,10 +95,32 @@ class AppDatabase extends _$AppDatabase {
             'CREATE INDEX IF NOT EXISTS idx_outbox_queue '
             'ON sync_outbox (org_id, status, created_at)',
           );
+          // Gene - Dec, 20, 2026: prevent duplicate transfer line rows per product
+          await customStatement(
+            'CREATE UNIQUE INDEX IF NOT EXISTS idx_transfer_lines_trf_prod '
+            'ON stock_transfer_lines (transfer_id, product_id)',
+          );
         },
         onUpgrade: (m, from, to) async {
           if (from < 2) {
             await m.createTable(appSettingsTable);
+          }
+          if (from < 3) {
+            await m.addColumn(
+              stockTransfersTable,
+              stockTransfersTable.pendingOutboxKey,
+            );
+            await customStatement(
+              'DELETE FROM stock_transfer_lines '
+              'WHERE rowid NOT IN ('
+              '  SELECT MAX(rowid) FROM stock_transfer_lines '
+              '  GROUP BY transfer_id, product_id'
+              ')',
+            );
+            await customStatement(
+              'CREATE UNIQUE INDEX IF NOT EXISTS idx_transfer_lines_trf_prod '
+              'ON stock_transfer_lines (transfer_id, product_id)',
+            );
           }
         },
       );

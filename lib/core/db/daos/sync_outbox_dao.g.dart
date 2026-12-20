@@ -25,6 +25,10 @@ mixin _$SyncOutboxDaoMixin on DatabaseAccessor<AppDatabase> {
       attachedDatabase.stockTransferLinesTable;
   $StockDiscrepanciesTableTable get stockDiscrepanciesTable =>
       attachedDatabase.stockDiscrepanciesTable;
+  $LocalPosSalesTableTable get localPosSalesTable =>
+      attachedDatabase.localPosSalesTable;
+  $LocalPosSaleLinesTableTable get localPosSaleLinesTable =>
+      attachedDatabase.localPosSaleLinesTable;
   SyncOutboxDaoManager get managers => SyncOutboxDaoManager(this);
 }
 
@@ -87,5 +91,15 @@ class SyncOutboxDaoManager {
       $$StockDiscrepanciesTableTableTableManager(
         _db.attachedDatabase,
         _db.stockDiscrepanciesTable,
+      );
+  $$LocalPosSalesTableTableTableManager get localPosSalesTable =>
+      $$LocalPosSalesTableTableTableManager(
+        _db.attachedDatabase,
+        _db.localPosSalesTable,
+      );
+  $$LocalPosSaleLinesTableTableTableManager get localPosSaleLinesTable =>
+      $$LocalPosSaleLinesTableTableTableManager(
+        _db.attachedDatabase,
+        _db.localPosSaleLinesTable,
       );
 }

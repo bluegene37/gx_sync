@@ -49,12 +49,14 @@ class _TransfersScreenState extends State<TransfersScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  // Gene - Dec, 20, 2026: unify multi-line dispatch and request dialog using cached UOMs
   Future<void> _openDispatchDialog(
     List<StockNode> nodes,
-    List<Product> products,
-  ) async {
+    List<Product> products, {
+    bool isRequest = false,
+  }) async {
     if (nodes.length < 2 || products.isEmpty) {
-      _showSnack('Need at least 2 stock nodes and 1 product to dispatch.');
+      _showSnack('Need at least 2 stock nodes and 1 product.');
       return;
     }
 
@@ -62,24 +64,37 @@ class _TransfersScreenState extends State<TransfersScreen> {
     var toId = nodes[1].id;
     var prodId = products.first.id;
     String? uomId;
-    // Gene - Dec, 6, 2026: use plain strings + TextFormField in modal dialogs to avoid dispose-during-pop errors
     var qtyText = '1';
     var notesText = '';
+    final staged = <({
+      String productId,
+      String? uomId,
+      int inputQty,
+      String label,
+    })>[];
+    final uomsByProduct = widget.workspace.catalogStore.uomsByProductId.value;
+    final productById = {for (final p in products) p.id: p};
 
     final submitted = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) {
+          final uoms = uomsByProduct[prodId] ?? const <ProductUom>[];
+          final activeUom = uoms.firstWhereOrNull((u) => u.id == uomId) ??
+              uoms.firstOrNull;
+          uomId = activeUom?.id;
+
           return AlertDialog(
-            title: const Text('Dispatch 2-Step Transfer'),
+            title: Text(
+              isRequest ? 'Request Stock Transfer' : 'Dispatch 2-Step Transfer',
+            ),
             content: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
+              constraints: const BoxConstraints(maxWidth: 480),
               child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Gene - Dec, 6, 2026: expand dropdowns to prevent narrow mobile overflow
                     DropdownButtonFormField<String>(
                       initialValue: fromId,
                       isExpanded: true,
@@ -152,52 +167,97 @@ class _TransfersScreenState extends State<TransfersScreen> {
                       },
                     ),
                     const SizedBox(height: 12),
-                    StreamBuilder<List<ProductUom>>(
-                      stream: widget.workspace.catalogRepository
-                          .watchUomsForProduct(widget.workspace.org.id, prodId),
-                      builder: (context, snap) {
-                        final uoms = snap.data ?? const [];
-                        final activeUom =
-                            uoms.firstWhereOrNull((u) => u.id == uomId) ??
-                                uoms.firstOrNull;
-                        uomId = activeUom?.id;
-                        return Column(
-                          children: [
-                            if (uoms.isNotEmpty) ...[
-                              DropdownButtonFormField<String>(
-                                initialValue: activeUom?.id,
-                                isExpanded: true,
-                                decoration: const InputDecoration(
-                                  labelText: 'Unit / Pack',
-                                ),
-                                items: [
-                                  for (final u in uoms)
-                                    DropdownMenuItem(
-                                      value: u.id,
-                                      child: Text(
-                                        '${u.name} (x${u.multiplierToBase})',
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                ],
-                                onChanged: (v) =>
-                                    setDialogState(() => uomId = v),
-                              ),
-                              const SizedBox(height: 12),
-                            ],
-                            TextFormField(
-                              initialValue: qtyText,
-                              keyboardType: TextInputType.number,
-                              onChanged: (v) => qtyText = v,
-                              decoration: InputDecoration(
-                                labelText:
-                                    'Dispatch Qty (${activeUom?.uomCode ?? 'pcs'})',
+                    if (uoms.isNotEmpty) ...[
+                      DropdownButtonFormField<String>(
+                        key: ValueKey('trf-uom-$prodId'),
+                        initialValue: activeUom?.id,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Unit / Pack',
+                        ),
+                        items: [
+                          for (final u in uoms)
+                            DropdownMenuItem(
+                              value: u.id,
+                              child: Text(
+                                '${u.name} (x${u.multiplierToBase})',
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
-                          ],
-                        );
-                      },
+                        ],
+                        onChanged: (v) => setDialogState(() => uomId = v),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            initialValue: qtyText,
+                            keyboardType: TextInputType.number,
+                            onChanged: (v) => qtyText = v,
+                            decoration: InputDecoration(
+                              labelText:
+                                  '${isRequest ? 'Request' : 'Dispatch'} Qty (${activeUom?.uomCode ?? 'pcs'})',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            final q = int.tryParse(qtyText.trim()) ?? 0;
+                            if (q <= 0) return;
+                            if (staged.any((s) => s.productId == prodId)) return;
+                            final prodName = productById[prodId]?.name ?? prodId;
+                            final uomCode = activeUom?.uomCode ?? 'pcs';
+                            setDialogState(() {
+                              staged.add((
+                                productId: prodId,
+                                uomId: activeUom?.id,
+                                inputQty: q,
+                                label: '$prodName · $q $uomCode',
+                              ));
+                            });
+                          },
+                          icon: const Icon(Icons.add_rounded, size: 16),
+                          label: const Text('Add Line'),
+                        ),
+                      ],
                     ),
+                    if (staged.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      NeumorphicSurface(
+                        recessed: true,
+                        borderRadius: AppTheme.controlRadius,
+                        padding: const EdgeInsets.all(10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Lines (${staged.length})',
+                              style: Theme.of(context).textTheme.labelMedium,
+                            ),
+                            for (var i = 0; i < staged.length; i++)
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      staged[i].label,
+                                      style: Theme.of(context).textTheme.bodySmall,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    icon: const Icon(Icons.close_rounded, size: 15),
+                                    onPressed: () =>
+                                        setDialogState(() => staged.removeAt(i)),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     TextFormField(
                       initialValue: notesText,
@@ -217,7 +277,9 @@ class _TransfersScreenState extends State<TransfersScreen> {
               ),
               FilledButton(
                 onPressed: () => Navigator.of(context).pop(true),
-                child: const Text('Dispatch to In-Transit'),
+                child: Text(
+                  isRequest ? 'Submit Request' : 'Dispatch to In-Transit',
+                ),
               ),
             ],
           );
@@ -225,29 +287,88 @@ class _TransfersScreenState extends State<TransfersScreen> {
       ),
     );
 
-    final qty = int.tryParse(qtyText.trim()) ?? 0;
-    final notes = notesText.trim();
-
     if (submitted != true) return;
-    if (qty <= 0) {
-      _showSnack('Enter a positive dispatch quantity.');
-      return;
+    final notes = notesText.trim();
+    final linesToSend = <MovementLineInput>[];
+    if (staged.isNotEmpty) {
+      for (final s in staged) {
+        linesToSend.add(
+          MovementLineInput(
+            productId: s.productId,
+            uomId: s.uomId,
+            inputQty: s.inputQty,
+          ),
+        );
+      }
+    } else {
+      final qty = int.tryParse(qtyText.trim()) ?? 0;
+      if (qty <= 0) {
+        _showSnack('Enter a positive quantity.');
+        return;
+      }
+      linesToSend.add(
+        MovementLineInput(
+          productId: prodId,
+          uomId: uomId,
+          inputQty: qty,
+        ),
+      );
     }
 
     try {
-      final transfer = await widget.workspace.inventoryRepository
-          .dispatchTransfer(
+      if (isRequest) {
+        final trf = await widget.workspace.inventoryRepository.requestTransfer(
+          orgId: widget.workspace.org.id,
+          fromNodeId: fromId,
+          toNodeId: toId,
+          deviceId: widget.workspace.deviceId,
+          notes: notes.isEmpty ? null : notes,
+          lines: linesToSend,
+        );
+        _showSnack('Submitted request ${trf.transferNo}.');
+      } else {
+        final transfer = await widget.workspace.inventoryRepository
+            .dispatchTransfer(
+          orgId: widget.workspace.org.id,
+          fromNodeId: fromId,
+          toNodeId: toId,
+          deviceId: widget.workspace.deviceId,
+          notes: notes.isEmpty ? null : notes,
+          lines: linesToSend,
+        );
+        _showSnack('Dispatched ${transfer.transferNo} to In-Transit.');
+      }
+    } on OfflineModeDisabledException catch (e) {
+      _showSnack(e.message);
+    } on RemoteWriteRejectedException catch (e) {
+      _showSnack('Transfer rejected: ${e.message}');
+    } catch (e) {
+      _showSnack('Transfer failed: $e');
+    }
+  }
+
+  Future<void> _dispatchRequestedTransfer(StockTransfer transfer) async {
+    final lines = await widget.workspace.transferStore.getLines(transfer.id);
+    if (!mounted) return;
+    if (lines.isEmpty) {
+      _showSnack('No requested lines on ${transfer.transferNo}.');
+      return;
+    }
+    try {
+      await widget.workspace.inventoryRepository.dispatchTransfer(
         orgId: widget.workspace.org.id,
-        fromNodeId: fromId,
-        toNodeId: toId,
+        transferId: transfer.id,
+        transferNo: transfer.transferNo,
+        fromNodeId: transfer.fromNodeId,
+        toNodeId: transfer.toNodeId,
+        notes: transfer.notes,
         deviceId: widget.workspace.deviceId,
-        notes: notes.isEmpty ? null : notes,
         lines: [
-          MovementLineInput(
-            productId: prodId,
-            uomId: uomId,
-            inputQty: qty,
-          ),
+          for (final l in lines)
+            MovementLineInput(
+              productId: l.productId,
+              inputQty: l.requestedBase,
+            ),
         ],
       );
       _showSnack('Dispatched ${transfer.transferNo} to In-Transit.');
@@ -260,21 +381,36 @@ class _TransfersScreenState extends State<TransfersScreen> {
     }
   }
 
+  Future<void> _cancelTransfer(StockTransfer transfer) async {
+    try {
+      await widget.workspace.inventoryRepository.cancelTransfer(
+        orgId: widget.workspace.org.id,
+        transferId: transfer.id,
+        deviceId: widget.workspace.deviceId,
+        reason: 'Cancelled by manager',
+      );
+      _showSnack('Cancelled ${transfer.transferNo}.');
+    } on OfflineModeDisabledException catch (e) {
+      _showSnack(e.message);
+    } on RemoteWriteRejectedException catch (e) {
+      _showSnack('Cancel rejected: ${e.message}');
+    } catch (e) {
+      _showSnack('Cancel failed: $e');
+    }
+  }
+
+  // Gene - Dec, 20, 2026: validate all receive/damaged lines before building AlertDialog.actions
   Future<void> _openReceiveVerifyDialog(
     StockTransfer transfer,
     Map<String, Product> productById,
   ) async {
-    // Gene - Dec, 6, 2026: use one-shot getLines instead of watchLines().first for modal open
     final lines = await widget.workspace.transferStore.getLines(transfer.id);
-    // final lines =
-    //     await widget.workspace.transferStore.watchLines(transfer.id).first;
     if (!mounted) return;
     if (lines.isEmpty) {
       _showSnack('No transfer lines found for ${transfer.transferNo}.');
       return;
     }
 
-    // Gene - Dec, 6, 2026: store receive/damaged inputs as plain strings with TextFormField to avoid controller dispose race on dialog close
     final receivedText = {
       for (final l in lines) l.productId: '${l.dispatchedBase}',
     };
@@ -282,14 +418,23 @@ class _TransfersScreenState extends State<TransfersScreen> {
       for (final l in lines) l.productId: '0',
     };
 
+    bool isLineValid(StockTransferLine line) {
+      final rec = int.tryParse(receivedText[line.productId]!.trim());
+      final dmg = int.tryParse(damagedText[line.productId]!.trim());
+      return rec != null &&
+          dmg != null &&
+          rec >= 0 &&
+          dmg >= 0 &&
+          (rec + dmg) <= line.dispatchedBase;
+    }
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) {
-          // Gene - Dec, 8, 2026: rename GxStatusColors to GenexyncStatusColors
           final statusColors = GenexyncStatusColors.of(context);
-          // final statusColors = GxStatusColors.of(context);
-          var valid = true;
+          final allValid = lines.every(isLineValid);
+
           return AlertDialog(
             title: Text('Receive & Verify ${transfer.transferNo}'),
             content: ConstrainedBox(
@@ -311,10 +456,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
                                 damagedText[line.productId]!.trim(),
                               ) ??
                               -1;
-                          final lineValid = rec >= 0 &&
-                              dmg >= 0 &&
-                              (rec + dmg) <= line.dispatchedBase;
-                          if (!lineValid) valid = false;
+                          final lineValid = isLineValid(line);
                           final shortage = lineValid
                               ? line.dispatchedBase - rec - dmg
                               : 0;
@@ -375,7 +517,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
                                   const SizedBox(height: 8),
                                   if (!lineValid)
                                     Text(
-                                      'Received + Damaged cannot exceed ${line.dispatchedBase}.',
+                                      'Enter whole numbers >= 0 totaling at most ${line.dispatchedBase}.',
                                       style: TextStyle(
                                         color: statusColors.critical,
                                         fontSize: 12,
@@ -385,7 +527,6 @@ class _TransfersScreenState extends State<TransfersScreen> {
                                     Wrap(
                                       spacing: 8,
                                       children: [
-                                        // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
                                         GenexyncStatusBadge(
                                           label: 'Shortage: $shortage',
                                           color: shortage > 0
@@ -397,17 +538,6 @@ class _TransfersScreenState extends State<TransfersScreen> {
                                             label: 'Quarantine: $dmg',
                                             color: statusColors.warning,
                                           ),
-                                        // GxStatusBadge(
-                                        //   label: 'Shortage: $shortage',
-                                        //   color: shortage > 0
-                                        //       ? statusColors.critical
-                                        //       : statusColors.synced,
-                                        // ),
-                                        // if (dmg > 0)
-                                        //   GxStatusBadge(
-                                        //     label: 'Quarantine: $dmg',
-                                        //     color: statusColors.warning,
-                                        //   ),
                                       ],
                                     ),
                                 ],
@@ -427,7 +557,9 @@ class _TransfersScreenState extends State<TransfersScreen> {
                 child: const Text('Cancel'),
               ),
               FilledButton(
-                onPressed: valid ? () => Navigator.of(context).pop(true) : null,
+                onPressed: allValid
+                    ? () => Navigator.of(context).pop(true)
+                    : null,
                 child: const Text('Confirm Receipt'),
               ),
             ],
@@ -436,20 +568,28 @@ class _TransfersScreenState extends State<TransfersScreen> {
       ),
     );
 
+    if (confirmed != true) return;
     final inputs = <TransferReceiveLineInput>[];
-    if (confirmed == true) {
-      for (final line in lines) {
-        inputs.add(
-          TransferReceiveLineInput(
-            productId: line.productId,
-            receivedBase: int.parse(receivedText[line.productId]!.trim()),
-            damagedBase: int.parse(damagedText[line.productId]!.trim()),
-          ),
-        );
+    for (final line in lines) {
+      final rec = int.tryParse(receivedText[line.productId]!.trim());
+      final dmg = int.tryParse(damagedText[line.productId]!.trim());
+      if (rec == null ||
+          dmg == null ||
+          rec < 0 ||
+          dmg < 0 ||
+          (rec + dmg) > line.dispatchedBase) {
+        _showSnack('Invalid receive quantities. Please try again.');
+        return;
       }
+      inputs.add(
+        TransferReceiveLineInput(
+          productId: line.productId,
+          receivedBase: rec,
+          damagedBase: dmg,
+        ),
+      );
     }
 
-    if (confirmed != true) return;
     try {
       await widget.workspace.inventoryRepository.receiveTransfer(
         orgId: widget.workspace.org.id,
@@ -521,6 +661,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
         final nodes = ws.nodeTreeStore.physicalNodes.value;
         final products = ws.catalogStore.products.value;
         final transfers = ws.transferStore.filteredTransfers.value;
+        final linesByTransfer = ws.transferStore.linesByTransferId.value;
         final filter = ws.transferStore.statusFilter.value;
         final nodeById = {for (final n in nodes) n.id: n};
         final productById = {for (final p in products) p.id: p};
@@ -557,10 +698,29 @@ class _TransfersScreenState extends State<TransfersScreen> {
                             setState(() => _mode = sel.first),
                       ),
                       if (_mode == 0)
-                        FilledButton.icon(
-                          onPressed: () => _openDispatchDialog(nodes, products),
-                          icon: const Icon(Icons.add_rounded, size: 18),
-                          label: const Text('Dispatch Transfer'),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: ws.canManageInventory
+                                  ? () => _openDispatchDialog(
+                                        nodes,
+                                        products,
+                                        isRequest: true,
+                                      )
+                                  : null,
+                              icon: const Icon(Icons.assignment_outlined, size: 17),
+                              label: const Text('Request Transfer'),
+                            ),
+                            FilledButton.icon(
+                              onPressed: ws.canManageInventory
+                                  ? () => _openDispatchDialog(nodes, products)
+                                  : null,
+                              icon: const Icon(Icons.add_rounded, size: 18),
+                              label: const Text('Dispatch Transfer'),
+                            ),
+                          ],
                         ),
                     ],
                   ),
@@ -572,12 +732,14 @@ class _TransfersScreenState extends State<TransfersScreen> {
                       children: [
                         for (final entry in <(TransferStatus?, String)>[
                           (null, 'All'),
+                          (TransferStatus.requested, 'Requested'),
                           (TransferStatus.dispatched, 'In Transit'),
                           (TransferStatus.received, 'Received'),
                           (
                             TransferStatus.partiallyReceived,
                             'Partial / Variance',
                           ),
+                          (TransferStatus.cancelled, 'Cancelled'),
                         ])
                           ChoiceChip(
                             label: Text(entry.$2),
@@ -618,12 +780,13 @@ class _TransfersScreenState extends State<TransfersScreen> {
                                       style: theme.textTheme.titleMedium
                                           ?.copyWith(fontFamily: 'monospace'),
                                     ),
-                                    // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
                                     GenexyncStatusBadge(
                                       label: GxFormatters.transferStatusLabel(
                                         trf.status,
                                       ),
                                       color: switch (trf.status) {
+                                        TransferStatus.requested =>
+                                          scheme.primary,
                                         TransferStatus.dispatched =>
                                           statusColors.warning,
                                         TransferStatus.received =>
@@ -633,20 +796,6 @@ class _TransfersScreenState extends State<TransfersScreen> {
                                         _ => scheme.onSurfaceVariant,
                                       },
                                     ),
-                                    // GxStatusBadge(
-                                    //   label: GxFormatters.transferStatusLabel(
-                                    //     trf.status,
-                                    //   ),
-                                    //   color: switch (trf.status) {
-                                    //     TransferStatus.dispatched =>
-                                    //       statusColors.warning,
-                                    //     TransferStatus.received =>
-                                    //       statusColors.synced,
-                                    //     TransferStatus.partiallyReceived =>
-                                    //       statusColors.critical,
-                                    //     _ => scheme.onSurfaceVariant,
-                                    //   },
-                                    // ),
                                   ],
                                 ),
                                 const SizedBox(height: 8),
@@ -666,14 +815,97 @@ class _TransfersScreenState extends State<TransfersScreen> {
                                     ),
                                   ),
                                 ],
+                                // Gene - Dec, 20, 2026: show line items directly on each transfer card
+                                if ((linesByTransfer[trf.id] ?? const [])
+                                    .isNotEmpty) ...[
+                                  const SizedBox(height: 10),
+                                  NeumorphicSurface(
+                                    recessed: true,
+                                    borderRadius: AppTheme.controlRadius,
+                                    padding: const EdgeInsets.all(10),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        for (final line
+                                            in linesByTransfer[trf.id]!)
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              bottom: 4,
+                                            ),
+                                            child: Wrap(
+                                              spacing: 8,
+                                              runSpacing: 4,
+                                              children: [
+                                                Text(
+                                                  productById[line.productId]
+                                                          ?.name ??
+                                                      line.productId,
+                                                  style: theme
+                                                      .textTheme.bodySmall
+                                                      ?.copyWith(
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                                Text(
+                                                  trf.status ==
+                                                          TransferStatus
+                                                              .requested
+                                                      ? 'Req: ${line.requestedBase}'
+                                                      : 'Disp: ${line.dispatchedBase} · Recv: ${line.receivedBase}'
+                                                          '${line.damagedBase > 0 ? ' · Dmg: ${line.damagedBase}' : ''}'
+                                                          '${(trf.status == TransferStatus.partiallyReceived && line.shortageBase > 0) ? ' · Short: ${line.shortageBase}' : ''}',
+                                                  style: theme
+                                                      .textTheme.labelSmall
+                                                      ?.copyWith(
+                                                    color: scheme
+                                                        .onSurfaceVariant,
+                                                    fontFeatures: const [
+                                                      FontFeature
+                                                          .tabularFigures(),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                                if (trf.status == TransferStatus.requested &&
+                                    ws.canManageInventory) ...[
+                                  const SizedBox(height: 12),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: [
+                                      FilledButton.icon(
+                                        onPressed: () =>
+                                            _dispatchRequestedTransfer(trf),
+                                        icon: const Icon(
+                                          Icons.local_shipping_outlined,
+                                          size: 16,
+                                        ),
+                                        label: const Text('Dispatch Request'),
+                                      ),
+                                      OutlinedButton(
+                                        onPressed: () => _cancelTransfer(trf),
+                                        child: const Text('Cancel'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                                 if (trf.status ==
                                     TransferStatus.dispatched) ...[
                                   const SizedBox(height: 12),
                                   FilledButton.icon(
-                                    onPressed: () => _openReceiveVerifyDialog(
-                                      trf,
-                                      productById,
-                                    ),
+                                    onPressed: ws.canManageInventory
+                                        ? () => _openReceiveVerifyDialog(
+                                              trf,
+                                              productById,
+                                            )
+                                        : null,
                                     icon: const Icon(
                                       Icons.inventory_outlined,
                                       size: 16,
@@ -792,11 +1024,12 @@ class _TransfersScreenState extends State<TransfersScreen> {
             }),
           ),
           const SizedBox(height: 12),
-          StreamBuilder<List<ProductUom>>(
-            stream: widget.workspace.catalogRepository
-                .watchUomsForProduct(widget.workspace.org.id, prodId),
-            builder: (context, snap) {
-              final uoms = snap.data ?? const [];
+          Builder(
+            builder: (context) {
+              // Gene - Dec, 20, 2026: read cached UOMs from CatalogStore in direct move card
+              final uoms = widget.workspace.catalogStore.uomsByProductId
+                      .value[prodId] ??
+                  const <ProductUom>[];
               final activeUom =
                   uoms.firstWhereOrNull((u) => u.id == _directUomId) ??
                       uoms.firstOrNull;
@@ -805,6 +1038,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
                 children: [
                   if (uoms.isNotEmpty) ...[
                     DropdownButtonFormField<String>(
+                      key: ValueKey('direct-uom-$prodId'),
                       initialValue: activeUom?.id,
                       isExpanded: true,
                       decoration: const InputDecoration(labelText: 'Unit / Pack'),
@@ -831,7 +1065,8 @@ class _TransfersScreenState extends State<TransfersScreen> {
                   ),
                   const SizedBox(height: 16),
                   FilledButton.icon(
-                    onPressed: _submittingDirect
+                    onPressed: (_submittingDirect ||
+                            !widget.workspace.canManageInventory)
                         ? null
                         : () => _submitDirectMove(
                               fromId,

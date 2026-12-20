@@ -32,6 +32,9 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
   String? _targetNodeId;
   String? _selectedProductId;
   String? _selectedUomId;
+  // Gene - Dec, 20, 2026: support staged multi-line inbound receiving and adjustment reason selector
+  String _adjustmentReason = 'adjustment';
+  final List<_StagedReceiveLine> _stagedLines = [];
 
   final _barcodeCtrl = TextEditingController();
   final _qtyCtrl = TextEditingController(text: '1');
@@ -72,15 +75,57 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
     );
   }
 
-  Future<void> _submitReceive(
-    String nodeId,
-    String productId,
-    ProductUom? uom,
-  ) async {
+  void _stageLine(Product product, ProductUom? uom) {
     final inputQty = int.tryParse(_qtyCtrl.text.trim());
     if (inputQty == null || inputQty <= 0) {
       _showSnack('Enter a positive whole quantity.');
       return;
+    }
+    setState(() {
+      _stagedLines.add(
+        _StagedReceiveLine(product: product, uom: uom, inputQty: inputQty),
+      );
+      _qtyCtrl.text = '1';
+    });
+  }
+
+  Future<void> _submitReceive(
+    String nodeId,
+    Product? selectedProduct,
+    ProductUom? uom,
+  ) async {
+    final linesToSend = <MovementLineInput>[];
+    var addedBase = 0;
+
+    if (_stagedLines.isNotEmpty) {
+      for (final line in _stagedLines) {
+        linesToSend.add(
+          MovementLineInput(
+            productId: line.product.id,
+            uomId: line.uom?.id,
+            inputQty: line.inputQty,
+          ),
+        );
+        addedBase += line.baseUnits;
+      }
+    } else {
+      if (selectedProduct == null) {
+        _showSnack('Select a product to receive.');
+        return;
+      }
+      final inputQty = int.tryParse(_qtyCtrl.text.trim());
+      if (inputQty == null || inputQty <= 0) {
+        _showSnack('Enter a positive whole quantity.');
+        return;
+      }
+      linesToSend.add(
+        MovementLineInput(
+          productId: selectedProduct.id,
+          uomId: uom?.id,
+          inputQty: inputQty,
+        ),
+      );
+      addedBase = inputQty * (uom?.multiplierToBase ?? 1);
     }
 
     setState(() => _submitting = true);
@@ -89,16 +134,13 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
         orgId: widget.workspace.org.id,
         targetNodeId: nodeId,
         deviceId: widget.workspace.deviceId,
-        lines: [
-          MovementLineInput(
-            productId: productId,
-            uomId: uom?.id,
-            inputQty: inputQty,
-          ),
-        ],
+        lines: linesToSend,
       );
-      final addedBase = inputQty * (uom?.multiplierToBase ?? 1);
-      _showSnack('Received +$addedBase base units cleanly.');
+      final countLabel = linesToSend.length > 1
+          ? ' (${linesToSend.length} lines)'
+          : '';
+      _showSnack('Received +$addedBase base units$countLabel cleanly.');
+      setState(() => _stagedLines.clear());
       _qtyCtrl.text = '1';
     } on OfflineModeDisabledException catch (e) {
       _showSnack(e.message);
@@ -110,6 +152,11 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
       if (mounted) setState(() => _submitting = false);
     }
   }
+  // Future<void> _submitReceive(
+  //   String nodeId,
+  //   String productId,
+  //   ProductUom? uom,
+  // ) async { ... }
 
   Future<void> _submitAdjustment(
     String nodeId,
@@ -134,6 +181,7 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
         targetNodeId: nodeId,
         productId: productId,
         deltaBase: delta,
+        reason: _adjustmentReason,
         deviceId: widget.workspace.deviceId,
         note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
       );
@@ -315,13 +363,12 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                           ),
                           const SizedBox(height: 14),
                           if (_tab == 0 && productId != null && nodeId != null)
-                            StreamBuilder<List<ProductUom>>(
-                              stream: ws.catalogRepository.watchUomsForProduct(
-                                ws.org.id,
-                                productId,
-                              ),
-                              builder: (context, snapshot) {
-                                final uoms = snapshot.data ?? const [];
+                            Builder(
+                              builder: (context) {
+                                // Gene - Dec, 20, 2026: read cached UOMs from CatalogStore instead of inline StreamBuilder
+                                final uoms = ws.catalogStore.uomsByProductId
+                                        .value[productId] ??
+                                    const <ProductUom>[];
                                 final activeUom = uoms.firstWhereOrNull(
                                       (u) => u.id == _selectedUomId,
                                     ) ??
@@ -333,6 +380,10 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                                     int.tryParse(_qtyCtrl.text.trim()) ?? 0;
                                 final baseUnits =
                                     qty * (activeUom?.multiplierToBase ?? 1);
+                                final stagedBaseTotal = _stagedLines.fold<int>(
+                                  0,
+                                  (sum, l) => sum + l.baseUnits,
+                                );
 
                                 return Column(
                                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -369,12 +420,72 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                                       ),
                                       onChanged: (_) => setState(() {}),
                                     ),
+                                    const SizedBox(height: 12),
+                                    OutlinedButton.icon(
+                                      onPressed: (!ws.canManageInventory ||
+                                              selectedProduct == null)
+                                          ? null
+                                          : () => _stageLine(
+                                                selectedProduct,
+                                                activeUom,
+                                              ),
+                                      icon: const Icon(
+                                        Icons.playlist_add_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Add Line to Receipt'),
+                                    ),
+                                    if (_stagedLines.isNotEmpty) ...[
+                                      const SizedBox(height: 12),
+                                      NeumorphicSurface(
+                                        recessed: true,
+                                        borderRadius: AppTheme.controlRadius,
+                                        padding: const EdgeInsets.all(12),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'Staged Receipt Lines (${_stagedLines.length})',
+                                              style: theme.textTheme.labelLarge,
+                                            ),
+                                            const SizedBox(height: 6),
+                                            for (var i = 0;
+                                                i < _stagedLines.length;
+                                                i++)
+                                              Row(
+                                                children: [
+                                                  Expanded(
+                                                    child: Text(
+                                                      '${_stagedLines[i].product.name} · ${_stagedLines[i].inputQty} ${_stagedLines[i].uom?.uomCode ?? _stagedLines[i].product.baseUom} (+${_stagedLines[i].baseUnits} ${_stagedLines[i].product.baseUom})',
+                                                      style: theme
+                                                          .textTheme.bodySmall,
+                                                    ),
+                                                  ),
+                                                  IconButton(
+                                                    visualDensity:
+                                                        VisualDensity.compact,
+                                                    tooltip: 'Remove line',
+                                                    icon: const Icon(
+                                                      Icons.close_rounded,
+                                                      size: 16,
+                                                    ),
+                                                    onPressed: () => setState(
+                                                      () => _stagedLines
+                                                          .removeAt(i),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
                                     const SizedBox(height: 14),
                                     NeumorphicSurface(
                                       recessed: true,
                                       borderRadius: AppTheme.controlRadius,
                                       padding: const EdgeInsets.all(12),
-                                      // Gene - Dec, 6, 2026: use Wrap instead of Row so narrow mobile viewports wrap cleanly
                                       child: Wrap(
                                         alignment: WrapAlignment.spaceBetween,
                                         crossAxisAlignment:
@@ -383,14 +494,18 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                                         runSpacing: 4,
                                         children: [
                                           Text(
-                                            'Ledger Posting Preview',
+                                            _stagedLines.isNotEmpty
+                                                ? 'Staged Receipt Total'
+                                                : 'Ledger Posting Preview',
                                             style: theme.textTheme.bodySmall
                                                 ?.copyWith(
                                               color: scheme.onSurfaceVariant,
                                             ),
                                           ),
                                           Text(
-                                            '+$baseUnits ${selectedProduct?.baseUom ?? 'pcs'} (current: $currentBal)',
+                                            _stagedLines.isNotEmpty
+                                                ? '+$stagedBaseTotal base units (${_stagedLines.length} lines)'
+                                                : '+$baseUnits ${selectedProduct?.baseUom ?? 'pcs'} (current: $currentBal)',
                                             style: theme.textTheme.titleSmall
                                                 ?.copyWith(
                                               color: statusColors.synced,
@@ -404,18 +519,21 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                                     ),
                                     const SizedBox(height: 16),
                                     FilledButton.icon(
-                                      onPressed: _submitting
+                                      onPressed: (_submitting ||
+                                              !ws.canManageInventory)
                                           ? null
                                           : () => _submitReceive(
                                                 nodeId,
-                                                productId,
+                                                selectedProduct,
                                                 activeUom,
                                               ),
                                       icon: const Icon(Icons.check_rounded),
                                       label: Text(
                                         _submitting
                                             ? 'Posting...'
-                                            : 'Post Inbound Receipt',
+                                            : (_stagedLines.isNotEmpty
+                                                ? 'Post ${_stagedLines.length}-Line Receipt'
+                                                : 'Post Inbound Receipt'),
                                       ),
                                     ),
                                   ],
@@ -425,6 +543,29 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                           else if (_tab == 1 &&
                               productId != null &&
                               nodeId != null) ...[
+                            DropdownButtonFormField<String>(
+                              initialValue: _adjustmentReason,
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: 'Adjustment Reason',
+                              ),
+                              items: const [
+                                DropdownMenuItem(
+                                  value: 'adjustment',
+                                  child: Text('Stocktake Adjustment'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'opening_balance',
+                                  child: Text('Opening Balance'),
+                                ),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setState(() => _adjustmentReason = v);
+                                }
+                              },
+                            ),
+                            const SizedBox(height: 14),
                             NeumorphicSurface(
                               recessed: true,
                               borderRadius: AppTheme.controlRadius,
@@ -510,13 +651,14 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                             ),
                             const SizedBox(height: 16),
                             FilledButton.icon(
-                              onPressed: _submitting
-                                  ? null
-                                  : () => _submitAdjustment(
-                                        nodeId,
-                                        productId,
-                                        currentBal,
-                                      ),
+                              onPressed:
+                                  (_submitting || !ws.canManageInventory)
+                                      ? null
+                                      : () => _submitAdjustment(
+                                            nodeId,
+                                            productId,
+                                            currentBal,
+                                          ),
                               icon: const Icon(Icons.fact_check_outlined),
                               label: Text(
                                 _submitting
@@ -537,4 +679,18 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
       },
     );
   }
+}
+
+class _StagedReceiveLine {
+  const _StagedReceiveLine({
+    required this.product,
+    required this.inputQty,
+    this.uom,
+  });
+
+  final Product product;
+  final ProductUom? uom;
+  final int inputQty;
+
+  int get baseUnits => inputQty * (uom?.multiplierToBase ?? 1);
 }

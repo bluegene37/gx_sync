@@ -17,6 +17,8 @@ class InventoryStore {
   }) {
     allBalances = signal<List<EffectiveBalance>>(const []);
     openDiscrepancies = signal<List<StockDiscrepancy>>(const []);
+    // Gene - Dec, 20, 2026: track resolved discrepancies and child pending deltas in rollups
+    allDiscrepancies = signal<List<StockDiscrepancy>>(const []);
 
     balancesForActiveNode = computed(() {
       final nodeId = nodeTreeStore.activeStockNodeId.value;
@@ -39,6 +41,20 @@ class InventoryStore {
       return totals;
     });
 
+    subtreePendingDeltasByProduct = computed(() {
+      final rootId = nodeTreeStore.activeStockNodeId.value;
+      if (rootId == null) return const <String, int>{};
+      final subtreeIds = nodeTreeStore.subtreeIdsOf(rootId);
+      final totals = <String, int>{};
+      for (final bal in allBalances.value) {
+        if (subtreeIds.contains(bal.nodeId) && bal.pendingDeltaBase != 0) {
+          totals[bal.productId] =
+              (totals[bal.productId] ?? 0) + bal.pendingDeltaBase;
+        }
+      }
+      return totals;
+    });
+
     openDiscrepancyCount = computed(() => openDiscrepancies.value.length);
 
     _balancesSub =
@@ -49,20 +65,28 @@ class InventoryStore {
         db.inventoryDao.watchOpenDiscrepancies(orgId).listen((list) {
       openDiscrepancies.value = list;
     });
+    _allDiscrepanciesSub =
+        db.inventoryDao.watchAllDiscrepancies(orgId).listen((list) {
+      allDiscrepancies.value = list;
+    });
   }
 
   late final Signal<List<EffectiveBalance>> allBalances;
   late final Signal<List<StockDiscrepancy>> openDiscrepancies;
+  late final Signal<List<StockDiscrepancy>> allDiscrepancies;
 
   late final Computed<List<EffectiveBalance>> balancesForActiveNode;
   late final Computed<Map<String, int>> subtreeTotalsByProduct;
+  late final Computed<Map<String, int>> subtreePendingDeltasByProduct;
   late final Computed<int> openDiscrepancyCount;
 
   StreamSubscription<List<EffectiveBalance>>? _balancesSub;
   StreamSubscription<List<StockDiscrepancy>>? _discrepanciesSub;
+  StreamSubscription<List<StockDiscrepancy>>? _allDiscrepanciesSub;
 
   Future<void> dispose() async {
     await _balancesSub?.cancel();
     await _discrepanciesSub?.cancel();
+    await _allDiscrepanciesSub?.cancel();
   }
 }

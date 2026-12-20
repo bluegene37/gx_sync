@@ -49,6 +49,51 @@ class _WorkspaceEntryScreenState extends State<WorkspaceEntryScreen> {
       .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
       .replaceAll(RegExp(r'^-+|-+$'), '');
 
+  // Gene - Dec, 20, 2026: add password reset dialog for Supabase Cloud mode
+  Future<void> _openForgotPasswordDialog() async {
+    var emailText = _emailCtrl.text.trim();
+    final sent = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Reset Password'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: TextFormField(
+            initialValue: emailText,
+            keyboardType: TextInputType.emailAddress,
+            onChanged: (v) => emailText = v,
+            decoration: const InputDecoration(
+              labelText: 'Account Email',
+              hintText: 'user@example.com',
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Send Reset Link'),
+          ),
+        ],
+      ),
+    );
+    if (sent != true || emailText.trim().isEmpty) return;
+    try {
+      await widget.sessionStore.sendPasswordReset(emailText.trim());
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Password reset email sent. Check your inbox.'),
+        ),
+      );
+    } catch (_) {
+      // errorMessage signal already surfaces details on the screen.
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -284,6 +329,15 @@ class _WorkspaceEntryScreenState extends State<WorkspaceEntryScreen> {
                                 ),
                               ],
                             ),
+                            if (!_isSignUp)
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton(
+                                  onPressed:
+                                      loading ? null : _openForgotPasswordDialog,
+                                  child: const Text('Forgot password?'),
+                                ),
+                              ),
                             const Divider(height: 28),
                           ] else if (cloudReady && isAuthed) ...[
                             Text(

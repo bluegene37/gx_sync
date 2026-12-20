@@ -13,12 +13,22 @@ class TransferStore {
     required this._orgId,
   }) {
     transfers = signal<List<StockTransfer>>(const []);
+    // Gene - Dec, 20, 2026: watch all transfer lines once to display lines directly on transfer cards
+    allLines = signal<List<StockTransferLine>>(const []);
     statusFilter = signal<TransferStatus?>(null);
 
     filteredTransfers = computed(() {
       final filter = statusFilter.value;
       if (filter == null) return transfers.value;
       return transfers.value.where((t) => t.status == filter).toList();
+    });
+
+    linesByTransferId = computed(() {
+      final map = <String, List<StockTransferLine>>{};
+      for (final line in allLines.value) {
+        map.putIfAbsent(line.transferId, () => []).add(line);
+      }
+      return map;
     });
 
     inTransitCount = computed(
@@ -30,17 +40,23 @@ class TransferStore {
     _sub = _db.transferDao.watchTransfers(_orgId).listen((list) {
       transfers.value = list;
     });
+    _linesSub = _db.transferDao.watchAllTransferLines(_orgId).listen((list) {
+      allLines.value = list;
+    });
   }
 
   final AppDatabase _db;
   final String _orgId;
 
   late final Signal<List<StockTransfer>> transfers;
+  late final Signal<List<StockTransferLine>> allLines;
   late final Signal<TransferStatus?> statusFilter;
   late final Computed<List<StockTransfer>> filteredTransfers;
+  late final Computed<Map<String, List<StockTransferLine>>> linesByTransferId;
   late final Computed<int> inTransitCount;
 
   StreamSubscription<List<StockTransfer>>? _sub;
+  StreamSubscription<List<StockTransferLine>>? _linesSub;
 
   Stream<List<StockTransferLine>> watchLines(String transferId) =>
       _db.transferDao.watchTransferLines(_orgId, transferId);
@@ -51,5 +67,6 @@ class TransferStore {
 
   Future<void> dispose() async {
     await _sub?.cancel();
+    await _linesSub?.cancel();
   }
 }

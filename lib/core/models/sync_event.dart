@@ -39,14 +39,17 @@ class LocalStockDelta {
 }
 
 class MovementLinePayload {
+  // Gene - Dec, 20, 2026: carry optional lineId so client and server transfer line UUIDs match
   const MovementLinePayload({
     required this.productId,
     required this.qtyBase,
+    this.lineId,
     this.inputUomId,
     this.inputQty,
     this.requestedBase,
   });
 
+  final String? lineId;
   final String productId;
   final String? inputUomId;
   final int? inputQty;
@@ -54,6 +57,7 @@ class MovementLinePayload {
   final int? requestedBase;
 
   Map<String, dynamic> toRpcJson() => {
+        if (lineId != null) 'line_id': lineId,
         'product_id': productId,
         if (inputUomId != null) 'input_uom_id': inputUomId,
         if (inputQty != null) 'input_qty': inputQty,
@@ -61,6 +65,29 @@ class MovementLinePayload {
         if (requestedBase != null) 'requested_base': requestedBase,
       };
 }
+// class MovementLinePayload {
+//   const MovementLinePayload({
+//     required this.productId,
+//     required this.qtyBase,
+//     this.inputUomId,
+//     this.inputQty,
+//     this.requestedBase,
+//   });
+//
+//   final String productId;
+//   final String? inputUomId;
+//   final int? inputQty;
+//   final int qtyBase;
+//   final int? requestedBase;
+//
+//   Map<String, dynamic> toRpcJson() => {
+//         'product_id': productId,
+//         if (inputUomId != null) 'input_uom_id': inputUomId,
+//         if (inputQty != null) 'input_qty': inputQty,
+//         'qty_base': qtyBase,
+//         if (requestedBase != null) 'requested_base': requestedBase,
+//       };
+// }
 
 class TransferReceiveLinePayload {
   const TransferReceiveLinePayload({
@@ -164,6 +191,71 @@ class ReceiveStockEvent extends SyncEvent {
             deltaBase: line.qtyBase,
           ),
       ];
+}
+
+// Gene - Dec, 20, 2026: add transfer request and cancel sync events
+class TransferRequestEvent extends SyncEvent {
+  const TransferRequestEvent({
+    required super.idempotencyKey,
+    required super.orgId,
+    required super.deviceId,
+    required super.occurredAt,
+    required this.transferId,
+    required this.transferNo,
+    required this.fromNodeId,
+    required this.toNodeId,
+    required this.lines,
+    this.notes,
+  });
+
+  final String transferId;
+  final String transferNo;
+  final String fromNodeId;
+  final String toNodeId;
+  final String? notes;
+  final List<MovementLinePayload> lines;
+
+  @override
+  String get eventType => 'transfer_request';
+
+  @override
+  Map<String, dynamic> toPayloadJson() => {
+        'transfer_id': transferId,
+        'transfer_no': transferNo,
+        'from_node_id': fromNodeId,
+        'to_node_id': toNodeId,
+        if (notes != null) 'notes': notes,
+        'lines': lines.map((l) => l.toRpcJson()).toList(),
+      };
+
+  @override
+  List<LocalStockDelta> toLocalDeltas() => const [];
+}
+
+class TransferCancelEvent extends SyncEvent {
+  const TransferCancelEvent({
+    required super.idempotencyKey,
+    required super.orgId,
+    required super.deviceId,
+    required super.occurredAt,
+    required this.transferId,
+    this.reason,
+  });
+
+  final String transferId;
+  final String? reason;
+
+  @override
+  String get eventType => 'transfer_cancel';
+
+  @override
+  Map<String, dynamic> toPayloadJson() => {
+        'transfer_id': transferId,
+        if (reason != null) 'reason': reason,
+      };
+
+  @override
+  List<LocalStockDelta> toLocalDeltas() => const [];
 }
 
 class TransferDispatchEvent extends SyncEvent {
@@ -339,6 +431,7 @@ class PosSaleEvent extends SyncEvent {
 }
 
 class PosReturnEvent extends SyncEvent {
+  // Gene - Dec, 20, 2026: add markRefunded flag so returns can update original sale status
   const PosReturnEvent({
     required super.idempotencyKey,
     required super.orgId,
@@ -348,12 +441,14 @@ class PosReturnEvent extends SyncEvent {
     required this.stockNodeId,
     required this.lines,
     this.originalSaleId,
+    this.markRefunded = false,
   });
 
   final String posTerminalId;
   final String stockNodeId;
   final String? originalSaleId;
   final List<PosReturnLinePayload> lines;
+  final bool markRefunded;
 
   @override
   String get eventType => 'pos_return';
@@ -362,6 +457,7 @@ class PosReturnEvent extends SyncEvent {
   Map<String, dynamic> toPayloadJson() => {
         'pos_terminal_id': posTerminalId,
         if (originalSaleId != null) 'original_sale_id': originalSaleId,
+        'mark_refunded': markRefunded,
         'lines': lines.map((l) => l.toRpcJson()).toList(),
       };
 
@@ -376,6 +472,44 @@ class PosReturnEvent extends SyncEvent {
             ),
       ];
 }
+// class PosReturnEvent extends SyncEvent {
+//   const PosReturnEvent({
+//     required super.idempotencyKey,
+//     required super.orgId,
+//     required super.deviceId,
+//     required super.occurredAt,
+//     required this.posTerminalId,
+//     required this.stockNodeId,
+//     required this.lines,
+//     this.originalSaleId,
+//   });
+//
+//   final String posTerminalId;
+//   final String stockNodeId;
+//   final String? originalSaleId;
+//   final List<PosReturnLinePayload> lines;
+//
+//   @override
+//   String get eventType => 'pos_return';
+//
+//   @override
+//   Map<String, dynamic> toPayloadJson() => {
+//         'pos_terminal_id': posTerminalId,
+//         if (originalSaleId != null) 'original_sale_id': originalSaleId,
+//         'lines': lines.map((l) => l.toRpcJson()).toList(),
+//       };
+//
+//   @override
+//   List<LocalStockDelta> toLocalDeltas() => [
+//         for (final line in lines)
+//           if (!line.isDamaged)
+//             LocalStockDelta(
+//               nodeId: stockNodeId,
+//               productId: line.productId,
+//               deltaBase: line.qtyBase,
+//             ),
+//       ];
+// }
 
 class StockAdjustmentEvent extends SyncEvent {
   const StockAdjustmentEvent({

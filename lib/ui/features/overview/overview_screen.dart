@@ -2,6 +2,8 @@ import 'package:collection/collection.dart';
 // Gene - Dec, 8, 2026: switch package imports to genexync
 import 'package:genexync/core/models/inventory_balance.dart';
 import 'package:genexync/core/models/product_catalog.dart';
+// Gene - Dec, 20, 2026: import StockLedgerEntry for Overview audit history tab
+import 'package:genexync/core/models/stock_ledger_entry.dart';
 import 'package:genexync/core/models/stock_node.dart';
 import 'package:genexync/core/state/workspace_session_store.dart';
 import 'package:genexync/ui/theme/app_theme.dart';
@@ -30,6 +32,68 @@ class OverviewScreen extends StatefulWidget {
 
 class _OverviewScreenState extends State<OverviewScreen> {
   bool _includeSubtreeRollup = true;
+  // Gene - Dec, 20, 2026: add tree collapse state, resolved discrepancies toggle, and audit ledger tab
+  int _viewMode = 0; // 0 = Balances & Alerts, 1 = Stock Ledger
+  bool _showResolvedDiscrepancies = false;
+  final Set<String> _collapsedNodeIds = {};
+  final GlobalKey _discrepancyCardKey = GlobalKey();
+  List<StockLedgerEntry> _ledgerEntries = const [];
+  bool _loadingLedger = false;
+  String? _ledgerError;
+  String? _ledgerNodeFilter;
+  String? _ledgerReasonFilter;
+
+  Future<void> _loadLedger() async {
+    setState(() {
+      _loadingLedger = true;
+      _ledgerError = null;
+    });
+    try {
+      final rows = await widget.workspace.adminService.listLedgerEntries(
+        orgId: widget.workspace.org.id,
+        nodeId: _ledgerNodeFilter,
+        reason: _ledgerReasonFilter,
+        limit: 100,
+      );
+      if (!mounted) return;
+      setState(() => _ledgerEntries = rows);
+    } catch (err) {
+      if (!mounted) return;
+      setState(() => _ledgerError = err.toString());
+    } finally {
+      if (mounted) setState(() => _loadingLedger = false);
+    }
+  }
+
+  void _scrollToDiscrepancies() {
+    if (_viewMode != 0) {
+      setState(() => _viewMode = 0);
+    }
+    setState(() => _showResolvedDiscrepancies = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _discrepancyCardKey.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  String _nodeLabel(String nodeId, Map<String, StockNode> nodeById) {
+    final node = nodeById[nodeId];
+    if (node != null) return node.name;
+    return switch (nodeId) {
+      'SYS_SUPPLIER' => 'External Suppliers',
+      'SYS_CUSTOMER' => 'Customers',
+      'SYS_IN_TRANSIT' => 'In Transit',
+      'SYS_QUARANTINE' => 'Quarantine',
+      'SYS_ADJUSTMENT' => 'Adjustments',
+      _ => nodeId.length > 8 ? nodeId.substring(0, 8) : nodeId,
+    };
+  }
 
   IconData _iconForNodeType(StockNodeType type) => switch (type) {
         StockNodeType.warehouse => Icons.warehouse_outlined,
@@ -135,6 +199,9 @@ class _OverviewScreenState extends State<OverviewScreen> {
           activeTerminalId == null && selectedNodeId == node.id;
       final attachedPos =
           terminals.where((t) => t.locationNodeId == node.id).toList();
+      final children = childrenMap[node.id] ?? const <StockNode>[];
+      final hasChildren = children.isNotEmpty || attachedPos.isNotEmpty;
+      final isCollapsed = _collapsedNodeIds.contains(node.id);
 
       widgets.add(
         Padding(
@@ -167,72 +234,86 @@ class _OverviewScreenState extends State<OverviewScreen> {
                   color: scheme.onSurfaceVariant,
                 ),
               ),
+              trailing: hasChildren
+                  ? IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: isCollapsed ? 'Expand' : 'Collapse',
+                      icon: Icon(
+                        isCollapsed
+                            ? Icons.chevron_right_rounded
+                            : Icons.expand_more_rounded,
+                        size: 18,
+                      ),
+                      onPressed: () => setState(() {
+                        if (isCollapsed) {
+                          _collapsedNodeIds.remove(node.id);
+                        } else {
+                          _collapsedNodeIds.add(node.id);
+                        }
+                      }),
+                    )
+                  : null,
               onTap: () => widget.workspace.nodeTreeStore.selectNode(node.id),
             ),
           ),
         ),
       );
 
-      for (final pos in attachedPos) {
-        final posSelected = activeTerminalId == pos.id;
-        widgets.add(
-          Padding(
-            padding: EdgeInsets.only(left: (depth + 1) * 16.0, bottom: 6),
-            child: NeumorphicSurface(
-              recessed: posSelected,
-              borderRadius: AppTheme.controlRadius,
-              borderColor: posSelected ? scheme.primary : null,
-              padding: EdgeInsets.zero,
-              child: ListTile(
-                dense: true,
-                leading: Icon(
-                  Icons.point_of_sale_outlined,
-                  size: 17,
-                  color: posSelected ? scheme.primary : statusColors.synced,
-                ),
-                title: Text(
-                  '${pos.code} · ${pos.name}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontWeight:
-                        posSelected ? FontWeight.w700 : FontWeight.w600,
+      if (!isCollapsed) {
+        for (final pos in attachedPos) {
+          final posSelected = activeTerminalId == pos.id;
+          widgets.add(
+            Padding(
+              padding: EdgeInsets.only(left: (depth + 1) * 16.0, bottom: 6),
+              child: NeumorphicSurface(
+                recessed: posSelected,
+                borderRadius: AppTheme.controlRadius,
+                borderColor: posSelected ? scheme.primary : null,
+                padding: EdgeInsets.zero,
+                child: ListTile(
+                  dense: true,
+                  leading: Icon(
+                    Icons.point_of_sale_outlined,
+                    size: 17,
+                    color: posSelected ? scheme.primary : statusColors.synced,
                   ),
+                  title: Text(
+                    '${pos.code} · ${pos.name}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight:
+                          posSelected ? FontWeight.w700 : FontWeight.w600,
+                    ),
+                  ),
+                  // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
+                  trailing: GenexyncStatusBadge(
+                    label: pos.usesSharedPool ? 'Shared' : 'Dedicated',
+                    color: pos.usesSharedPool
+                        ? scheme.primary
+                        : statusColors.warning,
+                  ),
+                  onTap: () =>
+                      widget.workspace.nodeTreeStore.selectTerminal(pos.id),
                 ),
-                // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
-                trailing: GenexyncStatusBadge(
-                  label: pos.usesSharedPool ? 'Shared' : 'Dedicated',
-                  color: pos.usesSharedPool
-                      ? scheme.primary
-                      : statusColors.warning,
-                ),
-                // trailing: GxStatusBadge(
-                //   label: pos.usesSharedPool ? 'Shared' : 'Dedicated',
-                //   color: pos.usesSharedPool
-                //       ? scheme.primary
-                //       : statusColors.warning,
-                // ),
-                onTap: () =>
-                    widget.workspace.nodeTreeStore.selectTerminal(pos.id),
               ),
             ),
-          ),
-        );
-      }
+          );
+        }
 
-      final children = childrenMap[node.id] ?? const <StockNode>[];
-      if (children.isNotEmpty) {
-        widgets.addAll(
-          _buildTreeItems(
-            context: context,
-            roots: children,
-            childrenMap: childrenMap,
-            terminals: terminals,
-            selectedNodeId: selectedNodeId,
-            activeTerminalId: activeTerminalId,
-            depth: depth + 1,
-          ),
-        );
+        if (children.isNotEmpty) {
+          widgets.addAll(
+            _buildTreeItems(
+              context: context,
+              roots: children,
+              childrenMap: childrenMap,
+              terminals: terminals,
+              selectedNodeId: selectedNodeId,
+              activeTerminalId: activeTerminalId,
+              depth: depth + 1,
+            ),
+          );
+        }
       }
     }
     return widgets;
@@ -257,9 +338,16 @@ class _OverviewScreenState extends State<OverviewScreen> {
         final activeTerminal = ws.nodeTreeStore.activeTerminal.value;
         final activeStockNodeId = ws.nodeTreeStore.activeStockNodeId.value;
         final products = ws.catalogStore.products.value;
+        final uomsByProduct = ws.catalogStore.uomsByProductId.value;
         final nodeBalances = ws.inventoryStore.balancesForActiveNode.value;
         final rollupMap = ws.inventoryStore.subtreeTotalsByProduct.value;
+        final rollupPendingMap =
+            ws.inventoryStore.subtreePendingDeltasByProduct.value;
         final discrepancies = ws.inventoryStore.openDiscrepancies.value;
+        final allDiscrepancies = ws.inventoryStore.allDiscrepancies.value;
+        final visibleDiscrepancies = _showResolvedDiscrepancies
+            ? allDiscrepancies.where((d) => !d.isOpen).toList()
+            : discrepancies;
         final inTransit = ws.transferStore.inTransitCount.value;
 
         final productById = {for (final p in products) p.id: p};
@@ -319,16 +407,21 @@ class _OverviewScreenState extends State<OverviewScreen> {
                 ),
                 SizedBox(
                   width: cardWidth,
-                  child: KpiCard(
-                    label: 'Open Discrepancies',
-                    value: '${discrepancies.length}',
-                    subtitle: discrepancies.isEmpty
-                        ? 'All stock counts reconciled'
-                        : 'Needs manager review',
-                    icon: Icons.warning_amber_rounded,
-                    accentColor: discrepancies.isEmpty
-                        ? statusColors.synced
-                        : statusColors.critical,
+                  // Gene - Dec, 20, 2026: tapping Open Discrepancies KPI jumps to discrepancy panel
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(AppTheme.cardRadius),
+                    onTap: _scrollToDiscrepancies,
+                    child: KpiCard(
+                      label: 'Open Discrepancies',
+                      value: '${discrepancies.length}',
+                      subtitle: discrepancies.isEmpty
+                          ? 'All stock counts reconciled'
+                          : 'Needs manager review',
+                      icon: Icons.warning_amber_rounded,
+                      accentColor: discrepancies.isEmpty
+                          ? statusColors.synced
+                          : statusColors.critical,
+                    ),
                   ),
                 ),
               ],
@@ -389,47 +482,67 @@ class _OverviewScreenState extends State<OverviewScreen> {
           activeTerminal: activeTerminal,
           nodeBalances: nodeBalances,
           rollupMap: rollupMap,
+          rollupPendingMap: rollupPendingMap,
           productById: productById,
+          uomsByProduct: uomsByProduct,
         );
 
         final discrepancyCard = NeumorphicSurface(
+          key: _discrepancyCardKey,
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 10,
+                runSpacing: 8,
                 children: [
-                  Expanded(
-                    child: Text(
-                      'Open Stock Discrepancies',
-                      style: theme.textTheme.titleMedium,
-                    ),
+                  Text(
+                    _showResolvedDiscrepancies
+                        ? 'Resolved Discrepancies'
+                        : 'Open Stock Discrepancies',
+                    style: theme.textTheme.titleMedium,
                   ),
-                  // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
-                  GenexyncStatusBadge(
-                    label: '${discrepancies.length} open',
-                    color: discrepancies.isEmpty
-                        ? statusColors.synced
-                        : statusColors.critical,
+                  // Gene - Dec, 20, 2026: wrap badge and Open/Resolved toggle so narrow mobile screens don't overflow
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      GenexyncStatusBadge(
+                        label: '${discrepancies.length} open',
+                        color: discrepancies.isEmpty
+                            ? statusColors.synced
+                            : statusColors.critical,
+                      ),
+                      SegmentedButton<bool>(
+                        segments: const [
+                          ButtonSegment(value: false, label: Text('Open')),
+                          ButtonSegment(value: true, label: Text('Resolved')),
+                        ],
+                        selected: {_showResolvedDiscrepancies},
+                        onSelectionChanged: (sel) => setState(
+                          () => _showResolvedDiscrepancies = sel.first,
+                        ),
+                      ),
+                    ],
                   ),
-                  // GxStatusBadge(
-                  //   label: '${discrepancies.length} open',
-                  //   color: discrepancies.isEmpty
-                  //       ? statusColors.synced
-                  //       : statusColors.critical,
-                  // ),
                 ],
               ),
               const SizedBox(height: 10),
-              if (discrepancies.isEmpty)
+              if (visibleDiscrepancies.isEmpty)
                 Text(
-                  'No open negative-stock, shortage, or damage alerts.',
+                  _showResolvedDiscrepancies
+                      ? 'No resolved discrepancies yet.'
+                      : 'No open negative-stock, shortage, or damage alerts.',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
                 )
               else
-                for (final d in discrepancies)
+                for (final d in visibleDiscrepancies)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: NeumorphicSurface(
@@ -442,9 +555,13 @@ class _OverviewScreenState extends State<OverviewScreen> {
                       child: Row(
                         children: [
                           Icon(
-                            Icons.report_problem_outlined,
+                            d.isOpen
+                                ? Icons.report_problem_outlined
+                                : Icons.check_circle_outline,
                             size: 20,
-                            color: statusColors.critical,
+                            color: d.isOpen
+                                ? statusColors.critical
+                                : statusColors.synced,
                           ),
                           const SizedBox(width: 10),
                           Expanded(
@@ -463,24 +580,45 @@ class _OverviewScreenState extends State<OverviewScreen> {
                                     color: scheme.onSurfaceVariant,
                                   ),
                                 ),
+                                if (!d.isOpen &&
+                                    d.resolutionNote != null &&
+                                    d.resolutionNote!.isNotEmpty)
+                                  Text(
+                                    'Resolution: ${d.resolutionNote}',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: statusColors.synced,
+                                    ),
+                                  ),
                               ],
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          FilledButton(
-                            onPressed: () => _showResolveDialog(
-                              d,
-                              nodeById[d.nodeId]?.name ?? d.nodeId,
-                              productById[d.productId]?.name ?? d.productId,
+                          if (d.isOpen) ...[
+                            const SizedBox(width: 8),
+                            FilledButton(
+                              onPressed: ws.canManageInventory
+                                  ? () => _showResolveDialog(
+                                        d,
+                                        nodeById[d.nodeId]?.name ?? d.nodeId,
+                                        productById[d.productId]?.name ??
+                                            d.productId,
+                                      )
+                                  : null,
+                              child: const Text('Resolve'),
                             ),
-                            child: const Text('Resolve'),
-                          ),
+                          ],
                         ],
                       ),
                     ),
                   ),
             ],
           ),
+        );
+
+        final ledgerCard = _buildLedgerCard(
+          context: context,
+          nodes: physicalNodes,
+          nodeById: nodeById,
+          productById: productById,
         );
 
         return LayoutBuilder(
@@ -492,8 +630,39 @@ class _OverviewScreenState extends State<OverviewScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   kpiStrip,
-                  const SizedBox(height: 18),
-                  if (isWide)
+                  const SizedBox(height: 14),
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: [
+                      SegmentedButton<int>(
+                        segments: const [
+                          ButtonSegment(
+                            value: 0,
+                            label: Text('Balances & Alerts'),
+                            icon: Icon(Icons.inventory_2_outlined, size: 16),
+                          ),
+                          ButtonSegment(
+                            value: 1,
+                            label: Text('Stock Ledger'),
+                            icon: Icon(Icons.receipt_long_outlined, size: 16),
+                          ),
+                        ],
+                        selected: {_viewMode},
+                        onSelectionChanged: (sel) {
+                          final next = sel.first;
+                          setState(() => _viewMode = next);
+                          if (next == 1) _loadLedger();
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  if (_viewMode == 1)
+                    ledgerCard
+                  else if (isWide)
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -527,13 +696,204 @@ class _OverviewScreenState extends State<OverviewScreen> {
     );
   }
 
+  Widget _buildLedgerCard({
+    required BuildContext context,
+    required List<StockNode> nodes,
+    required Map<String, StockNode> nodeById,
+    required Map<String, Product> productById,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final statusColors = GenexyncStatusColors.of(context);
+
+    return NeumorphicSurface(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 10,
+            children: [
+              Text('Stock Movement Ledger', style: theme.textTheme.titleMedium),
+              OutlinedButton.icon(
+                onPressed: _loadingLedger ? null : _loadLedger,
+                icon: const Icon(Icons.refresh_rounded, size: 16),
+                label: Text(_loadingLedger ? 'Loading...' : 'Refresh'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            children: [
+              SizedBox(
+                width: 220,
+                child: DropdownButtonFormField<String?>(
+                  initialValue: _ledgerNodeFilter,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Node Filter'),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('All Nodes'),
+                    ),
+                    for (final n in nodes)
+                      DropdownMenuItem<String?>(
+                        value: n.id,
+                        child: Text(n.name, overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: (v) {
+                    setState(() => _ledgerNodeFilter = v);
+                    _loadLedger();
+                  },
+                ),
+              ),
+              SizedBox(
+                width: 210,
+                child: DropdownButtonFormField<String?>(
+                  initialValue: _ledgerReasonFilter,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Reason Filter'),
+                  items: const [
+                    DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('All Reasons'),
+                    ),
+                    DropdownMenuItem(value: 'receive', child: Text('Inbound Receive')),
+                    DropdownMenuItem(
+                      value: 'transfer_dispatch',
+                      child: Text('Transfer Dispatch'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'transfer_receive',
+                      child: Text('Transfer Receive'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'direct_transfer',
+                      child: Text('Direct Move'),
+                    ),
+                    DropdownMenuItem(value: 'pos_sale', child: Text('POS Sale')),
+                    DropdownMenuItem(value: 'pos_return', child: Text('POS Return')),
+                    DropdownMenuItem(
+                      value: 'adjustment',
+                      child: Text('Stocktake Adj'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'opening_balance',
+                      child: Text('Opening Balance'),
+                    ),
+                  ],
+                  onChanged: (v) {
+                    setState(() => _ledgerReasonFilter = v);
+                    _loadLedger();
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (_ledgerError != null)
+            Text(
+              'Failed to load ledger: $_ledgerError',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: statusColors.critical,
+              ),
+            )
+          else if (_loadingLedger && _ledgerEntries.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_ledgerEntries.isEmpty)
+            Text(
+              'No stock movements match these filters.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            )
+          else
+            for (final entry in _ledgerEntries)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: NeumorphicSurface(
+                  recessed: true,
+                  borderRadius: AppTheme.controlRadius,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          GenexyncStatusBadge(
+                            label: GxFormatters.ledgerReasonLabel(entry.reason),
+                            color: entry.deltaBase > 0
+                                ? statusColors.synced
+                                : statusColors.warning,
+                          ),
+                          Text(
+                            '${entry.deltaBase > 0 ? '+' : ''}${entry.deltaBase} ${productById[entry.productId]?.baseUom ?? 'pcs'}',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                              color: entry.deltaBase > 0
+                                  ? statusColors.synced
+                                  : statusColors.critical,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '${productById[entry.productId]?.name ?? entry.productId} · ${_nodeLabel(entry.nodeId, nodeById)} (vs ${_nodeLabel(entry.counterpartyNodeId, nodeById)})',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        '${entry.recordedAt.toLocal().toIso8601String().substring(0, 19).replaceFirst('T', ' ')}'
+                        '${entry.deviceId != null ? ' · ${entry.deviceId}' : ''}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      if (entry.note != null && entry.note!.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Note: ${entry.note}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildInventoryCard({
     required BuildContext context,
     required StockNode? activeNode,
     required PosTerminal? activeTerminal,
     required List<EffectiveBalance> nodeBalances,
     required Map<String, int> rollupMap,
+    required Map<String, int> rollupPendingMap,
     required Map<String, Product> productById,
+    required Map<String, List<ProductUom>> uomsByProduct,
   }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -545,9 +905,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
     if (_includeSubtreeRollup) {
       for (final entry in rollupMap.entries) {
         final prod = productById[entry.key];
-        final direct = nodeBalances.firstWhereOrNull(
-          (b) => b.productId == entry.key,
-        );
+        // Gene - Dec, 20, 2026: sum pending deltas across whole subtree instead of root node alone
         rows.add(
           _StockDisplayRow(
             productId: entry.key,
@@ -555,7 +913,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
             name: prod?.name ?? entry.key,
             baseUom: prod?.baseUom ?? 'pcs',
             effectiveQty: entry.value,
-            pendingDelta: direct?.pendingDeltaBase ?? 0,
+            pendingDelta: rollupPendingMap[entry.key] ?? 0,
           ),
         );
       }
@@ -630,64 +988,97 @@ class _OverviewScreenState extends State<OverviewScreen> {
             )
           else
             for (final row in rows)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: NeumorphicSurface(
-                  recessed: true,
-                  borderRadius: AppTheme.controlRadius,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              row.name,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w600,
-                              ),
+              Builder(
+                builder: (context) {
+                  final uoms = uomsByProduct[row.productId] ?? const [];
+                  final packUom = uoms.firstWhereOrNull(
+                        (u) => u.isDefaultReceive && u.multiplierToBase > 1,
+                      ) ??
+                      uoms.lastWhereOrNull((u) => u.multiplierToBase > 1);
+                  final packText = packUom == null
+                      ? null
+                      : GxFormatters.formatBaseWithPack(
+                          row.effectiveQty,
+                          baseUom: row.baseUom,
+                          packUom: packUom,
+                        );
+                  final showPackHint = packText != null &&
+                      packText != '${row.effectiveQty} ${row.baseUom}';
+
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: NeumorphicSurface(
+                      recessed: true,
+                      borderRadius: AppTheme.controlRadius,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  row.name,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text(
+                                  row.sku,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    fontFamily: 'monospace',
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
                             ),
-                            Text(
-                              row.sku,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontFamily: 'monospace',
-                                color: scheme.onSurfaceVariant,
-                              ),
+                          ),
+                          if (row.pendingDelta != 0) ...[
+                            GenexyncStatusBadge(
+                              label:
+                                  '${row.pendingDelta > 0 ? '+' : ''}${row.pendingDelta} pending',
+                              color: statusColors.warning,
                             ),
+                            const SizedBox(width: 10),
                           ],
-                        ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                '${row.effectiveQty} ${row.baseUom}',
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                  color: row.effectiveQty < 0
+                                      ? statusColors.critical
+                                      : scheme.onSurface,
+                                ),
+                              ),
+                              if (showPackHint)
+                                Text(
+                                  packText.replaceFirst(
+                                    '${row.effectiveQty} ${row.baseUom} ',
+                                    '',
+                                  ),
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
                       ),
-                      if (row.pendingDelta != 0) ...[
-                        // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
-                        GenexyncStatusBadge(
-                          label:
-                              '${row.pendingDelta > 0 ? '+' : ''}${row.pendingDelta} pending',
-                          color: statusColors.warning,
-                        ),
-                        // GxStatusBadge(
-                        //   label:
-                        //       '${row.pendingDelta > 0 ? '+' : ''}${row.pendingDelta} pending',
-                        //   color: statusColors.warning,
-                        // ),
-                        const SizedBox(width: 10),
-                      ],
-                      Text(
-                        '${row.effectiveQty} ${row.baseUom}',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                          color: row.effectiveQty < 0
-                              ? statusColors.critical
-                              : scheme.onSurface,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                    ),
+                  );
+                },
               ),
         ],
       ),

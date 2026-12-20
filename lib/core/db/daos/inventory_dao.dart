@@ -150,6 +150,17 @@ class InventoryDao extends DatabaseAccessor<AppDatabase>
     return query.watch().map((rows) => rows.map(_mapDiscrepancy).toList());
   }
 
+  // Gene - Dec, 20, 2026: watch open and resolved discrepancies together for Overview toggle
+  Stream<List<StockDiscrepancy>> watchAllDiscrepancies(String orgId) {
+    final query = select(stockDiscrepanciesTable)
+      ..where((t) => t.orgId.equals(orgId))
+      ..orderBy([
+        (t) => OrderingTerm.asc(t.status),
+        (t) => OrderingTerm.desc(t.syncSeq),
+      ]);
+    return query.watch().map((rows) => rows.map(_mapDiscrepancy).toList());
+  }
+
   EffectiveBalance _mapEffective(QueryRow row) => EffectiveBalance(
         orgId: row.read<String>('org_id'),
         nodeId: row.read<String>('node_id'),

@@ -15,6 +15,8 @@ class StockTransfersTable extends Table {
   DateTimeColumn get dispatchedAt => dateTime().nullable()();
   DateTimeColumn get receivedAt => dateTime().nullable()();
   IntColumn get syncSeq => integer().withDefault(const Constant(0))();
+  // Gene - Dec, 20, 2026: track local outbox key so rejected offline transfers can roll back
+  TextColumn get pendingOutboxKey => text().nullable()();
 
   @override
   Set<Column> get primaryKey => {id};

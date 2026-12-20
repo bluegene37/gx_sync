@@ -258,6 +258,19 @@ class InventoryRepository {
     final code = transferNo ?? 'TRF-${id.substring(0, 8).toUpperCase()}';
     final idemKey = _uuid.v7();
 
+    // Gene - Dec, 20, 2026: reuse client line UUIDs across optimistic rows and server RPC
+    final linesWithIds = [
+      for (final line in resolvedLines)
+        MovementLinePayload(
+          lineId: line.lineId ?? _uuid.v7(),
+          productId: line.productId,
+          inputUomId: line.inputUomId,
+          inputQty: line.inputQty,
+          qtyBase: line.qtyBase,
+          requestedBase: line.requestedBase ?? line.qtyBase,
+        ),
+    ];
+
     final transfer = StockTransfer(
       id: id,
       orgId: orgId,
@@ -270,21 +283,21 @@ class InventoryRepository {
     );
 
     final optimisticLines = [
-      for (final line in resolvedLines)
+      for (final line in linesWithIds)
         StockTransferLine(
-          id: _uuid.v7(),
+          id: line.lineId!,
           orgId: orgId,
           transferId: id,
           productId: line.productId,
           inputUomId: line.inputUomId,
-          requestedBase: line.qtyBase,
+          requestedBase: line.requestedBase ?? line.qtyBase,
           dispatchedBase: line.qtyBase,
           receivedBase: 0,
           damagedBase: 0,
         ),
     ];
 
-    // Gene - Dec, 6, 2026: route transfer dispatch through _dispatchEvent
+    // Gene - Dec, 20, 2026: store pendingOutboxKey so rejected dispatches roll back locally
     await _dispatchEvent(
       TransferDispatchEvent(
         idempotencyKey: idemKey,
@@ -296,12 +309,16 @@ class InventoryRepository {
         fromNodeId: fromNodeId,
         toNodeId: toNodeId,
         notes: notes,
-        lines: resolvedLines,
+        lines: linesWithIds,
       ),
-      extraLocalWrites: () =>
-          _db.transferDao.upsertOptimisticTransfer(transfer, optimisticLines),
+      extraLocalWrites: () => _db.transferDao.upsertOptimisticTransfer(
+        transfer,
+        optimisticLines,
+        pendingOutboxKey: idemKey,
+      ),
     );
-    // await _db.syncOutboxDao.enqueueEvent(
+    // // Gene - Dec, 6, 2026: route transfer dispatch through _dispatchEvent
+    // await _dispatchEvent(
     //   TransferDispatchEvent(
     //     idempotencyKey: idemKey,
     //     orgId: orgId,
@@ -317,8 +334,115 @@ class InventoryRepository {
     //   extraLocalWrites: () =>
     //       _db.transferDao.upsertOptimisticTransfer(transfer, optimisticLines),
     // );
-    // onLocalMutation?.call();
     return transfer;
+  }
+
+  // Gene - Dec, 20, 2026: support requesting and cancelling transfers before dispatch
+  Future<StockTransfer> requestTransfer({
+    required String orgId,
+    required String fromNodeId,
+    required String toNodeId,
+    required List<MovementLineInput> lines,
+    required String deviceId,
+    String? transferId,
+    String? transferNo,
+    String? notes,
+    DateTime? occurredAt,
+  }) async {
+    if (fromNodeId == toNodeId) {
+      throw ArgumentError('fromNodeId and toNodeId must be different');
+    }
+
+    final resolvedLines = await _resolveMovementLines(orgId, lines);
+    final now = (occurredAt ?? DateTime.now()).toUtc();
+    final id = transferId ?? _uuid.v7();
+    final code = transferNo ?? 'REQ-${id.substring(0, 8).toUpperCase()}';
+    final idemKey = _uuid.v7();
+
+    final linesWithIds = [
+      for (final line in resolvedLines)
+        MovementLinePayload(
+          lineId: line.lineId ?? _uuid.v7(),
+          productId: line.productId,
+          inputUomId: line.inputUomId,
+          inputQty: line.inputQty,
+          qtyBase: line.qtyBase,
+          requestedBase: line.qtyBase,
+        ),
+    ];
+
+    final transfer = StockTransfer(
+      id: id,
+      orgId: orgId,
+      transferNo: code,
+      fromNodeId: fromNodeId,
+      toNodeId: toNodeId,
+      status: TransferStatus.requested,
+      notes: notes,
+    );
+
+    final optimisticLines = [
+      for (final line in linesWithIds)
+        StockTransferLine(
+          id: line.lineId!,
+          orgId: orgId,
+          transferId: id,
+          productId: line.productId,
+          inputUomId: line.inputUomId,
+          requestedBase: line.qtyBase,
+          dispatchedBase: 0,
+          receivedBase: 0,
+          damagedBase: 0,
+        ),
+    ];
+
+    await _dispatchEvent(
+      TransferRequestEvent(
+        idempotencyKey: idemKey,
+        orgId: orgId,
+        deviceId: deviceId,
+        occurredAt: now,
+        transferId: id,
+        transferNo: code,
+        fromNodeId: fromNodeId,
+        toNodeId: toNodeId,
+        notes: notes,
+        lines: linesWithIds,
+      ),
+      extraLocalWrites: () => _db.transferDao.upsertOptimisticTransfer(
+        transfer,
+        optimisticLines,
+        pendingOutboxKey: idemKey,
+      ),
+    );
+    return transfer;
+  }
+
+  Future<String> cancelTransfer({
+    required String orgId,
+    required String transferId,
+    required String deviceId,
+    String? reason,
+    DateTime? occurredAt,
+  }) async {
+    final idemKey = _uuid.v7();
+    await _dispatchEvent(
+      TransferCancelEvent(
+        idempotencyKey: idemKey,
+        orgId: orgId,
+        deviceId: deviceId,
+        occurredAt: (occurredAt ?? DateTime.now()).toUtc(),
+        transferId: transferId,
+        reason: reason,
+      ),
+      extraLocalWrites: () => _db.transferDao.markOptimisticTransferCancelled(
+        orgId: orgId,
+        transferId: transferId,
+        outboxKey: idemKey,
+        reason: reason,
+      ),
+    );
+    return idemKey;
   }
 
   Future<String> receiveTransfer({
@@ -338,14 +462,31 @@ class InventoryRepository {
       }
     }
 
+    final existingLines = await _db.transferDao.getTransferLines(orgId, transferId);
+    final byProduct = {for (final l in existingLines) l.productId: l};
+    var hasVariance = false;
+    for (final input in lines) {
+      final orig = byProduct[input.productId];
+      if (orig != null) {
+        final shortage = orig.dispatchedBase - input.receivedBase - input.damagedBase;
+        if (input.damagedBase > 0 || shortage > 0) {
+          hasVariance = true;
+        }
+      }
+    }
+    final optimisticStatus = hasVariance
+        ? TransferStatus.partiallyReceived
+        : TransferStatus.received;
+    final now = (occurredAt ?? DateTime.now()).toUtc();
     final idemKey = _uuid.v7();
-    // Gene - Dec, 6, 2026: route transfer receive through _dispatchEvent
+
+    // Gene - Dec, 20, 2026: mark local transfer received so offline users cannot double-receive it
     await _dispatchEvent(
       TransferReceiveEvent(
         idempotencyKey: idemKey,
         orgId: orgId,
         deviceId: deviceId,
-        occurredAt: (occurredAt ?? DateTime.now()).toUtc(),
+        occurredAt: now,
         transferId: transferId,
         toNodeId: toNodeId,
         lines: [
@@ -357,8 +498,24 @@ class InventoryRepository {
             ),
         ],
       ),
+      extraLocalWrites: () => _db.transferDao.markOptimisticTransferReceived(
+        orgId: orgId,
+        transferId: transferId,
+        outboxKey: idemKey,
+        optimisticStatus: optimisticStatus,
+        receivedAt: now,
+        lines: [
+          for (final l in lines)
+            (
+              productId: l.productId,
+              receivedBase: l.receivedBase,
+              damagedBase: l.damagedBase,
+            ),
+        ],
+      ),
     );
-    // await _db.syncOutboxDao.enqueueEvent(
+    // // Gene - Dec, 6, 2026: route transfer receive through _dispatchEvent
+    // await _dispatchEvent(
     //   TransferReceiveEvent(
     //     idempotencyKey: idemKey,
     //     orgId: orgId,
@@ -376,7 +533,6 @@ class InventoryRepository {
     //     ],
     //   ),
     // );
-    // onLocalMutation?.call();
     return idemKey;
   }
 
@@ -548,6 +704,8 @@ class InventoryRepository {
     required List<PosReturnLineInput> lines,
     required String deviceId,
     String? originalSaleId,
+    // Gene - Dec, 20, 2026: optional flag to mark original local sale refunded
+    bool markRefunded = false,
     DateTime? occurredAt,
   }) async {
     if (lines.isEmpty) {
@@ -576,7 +734,6 @@ class InventoryRepository {
     }
 
     final idemKey = _uuid.v7();
-    // Gene - Dec, 6, 2026: route POS return through _dispatchEvent
     await _dispatchEvent(
       PosReturnEvent(
         idempotencyKey: idemKey,
@@ -586,10 +743,15 @@ class InventoryRepository {
         posTerminalId: terminal.id,
         stockNodeId: terminal.stockNodeId,
         originalSaleId: originalSaleId,
+        markRefunded: markRefunded,
         lines: payloads,
       ),
+      extraLocalWrites: (markRefunded && originalSaleId != null)
+          ? () => _db.transferDao.markLocalSaleRefunded(originalSaleId)
+          : null,
     );
-    // await _db.syncOutboxDao.enqueueEvent(
+    // // Gene - Dec, 6, 2026: route POS return through _dispatchEvent
+    // await _dispatchEvent(
     //   PosReturnEvent(
     //     idempotencyKey: idemKey,
     //     orgId: orgId,
@@ -601,7 +763,6 @@ class InventoryRepository {
     //     lines: payloads,
     //   ),
     // );
-    // onLocalMutation?.call();
     return idemKey;
   }
 

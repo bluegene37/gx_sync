@@ -12,6 +12,8 @@ import 'package:genexync/core/services/workspace_admin_service.dart';
 import 'package:genexync/core/state/catalog_store.dart';
 import 'package:genexync/core/state/inventory_store.dart';
 import 'package:genexync/core/state/node_tree_store.dart';
+// Gene - Dec, 20, 2026: wire PosCartStore into ActiveWorkspace
+import 'package:genexync/core/state/pos_cart_store.dart';
 import 'package:genexync/core/state/settings_store.dart';
 import 'package:genexync/core/state/sync_status_store.dart';
 import 'package:genexync/core/state/transfer_store.dart';
@@ -85,6 +87,8 @@ class ActiveWorkspace {
     required this.catalogStore,
     required this.transferStore,
     required this.settingsStore,
+    // Gene - Dec, 20, 2026: expose PosCartStore on ActiveWorkspace
+    required this.posCartStore,
     this.demoConnectivity,
   });
 
@@ -102,12 +106,21 @@ class ActiveWorkspace {
   final CatalogStore catalogStore;
   final TransferStore transferStore;
   final SettingsStore settingsStore;
+  final PosCartStore posCartStore;
   final DemoConnectivityMonitor? demoConnectivity;
+
+  bool get canManageInventory => org.role != 'cashier';
 
   /// Runs a master-data admin write and immediately pulls updated rows into Drift.
   Future<T> runAdminAction<T>(
     Future<T> Function(WorkspaceAdminService admin) action,
   ) async {
+    // Gene - Dec, 20, 2026: block admin mutations while demo connectivity simulates offline
+    if (demoConnectivity != null && !demoConnectivity!.currentOnline) {
+      throw const OfflineModeDisabledException(
+        'Internet connection is required for master-data updates.',
+      );
+    }
     final result = await action(adminService);
     await syncEngine.pullNow();
     return result;
@@ -116,6 +129,7 @@ class ActiveWorkspace {
   // Gene - Dec, 6, 2026: stop SyncEngine timers synchronously first, cancel subscriber stores, then close stream controllers cleanly
   Future<void> dispose() async {
     syncEngine.stopTimers();
+    await posCartStore.dispose();
     await syncStatusStore.dispose();
     await settingsStore.dispose();
     await transferStore.dispose();
@@ -151,21 +165,20 @@ class ActiveWorkspace {
 }
 
 class WorkspaceSessionStore {
-  // Gene - Dec, 6, 2026: use Dart 3.14 private named initializing formal
+  // Gene - Dec, 20, 2026: generate and persist deviceId per install when omitted
   WorkspaceSessionStore({
     required this._db,
     required this.isSupabaseConfigured,
-    // Gene - Dec, 8, 2026: use genexync default local device id
-    this.deviceId = 'genexync-device-local',
-    // this.deviceId = 'gx-device-local',
+    this.deviceId,
     this._supabaseClientProvider,
   }) {
   // WorkspaceSessionStore({
   //   required this._db,
   //   required this.isSupabaseConfigured,
-  //   this.deviceId = 'gx-device-local',
-  //   SupabaseClient Function()? supabaseClientProvider,
-  // }) : _supabaseClientProvider = supabaseClientProvider {
+  //   // Gene - Dec, 8, 2026: use genexync default local device id
+  //   this.deviceId = 'genexync-device-local',
+  //   this._supabaseClientProvider,
+  // }) {
     activeWorkspace = signal<ActiveWorkspace?>(null);
     availableOrgs = signal<List<OrgSummary>>(const []);
     isAuthenticated = signal<bool>(false);
@@ -176,7 +189,7 @@ class WorkspaceSessionStore {
 
   final AppDatabase _db;
   final bool isSupabaseConfigured;
-  final String deviceId;
+  final String? deviceId;
   final SupabaseClient Function()? _supabaseClientProvider;
 
   late final Signal<ActiveWorkspace?> activeWorkspace;
@@ -198,7 +211,22 @@ class WorkspaceSessionStore {
       isAuthenticated.value = true;
       userEmail.value = user.email;
     });
-    await _loadSupabaseOrgs(autoEnterSingle: true);
+    // Gene - Dec, 20, 2026: fall back to cached org when offline mode is on and startup cannot reach Supabase
+    try {
+      await _loadSupabaseOrgs(autoEnterSingle: true);
+    } catch (err) {
+      final offlineEnabled = await _db.settingsDao.getOfflineModeEnabled();
+      final cached = await _db.settingsDao.getCachedOrg();
+      if (offlineEnabled &&
+          cached != null &&
+          (cached.userId == null || cached.userId == user.id)) {
+        availableOrgs.value = [cached.org];
+        await enterSupabaseOrg(cached.org, persistCache: false);
+      } else {
+        errorMessage.value = err.toString();
+      }
+    }
+    // await _loadSupabaseOrgs(autoEnterSingle: true);
   }
 
   Future<void> signInWithSupabase({
@@ -296,8 +324,20 @@ class WorkspaceSessionStore {
     }
   }
 
-  Future<void> enterSupabaseOrg(OrgSummary org) async {
+  Future<void> enterSupabaseOrg(
+    OrgSummary org, {
+    bool persistCache = true,
+  }) async {
     await _disposeActiveWorkspace();
+    // Gene - Dec, 20, 2026: cache active cloud org for offline restart
+    if (persistCache && isSupabaseConfigured) {
+      final user = _client.auth.currentUser;
+      await _db.settingsDao.saveCachedOrg(
+        org,
+        userId: user?.id,
+        userEmail: user?.email,
+      );
+    }
     final admin = SupabaseAdminService(_client);
     final remote = SupabaseSyncService(_client);
     final connectivity = DeviceConnectivityMonitor();
@@ -310,6 +350,26 @@ class WorkspaceSessionStore {
     );
   }
 
+  // Gene - Dec, 20, 2026: allow switching orgs without signing out and sending password reset emails
+  Future<void> switchSupabaseOrg(OrgSummary org) => enterSupabaseOrg(org);
+
+  Future<void> sendPasswordReset(String email) async {
+    if (!isSupabaseConfigured) {
+      errorMessage.value = 'Supabase is not configured.';
+      return;
+    }
+    isLoading.value = true;
+    errorMessage.value = null;
+    try {
+      await _client.auth.resetPasswordForEmail(email.trim());
+    } catch (err) {
+      errorMessage.value = err.toString();
+      rethrow;
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
   Future<void> enterDemoWorkspace({
     LocalDemoBackend? backend,
     DemoConnectivityMonitor? demoConnectivity,
@@ -320,6 +380,10 @@ class WorkspaceSessionStore {
       await _disposeActiveWorkspace();
       final demo = backend ?? LocalDemoBackend();
       final org = (await demo.listOrganizations()).first;
+      // Gene - Dec, 20, 2026: reset cached demo rows/cursor when booting a fresh LocalDemoBackend
+      if (backend == null) {
+        await _db.syncOutboxDao.clearOrgData(org.id);
+      }
       final connectivity = demoConnectivity ?? DemoConnectivityMonitor();
 
       await _mountWorkspace(
@@ -345,13 +409,17 @@ class WorkspaceSessionStore {
     required ConnectivityMonitor connectivity,
     DemoConnectivityMonitor? demoConnectivity,
   }) async {
+    final resolvedDeviceId =
+        deviceId ?? await _db.settingsDao.getOrCreateDeviceId();
+
     late final SyncEngine engine;
     engine = SyncEngine(
       db: _db,
       remote: remote,
       connectivity: connectivity,
       orgId: org.id,
-      deviceId: deviceId,
+      deviceId: resolvedDeviceId,
+      scopedNodeId: org.scopedNodeId,
     );
 
     final catalogRepo = CatalogRepository(_db);
@@ -384,6 +452,13 @@ class WorkspaceSessionStore {
       orgId: org.id,
       syncEngine: engine,
     );
+    final posCartStore = PosCartStore(
+      db: _db,
+      orgId: org.id,
+      nodeTreeStore: nodeTreeStore,
+      catalogStore: catalogStore,
+      inventoryRepository: inventoryRepo,
+    );
 
     await engine.start();
     // Run an immediate pull so initial hierarchy and balances hydrate before first render
@@ -400,7 +475,7 @@ class WorkspaceSessionStore {
     activeWorkspace.value = ActiveWorkspace(
       org: org,
       isDemoMode: isDemoMode,
-      deviceId: deviceId,
+      deviceId: resolvedDeviceId,
       db: _db,
       adminService: admin,
       catalogRepository: catalogRepo,
@@ -412,6 +487,7 @@ class WorkspaceSessionStore {
       catalogStore: catalogStore,
       transferStore: transferStore,
       settingsStore: settingsStore,
+      posCartStore: posCartStore,
       demoConnectivity: demoConnectivity,
     );
   }
@@ -419,6 +495,9 @@ class WorkspaceSessionStore {
   Future<void> signOut() async {
     final wasCloud = activeWorkspace.value?.isDemoMode == false;
     await _disposeActiveWorkspace();
+    if (wasCloud) {
+      await _db.settingsDao.clearCachedOrg();
+    }
     if (wasCloud && isSupabaseConfigured) {
       await _client.auth.signOut();
     }

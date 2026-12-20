@@ -32,6 +32,20 @@ declare
   v_rls_count int;
   v_failed_direct_write boolean := false;
   v_failed_cross_tenant boolean := false;
+  -- Gene - Dec, 20, 2026: extra variables for role, system node, transfer line, and RPC assertions
+  v_user_cashier uuid := '33333333-3333-4333-8333-333333333333';
+  v_user_loc_mgr uuid := '44444444-4444-4444-8444-444444444444';
+  v_supplier_node uuid;
+  v_transfer_2 uuid := 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  v_transfer_req uuid := 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  v_line_id_1 uuid := 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  v_line_id_2 uuid := 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  v_disc_id uuid;
+  v_saved_note text;
+  v_stored_line_id uuid;
+  v_new_term jsonb;
+  v_ledger_rows jsonb;
+  v_sales_rows jsonb;
 begin
   -- Act as authenticated User A
   perform set_config('request.jwt.claim.sub', v_user_a::text, true);
@@ -282,8 +296,189 @@ begin
   end;
   assert v_failed_cross_tenant, 'User B should not be allowed to push into Org A';
 
-  -- Gene - Dec, 8, 2026: update pass notice to GENEXYNC
-  raise notice 'ALL 11 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
+  -- Gene - Dec, 20, 2026: add assertions 12-16 for role checks, system nodes, line_id, notes, and atomic RPCs
+  select id into v_supplier_node
+  from public.stock_nodes
+  where org_id = v_org_a_id and node_type = 'supplier' and is_system = true
+  limit 1;
+
+  -- Add cashier and scoped location_manager back as User A
+  perform set_config('request.jwt.claim.sub', v_user_a::text, true);
+  insert into public.org_members (org_id, user_id, role, scoped_node_id)
+  values
+    (v_org_a_id, v_user_cashier, 'cashier', v_dept_retail),
+    (v_org_a_id, v_user_loc_mgr, 'location_manager', v_loc_1);
+
+  -- 12. System node rejected on direct_transfer and stock_adjustment persists ledger note
+  v_res := public.sync_push_batch(
+    v_org_a_id,
+    'dev-admin',
+    jsonb_build_array(
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000010',
+        'event_type', 'direct_transfer',
+        'payload', jsonb_build_object(
+          'from_node_id', v_supplier_node,
+          'to_node_id', v_wh_main,
+          'lines', jsonb_build_array(jsonb_build_object('product_id', v_prod_water, 'qty_base', 50))
+        )
+      ),
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000011',
+        'event_type', 'stock_adjustment',
+        'payload', jsonb_build_object(
+          'target_node_id', v_wh_main,
+          'product_id', v_prod_water,
+          'delta_base', 5,
+          'reason', 'adjustment',
+          'note', 'Cycle count found 5 extra bottles'
+        )
+      )
+    )
+  );
+  assert (v_res -> 0 ->> 'status') = 'rejected', format('System node direct_transfer must fail: %s', v_res);
+  assert (v_res -> 1 ->> 'status') = 'applied', format('Adjustment with note failed: %s', v_res);
+
+  select note into v_saved_note
+  from public.stock_ledger
+  where org_id = v_org_a_id
+    and idempotency_key = '10000000-0000-4000-8000-000000000011'
+  limit 1;
+  assert v_saved_note = 'Cycle count found 5 extra bottles', format('Expected saved note, got %s', v_saved_note);
+
+  -- 13. Client line_id preserved on transfer_dispatch; incomplete or duplicate transfer_receive rejected
+  v_res := public.sync_push_batch(
+    v_org_a_id,
+    'dev-admin',
+    jsonb_build_array(
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000012',
+        'event_type', 'transfer_dispatch',
+        'payload', jsonb_build_object(
+          'transfer_id', v_transfer_2,
+          'transfer_no', 'TRF-002',
+          'from_node_id', v_wh_main,
+          'to_node_id', v_dept_retail,
+          'lines', jsonb_build_array(
+            jsonb_build_object('line_id', v_line_id_1, 'product_id', v_prod_water, 'qty_base', 10)
+          )
+        )
+      ),
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000013',
+        'event_type', 'transfer_receive',
+        'payload', jsonb_build_object(
+          'transfer_id', v_transfer_2,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_water, 'received_base', 5, 'damaged_base', 0),
+            jsonb_build_object('product_id', v_prod_water, 'received_base', 5, 'damaged_base', 0)
+          )
+        )
+      ),
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000014',
+        'event_type', 'transfer_receive',
+        'payload', jsonb_build_object(
+          'transfer_id', v_transfer_2,
+          'lines', '[]'::jsonb
+        )
+      )
+    )
+  );
+  assert (v_res -> 0 ->> 'status') = 'applied', format('Dispatch with line_id failed: %s', v_res);
+  assert (v_res -> 1 ->> 'status') = 'rejected', format('Duplicate receive line must fail: %s', v_res);
+  assert (v_res -> 2 ->> 'status') = 'rejected', format('Empty receive lines must fail: %s', v_res);
+
+  select id into v_stored_line_id
+  from public.stock_transfer_lines
+  where transfer_id = v_transfer_2 and product_id = v_prod_water;
+  assert v_stored_line_id = v_line_id_1, format('Expected client line_id %s, got %s', v_line_id_1, v_stored_line_id);
+
+  -- 14. transfer_request -> transfer_cancel lifecycle
+  v_res := public.sync_push_batch(
+    v_org_a_id,
+    'dev-admin',
+    jsonb_build_array(
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000015',
+        'event_type', 'transfer_request',
+        'payload', jsonb_build_object(
+          'transfer_id', v_transfer_req,
+          'transfer_no', 'REQ-001',
+          'from_node_id', v_wh_main,
+          'to_node_id', v_dept_retail,
+          'lines', jsonb_build_array(
+            jsonb_build_object('line_id', v_line_id_2, 'product_id', v_prod_water, 'qty_base', 6)
+          )
+        )
+      ),
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000016',
+        'event_type', 'transfer_cancel',
+        'payload', jsonb_build_object('transfer_id', v_transfer_req, 'reason', 'No longer needed')
+      )
+    )
+  );
+  assert (v_res -> 0 ->> 'status') = 'applied' and (v_res -> 1 ->> 'status') = 'applied',
+    format('Request/cancel failed: %s', v_res);
+
+  -- 15. Cashier denied direct_transfer and receive_stock; pull respects scoped subtree
+  perform set_config('request.jwt.claim.sub', v_user_cashier::text, true);
+  v_res := public.sync_push_batch(
+    v_org_a_id,
+    'dev-cashier',
+    jsonb_build_array(
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000017',
+        'event_type', 'direct_transfer',
+        'payload', jsonb_build_object(
+          'from_node_id', v_dept_retail,
+          'to_node_id', v_pos2_station,
+          'lines', jsonb_build_array(jsonb_build_object('product_id', v_prod_water, 'qty_base', 1))
+        )
+      ),
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000018',
+        'event_type', 'receive_stock',
+        'payload', jsonb_build_object(
+          'target_node_id', v_dept_retail,
+          'lines', jsonb_build_array(jsonb_build_object('product_id', v_prod_water, 'qty_base', 1))
+        )
+      )
+    )
+  );
+  assert (v_res -> 0 ->> 'status') = 'rejected' and (v_res -> 1 ->> 'status') = 'rejected',
+    format('Cashier must be denied direct_transfer and receive_stock: %s', v_res);
+
+  v_pull := public.sync_pull_changes(v_org_a_id, 0, null, 500);
+  assert not exists (
+    select 1
+    from jsonb_array_elements(v_pull -> 'changes' -> 'stock_balances') elem
+    where (elem ->> 'node_id')::uuid = v_wh_main
+  ), 'Cashier scoped to dept_retail must not receive main warehouse balance';
+
+  -- 16. Scoped location_manager can create dedicated POS and resolve in-scope discrepancy via atomic RPCs
+  perform set_config('request.jwt.claim.sub', v_user_loc_mgr::text, true);
+  v_new_term := public.create_pos_terminal_atomic(
+    v_org_a_id, v_dept_retail, 'POS-03', 'Express Lane', true
+  );
+  assert (v_new_term ->> 'code') = 'POS-03', format('Dedicated POS RPC failed: %s', v_new_term);
+
+  select id into v_disc_id
+  from public.stock_discrepancies
+  where org_id = v_org_a_id and node_id = v_pos2_station and status = 'open'
+  limit 1;
+  assert v_disc_id is not null, 'Expected open discrepancy on pos2_station';
+  perform public.resolve_stock_discrepancy(v_org_a_id, v_disc_id, 'Counted and verified');
+
+  v_ledger_rows := public.list_stock_ledger(v_org_a_id, v_dept_retail, null, null, 20);
+  assert jsonb_array_length(v_ledger_rows) > 0, 'Expected ledger rows for dept_retail';
+  v_sales_rows := public.list_pos_sales(v_org_a_id, null, 20);
+  assert jsonb_array_length(v_sales_rows) >= 2, 'Expected at least 2 POS sales';
+
+  raise notice 'ALL 16 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
+  -- -- Gene - Dec, 8, 2026: update pass notice to GENEXYNC
+  -- raise notice 'ALL 11 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
   -- raise notice 'ALL 11 GX_SYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
 end;
 $$;

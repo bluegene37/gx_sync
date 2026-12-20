@@ -6,6 +6,7 @@ import 'package:drift/drift.dart';
 import 'package:genexync/core/db/app_database.dart';
 import 'package:genexync/core/db/tables/catalog_tables.dart';
 import 'package:genexync/core/db/tables/inventory_tables.dart';
+import 'package:genexync/core/db/tables/pos_sale_tables.dart';
 import 'package:genexync/core/db/tables/stock_node_tables.dart';
 import 'package:genexync/core/db/tables/sync_tables.dart';
 import 'package:genexync/core/db/tables/transfer_tables.dart';
@@ -34,6 +35,8 @@ part 'sync_outbox_dao.g.dart';
     StockTransfersTable,
     StockTransferLinesTable,
     StockDiscrepanciesTable,
+    LocalPosSalesTable,
+    LocalPosSaleLinesTable,
   ],
 )
 class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
@@ -151,6 +154,13 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
         final isSuccess = ack.status == SyncAckStatus.applied ||
             ack.status == SyncAckStatus.duplicate;
 
+        // Gene - Dec, 20, 2026: look up rejected event type so optimistic transfers and sales roll back
+        final outboxRow = isSuccess
+            ? null
+            : await (select(syncOutboxTable)
+                  ..where((t) => t.idempotencyKey.equals(ack.idempotencyKey)))
+                .getSingleOrNull();
+
         await (update(syncOutboxTable)
               ..where((t) => t.idempotencyKey.equals(ack.idempotencyKey)))
             .write(
@@ -164,6 +174,18 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
         await (delete(localPendingDeltasTable)
               ..where((t) => t.idempotencyKey.equals(ack.idempotencyKey)))
             .go();
+
+        if (!isSuccess && outboxRow != null) {
+          if (outboxRow.eventType == 'transfer_dispatch' ||
+              outboxRow.eventType == 'transfer_receive' ||
+              outboxRow.eventType == 'transfer_request' ||
+              outboxRow.eventType == 'transfer_cancel') {
+            await db.transferDao.rollbackOptimisticTransfer(ack.idempotencyKey);
+          } else if (outboxRow.eventType == 'pos_sale') {
+            await db.transferDao
+                .markLocalSaleStatus(ack.idempotencyKey, 'voided');
+          }
+        }
       }
     });
   }
@@ -348,12 +370,24 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
                   dispatchedAt: Value(trf.dispatchedAt),
                   receivedAt: Value(trf.receivedAt),
                   syncSeq: Value(trf.syncSeq),
+                  // Gene - Dec, 20, 2026: clear pending outbox link once server state lands
+                  pendingOutboxKey: const Value(null),
                 ),
             ],
           );
         }
 
         if (page.stockTransferLines.isNotEmpty) {
+          // Gene - Dec, 20, 2026: drop any stale optimistic row for same (transferId, productId) with a different id
+          for (final line in page.stockTransferLines) {
+            b.deleteWhere(
+              stockTransferLinesTable,
+              (t) =>
+                  t.transferId.equals(line.transferId) &
+                  t.productId.equals(line.productId) &
+                  t.id.isNotValue(line.id),
+            );
+          }
           b.insertAllOnConflictUpdate(
             stockTransferLinesTable,
             [
@@ -407,6 +441,73 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
           updatedAt: Value(now),
         ),
       );
+    });
+  }
+
+  // Gene - Dec, 20, 2026: allow retrying or dismissing rejected outbox events from Settings
+  Future<void> retryFailedEvent(String idempotencyKey) async {
+    await (update(syncOutboxTable)
+          ..where((t) => t.idempotencyKey.equals(idempotencyKey)))
+        .write(
+      const SyncOutboxTableCompanion(
+        status: Value('pending'),
+        retryCount: Value(0),
+        nextRetryAt: Value(null),
+        errorMessage: Value(null),
+      ),
+    );
+  }
+
+  Future<void> dismissFailedEvent(String idempotencyKey) async {
+    await transaction(() async {
+      await (delete(localPendingDeltasTable)
+            ..where((t) => t.idempotencyKey.equals(idempotencyKey)))
+          .go();
+      await (delete(syncOutboxTable)
+            ..where((t) => t.idempotencyKey.equals(idempotencyKey)))
+          .go();
+    });
+  }
+
+  // Gene - Dec, 20, 2026: clear cached rows for an org (used when starting a fresh Local Demo session)
+  Future<void> clearOrgData(String orgId) async {
+    await transaction(() async {
+      final sales = await (select(localPosSalesTable)
+            ..where((t) => t.orgId.equals(orgId)))
+          .get();
+      if (sales.isNotEmpty) {
+        final saleIds = sales.map((s) => s.id).toList();
+        await (delete(localPosSaleLinesTable)
+              ..where((t) => t.saleId.isIn(saleIds)))
+            .go();
+      }
+      await (delete(localPosSalesTable)..where((t) => t.orgId.equals(orgId)))
+          .go();
+      await (delete(stockTransferLinesTable)
+            ..where((t) => t.orgId.equals(orgId)))
+          .go();
+      await (delete(stockTransfersTable)..where((t) => t.orgId.equals(orgId)))
+          .go();
+      await (delete(stockDiscrepanciesTable)
+            ..where((t) => t.orgId.equals(orgId)))
+          .go();
+      await (delete(stockBalancesTable)..where((t) => t.orgId.equals(orgId)))
+          .go();
+      await (delete(productBarcodesTable)..where((t) => t.orgId.equals(orgId)))
+          .go();
+      await (delete(productUomsTable)..where((t) => t.orgId.equals(orgId)))
+          .go();
+      await (delete(productsTable)..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(posTerminalsTable)..where((t) => t.orgId.equals(orgId)))
+          .go();
+      await (delete(stockNodesTable)..where((t) => t.orgId.equals(orgId)))
+          .go();
+      await (delete(localPendingDeltasTable)
+            ..where((t) => t.orgId.equals(orgId)))
+          .go();
+      await (delete(syncOutboxTable)..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(syncCursorsTable)..where((t) => t.orgId.equals(orgId)))
+          .go();
     });
   }
 }

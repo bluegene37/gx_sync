@@ -188,8 +188,9 @@ class SyncEngine {
     });
   }
 
-  // Gene - Dec, 6, 2026: allow force-flushing outbox before turning Offline Mode off, and add pullNow for Online-Only writes
+  // Gene - Dec, 20, 2026: preserve pushOutbox=true when syncNow coalesces onto an in-flight pullNow
   bool _pendingForceFlush = false;
+  bool _pendingPushOutbox = false;
 
   Future<SyncCycleResult> pullNow() => syncNow(pushOutbox: false);
 
@@ -203,21 +204,26 @@ class SyncEngine {
     if (forceFlushOutbox) {
       _pendingForceFlush = true;
     }
+    if (pushOutbox) {
+      _pendingPushOutbox = true;
+    }
     if (_inFlight != null) {
       _rerunRequested = true;
       return _inFlight!;
     }
-    _inFlight = _runLoop(pushOutbox: pushOutbox);
+    _inFlight = _runLoop();
     return _inFlight!;
   }
 
-  Future<SyncCycleResult> _runLoop({required bool pushOutbox}) async {
+  Future<SyncCycleResult> _runLoop() async {
     late SyncCycleResult lastResult;
     try {
       do {
         _rerunRequested = false;
         final forceFlush = _pendingForceFlush;
+        final pushOutbox = _pendingPushOutbox;
         _pendingForceFlush = false;
+        _pendingPushOutbox = false;
         lastResult = await _runSingleCycle(
           pushOutbox: pushOutbox,
           forceFlushOutbox: forceFlush,
@@ -228,6 +234,46 @@ class SyncEngine {
       _inFlight = null;
     }
   }
+  // // Gene - Dec, 6, 2026: allow force-flushing outbox before turning Offline Mode off, and add pullNow for Online-Only writes
+  // bool _pendingForceFlush = false;
+  //
+  // Future<SyncCycleResult> pullNow() => syncNow(pushOutbox: false);
+  //
+  // Future<SyncCycleResult> syncNow({
+  //   bool pushOutbox = true,
+  //   bool forceFlushOutbox = false,
+  // }) {
+  //   if (_disposed) {
+  //     return Future.value(const SyncCycleResult());
+  //   }
+  //   if (forceFlushOutbox) {
+  //     _pendingForceFlush = true;
+  //   }
+  //   if (_inFlight != null) {
+  //     _rerunRequested = true;
+  //     return _inFlight!;
+  //   }
+  //   _inFlight = _runLoop(pushOutbox: pushOutbox);
+  //   return _inFlight!;
+  // }
+  //
+  // Future<SyncCycleResult> _runLoop({required bool pushOutbox}) async {
+  //   late SyncCycleResult lastResult;
+  //   try {
+  //     do {
+  //       _rerunRequested = false;
+  //       final forceFlush = _pendingForceFlush;
+  //       _pendingForceFlush = false;
+  //       lastResult = await _runSingleCycle(
+  //         pushOutbox: pushOutbox,
+  //         forceFlushOutbox: forceFlush,
+  //       );
+  //     } while (_rerunRequested && !_disposed);
+  //     return lastResult;
+  //   } finally {
+  //     _inFlight = null;
+  //   }
+  // }
 
   // Future<SyncCycleResult> syncNow() {
   //   if (_disposed) {
@@ -270,7 +316,8 @@ class SyncEngine {
     var duplicateCount = 0;
     var rejectedCount = 0;
     var pulledPages = 0;
-    List<SyncEventAck> pendingAcksToCommit = const [];
+    // Gene - Dec, 20, 2026: collect acks across all push batches and commit on final pull page to stop balance flicker
+    final pendingAcksToCommit = <SyncEventAck>[];
 
     try {
       // Gene - Dec, 6, 2026: skip background outbox push when Offline Mode is off unless force-flushing
@@ -278,6 +325,7 @@ class SyncEngine {
           _db.settingsDao.getOfflineModeEnabled());
       final shouldPushOutbox = pushOutbox && (offlineEnabled || forceFlushOutbox);
 
+      final seenKeys = <String>{};
       // 1. Push due outbox batches
       while (shouldPushOutbox) {
         final now = _clock();
@@ -286,10 +334,12 @@ class SyncEngine {
           limit: batchSize,
           now: now,
         );
-        if (dueRows.isEmpty) break;
+        final batchRows =
+            dueRows.where((r) => seenKeys.add(r.idempotencyKey)).toList();
+        if (batchRows.isEmpty) break;
 
         final payloadEvents = [
-          for (final row in dueRows)
+          for (final row in batchRows)
             Map<String, dynamic>.from(jsonDecode(row.payloadJson) as Map),
         ];
 
@@ -302,7 +352,7 @@ class SyncEngine {
           );
         } catch (err) {
           await _db.syncOutboxDao.markBatchRetry(
-            dueRows.map((r) => r.idempotencyKey).toList(),
+            batchRows.map((r) => r.idempotencyKey).toList(),
             errorMessage: err.toString(),
             now: _clock(),
           );
@@ -320,19 +370,14 @@ class SyncEngine {
           }
         }
 
-        // Hold acks until the first pull page lands if this is the final batch,
-        // so server balances and cleared local deltas commit together with zero UI flicker.
+        pendingAcksToCommit.addAll(acks);
         if (dueRows.length < batchSize) {
-          pendingAcksToCommit = acks;
           break;
-        } else {
-          await _db.syncOutboxDao.applyPushAcks(acks);
         }
       }
 
       // 2. Pull incremental server changes by monotonic cursor
       var cursor = await _db.syncOutboxDao.getCursor(_orgId, _scopeKey);
-      var firstPull = true;
       var hasMore = true;
 
       while (hasMore) {
@@ -344,9 +389,12 @@ class SyncEngine {
         );
         pulledPages++;
 
-        if (firstPull && pendingAcksToCommit.isNotEmpty) {
-          final acksToApply = pendingAcksToCommit;
-          pendingAcksToCommit = const [];
+        final cursorStalled = page.nextCursor <= cursor && page.hasMore;
+        final isFinalPage = !page.hasMore || cursorStalled;
+
+        if (isFinalPage && pendingAcksToCommit.isNotEmpty) {
+          final acksToApply = List<SyncEventAck>.of(pendingAcksToCommit);
+          pendingAcksToCommit.clear();
           await _db.transaction(() async {
             await _db.syncOutboxDao.applyPushAcks(acksToApply);
             await _db.syncOutboxDao.applyPullPage(
@@ -365,14 +413,33 @@ class SyncEngine {
           );
         }
 
-        firstPull = false;
-        if (page.nextCursor <= cursor && page.hasMore) {
-          // Guard against a broken server cursor looping forever
+        if (cursorStalled) {
           break;
         }
         cursor = page.nextCursor;
         hasMore = page.hasMore;
       }
+    // var appliedCount = 0;
+    // var duplicateCount = 0;
+    // var rejectedCount = 0;
+    // var pulledPages = 0;
+    // List<SyncEventAck> pendingAcksToCommit = const [];
+    //
+    // try {
+    //   final offlineEnabled = await (_isOfflineModeEnabled?.call() ??
+    //       _db.settingsDao.getOfflineModeEnabled());
+    //   final shouldPushOutbox = pushOutbox && (offlineEnabled || forceFlushOutbox);
+    //
+    //   while (shouldPushOutbox) {
+    //     final now = _clock();
+    //     final dueRows = await _db.syncOutboxDao.fetchPendingBatch(
+    //       _orgId,
+    //       limit: batchSize,
+    //       now: now,
+    //     );
+    //     if (dueRows.isEmpty) break;
+    //     ...
+    //   }
 
       _emit(
         _snapshot.copyWith(

@@ -28,6 +28,13 @@ class CatalogRepository {
   ) =>
       _db.catalogDao.watchUomsForProduct(orgId, productId);
 
+  // Gene - Dec, 20, 2026: expose org-wide UOM and barcode streams for CatalogStore
+  Stream<List<ProductUom>> watchAllUoms(String orgId) =>
+      _db.catalogDao.watchAllUoms(orgId);
+
+  Stream<List<ProductBarcode>> watchAllBarcodes(String orgId) =>
+      _db.catalogDao.watchAllBarcodes(orgId);
+
   Future<ResolvedBarcodeItem?> resolveBarcode(String orgId, String barcode) =>
       _db.catalogDao.resolveBarcode(orgId, barcode.trim());
 

@@ -75,6 +75,30 @@ class CatalogDao extends DatabaseAccessor<AppDatabase> with _$CatalogDaoMixin {
     return query.watch().map((rows) => rows.map(_mapUom).toList());
   }
 
+  // Gene - Dec, 20, 2026: watch all UOMs and barcodes once per org so UI avoids per-row streams
+  Stream<List<ProductUom>> watchAllUoms(String orgId) {
+    final query = select(productUomsTable)
+      ..where((t) => t.orgId.equals(orgId))
+      ..orderBy([(t) => OrderingTerm.asc(t.multiplierToBase)]);
+    return query.watch().map((rows) => rows.map(_mapUom).toList());
+  }
+
+  Stream<List<ProductBarcode>> watchAllBarcodes(String orgId) {
+    final query = select(productBarcodesTable)
+      ..where((t) => t.orgId.equals(orgId))
+      ..orderBy([(t) => OrderingTerm.asc(t.barcode)]);
+    return query.watch().map((rows) => rows.map(_mapBarcode).toList());
+  }
+
+  ProductBarcode _mapBarcode(ProductBarcodeRow row) => ProductBarcode(
+        id: row.id,
+        orgId: row.orgId,
+        productId: row.productId,
+        productUomId: row.productUomId,
+        barcode: row.barcode,
+        syncSeq: row.syncSeq,
+      );
+
   Future<ProductUom?> getUomById(String orgId, String uomId) async {
     final row = await (select(productUomsTable)
           ..where((t) => t.orgId.equals(orgId) & t.id.equals(uomId)))

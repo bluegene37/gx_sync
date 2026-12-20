@@ -1,6 +1,10 @@
 // Gene - Dec, 8, 2026: switch package imports to genexync
+// Gene - Dec, 20, 2026: import models for demo ledger history, POS sales, and team members
 import 'package:genexync/core/models/inventory_balance.dart';
+import 'package:genexync/core/models/org_member.dart';
+import 'package:genexync/core/models/pos_sale.dart';
 import 'package:genexync/core/models/product_catalog.dart';
+import 'package:genexync/core/models/stock_ledger_entry.dart';
 import 'package:genexync/core/models/stock_node.dart';
 import 'package:genexync/core/models/stock_transfer.dart';
 import 'package:genexync/core/models/sync_event.dart';
@@ -65,6 +69,10 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
   final Map<String, StockTransferLine> _transferLines = {};
   final Map<String, StockDiscrepancy> _discrepancies = {};
   final Set<String> _processedKeys = {};
+  // Gene - Dec, 20, 2026: track demo ledger entries, POS sales, and org members in memory
+  final List<StockLedgerEntry> _ledger = [];
+  final Map<String, PosSale> _sales = {};
+  final Map<String, OrgMember> _members = {};
 
   String _balKey(String orgId, String nodeId, String productId) =>
       '$orgId|$nodeId|$productId';
@@ -409,6 +417,124 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
       referenceType: 'pos_sale',
       syncSeq: _nextSeq(),
     );
+
+    // Gene - Dec, 20, 2026: seed demo org members and opening ledger rows
+    _members['demo-owner'] = const OrgMember(
+      orgId: demoOrgId,
+      userId: 'demo-owner',
+      role: 'owner',
+      displayLabel: 'Store Owner (Demo)',
+    );
+    _members['demo-wh-mgr'] = const OrgMember(
+      orgId: demoOrgId,
+      userId: 'demo-wh-mgr',
+      role: 'warehouse_manager',
+      displayLabel: 'Warehouse Manager (Demo)',
+    );
+    _members['demo-cashier'] = const OrgMember(
+      orgId: demoOrgId,
+      userId: 'demo-cashier',
+      role: 'cashier',
+      scopedNodeId: deptRetailId,
+      displayLabel: 'Floor Cashier (Demo)',
+    );
+    final seededTime = DateTime.now().toUtc().subtract(const Duration(hours: 6));
+    for (final bal in _balances.values) {
+      if (bal.onHandBase != 0) {
+        _recordDemoLedger(
+          orgId: demoOrgId,
+          fromNodeId: bal.onHandBase > 0 ? 'SYS_ADJUSTMENT' : bal.nodeId,
+          toNodeId: bal.onHandBase > 0 ? bal.nodeId : 'SYS_ADJUSTMENT',
+          productId: bal.productId,
+          qtyBase: bal.onHandBase.abs(),
+          reason: bal.onHandBase > 0 ? 'opening_balance' : 'pos_sale',
+          deviceId: 'demo-seed',
+          note: bal.onHandBase > 0
+              ? 'Initial demo opening balance'
+              : 'Initial demo oversell',
+          occurredAt: seededTime,
+        );
+      }
+    }
+  }
+
+  void _recordDemoLedger({
+    required String orgId,
+    required String fromNodeId,
+    required String toNodeId,
+    required String productId,
+    required int qtyBase,
+    required String reason,
+    required String deviceId,
+    String? inputUomId,
+    int? inputQty,
+    String? referenceType,
+    String? referenceId,
+    String? note,
+    DateTime? occurredAt,
+  }) {
+    if (qtyBase <= 0) return;
+    final groupId = _uuid.v7();
+    final now = DateTime.now().toUtc();
+    final when = occurredAt ?? now;
+    final seq = _nextSeq();
+    _ledger.add(
+      StockLedgerEntry(
+        id: _uuid.v7(),
+        orgId: orgId,
+        movementGroupId: groupId,
+        nodeId: fromNodeId,
+        counterpartyNodeId: toNodeId,
+        productId: productId,
+        deltaBase: -qtyBase,
+        inputUomId: inputUomId,
+        inputQty: inputQty,
+        reason: reason,
+        referenceType: referenceType,
+        referenceId: referenceId,
+        deviceId: deviceId,
+        note: note,
+        occurredAt: when,
+        recordedAt: now,
+        syncSeq: seq,
+      ),
+    );
+    _ledger.add(
+      StockLedgerEntry(
+        id: _uuid.v7(),
+        orgId: orgId,
+        movementGroupId: groupId,
+        nodeId: toNodeId,
+        counterpartyNodeId: fromNodeId,
+        productId: productId,
+        deltaBase: qtyBase,
+        inputUomId: inputUomId,
+        inputQty: inputQty,
+        reason: reason,
+        referenceType: referenceType,
+        referenceId: referenceId,
+        deviceId: deviceId,
+        note: note,
+        occurredAt: when,
+        recordedAt: now,
+        syncSeq: seq,
+      ),
+    );
+  }
+
+  void _assertPhysicalNode(String orgId, String nodeId) {
+    final node = _nodes[nodeId];
+    if (node == null || node.orgId != orgId || node.isSystem || !node.isActive) {
+      throw StateError('INVALID_NODE: node must be an active physical node in org');
+    }
+  }
+
+  List<Map<String, dynamic>> _requireLines(Map<String, dynamic> payload) {
+    final raw = payload['lines'];
+    if (raw is! List || raw.isEmpty) {
+      throw StateError('INVALID_PAYLOAD: at least one line is required');
+    }
+    return raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
   }
 
   void _adjustBalance(String orgId, String nodeId, String productId, int delta) {
@@ -492,6 +618,35 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     return node;
   }
 
+  // Gene - Dec, 20, 2026: support updating nodes, terminals, products, ledger, sales, and team roles in demo mode
+  @override
+  Future<StockNode> updateStockNode({
+    required String orgId,
+    required String nodeId,
+    required String name,
+    required bool allowNegativeStock,
+    required bool isActive,
+  }) async {
+    final existing = _nodes[nodeId];
+    if (existing == null || existing.orgId != orgId) {
+      throw StateError('Stock node not found.');
+    }
+    final updated = StockNode(
+      id: existing.id,
+      orgId: existing.orgId,
+      parentId: existing.parentId,
+      nodeType: existing.nodeType,
+      code: existing.code,
+      name: name.trim(),
+      isSystem: existing.isSystem,
+      allowNegativeStock: allowNegativeStock,
+      isActive: isActive,
+      syncSeq: _nextSeq(),
+    );
+    _nodes[nodeId] = updated;
+    return updated;
+  }
+
   @override
   Future<PosTerminal> createPosTerminal({
     required String orgId,
@@ -525,6 +680,31 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     );
     _terminals[terminal.id] = terminal;
     return terminal;
+  }
+
+  @override
+  Future<PosTerminal> updatePosTerminal({
+    required String orgId,
+    required String terminalId,
+    required String name,
+    required bool isActive,
+  }) async {
+    final existing = _terminals[terminalId];
+    if (existing == null || existing.orgId != orgId) {
+      throw StateError('POS terminal not found.');
+    }
+    final updated = PosTerminal(
+      id: existing.id,
+      orgId: existing.orgId,
+      locationNodeId: existing.locationNodeId,
+      stockNodeId: existing.stockNodeId,
+      code: existing.code,
+      name: name.trim(),
+      isActive: isActive,
+      syncSeq: _nextSeq(),
+    );
+    _terminals[terminalId] = updated;
+    return updated;
   }
 
   @override
@@ -571,6 +751,37 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
       );
     }
     return product;
+  }
+
+  @override
+  Future<Product> updateProduct({
+    required String orgId,
+    required String productId,
+    required String name,
+    required int costMinor,
+    required int priceMinor,
+    required bool isActive,
+  }) async {
+    final existing = _products[productId];
+    if (existing == null || existing.orgId != orgId) {
+      throw StateError('Product not found.');
+    }
+    if (costMinor < 0 || priceMinor < 0) {
+      throw StateError('Cost and price must be >= 0.');
+    }
+    final updated = Product(
+      id: existing.id,
+      orgId: existing.orgId,
+      sku: existing.sku,
+      name: name.trim(),
+      baseUom: existing.baseUom,
+      costMinor: costMinor,
+      priceMinor: priceMinor,
+      isActive: isActive,
+      syncSeq: _nextSeq(),
+    );
+    _products[productId] = updated;
+    return updated;
   }
 
   @override
@@ -654,6 +865,74 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
   }
 
   @override
+  Future<List<StockLedgerEntry>> listLedgerEntries({
+    required String orgId,
+    String? nodeId,
+    String? productId,
+    String? reason,
+    int limit = 100,
+  }) async {
+    final filtered = _ledger
+        .where(
+          (e) =>
+              e.orgId == orgId &&
+              (nodeId == null || e.nodeId == nodeId) &&
+              (productId == null || e.productId == productId) &&
+              (reason == null || e.reason == reason),
+        )
+        .toList()
+      ..sort((a, b) {
+        final cmp = b.recordedAt.compareTo(a.recordedAt);
+        return cmp != 0 ? cmp : b.syncSeq.compareTo(a.syncSeq);
+      });
+    return filtered.take(limit).toList();
+  }
+
+  @override
+  Future<List<PosSale>> listPosSales({
+    required String orgId,
+    String? terminalId,
+    int limit = 50,
+  }) async {
+    final filtered = _sales.values
+        .where(
+          (s) =>
+              s.orgId == orgId &&
+              (terminalId == null || s.posTerminalId == terminalId),
+        )
+        .toList()
+      ..sort((a, b) => b.soldAt.compareTo(a.soldAt));
+    return filtered.take(limit).toList();
+  }
+
+  @override
+  Future<List<OrgMember>> listOrgMembers({required String orgId}) async {
+    return _members.values.where((m) => m.orgId == orgId).toList();
+  }
+
+  @override
+  Future<OrgMember> updateOrgMember({
+    required String orgId,
+    required String userId,
+    required String role,
+    String? scopedNodeId,
+  }) async {
+    final existing = _members[userId];
+    if (existing == null || existing.orgId != orgId) {
+      throw StateError('Member not found.');
+    }
+    final updated = OrgMember(
+      orgId: existing.orgId,
+      userId: existing.userId,
+      role: role,
+      scopedNodeId: scopedNodeId,
+      displayLabel: existing.displayLabel,
+    );
+    _members[userId] = updated;
+    return updated;
+  }
+
+  @override
   Future<List<SyncEventAck>> pushBatch({
     required String orgId,
     required String deviceId,
@@ -676,7 +955,7 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
       }
 
       try {
-        _applyDemoEvent(orgId, eventType, payload);
+        _applyDemoEvent(orgId, deviceId, idemKey, eventType, payload);
         _processedKeys.add('$orgId|$idemKey');
         acks.add(SyncEventAck(
           idempotencyKey: idemKey,
@@ -695,36 +974,119 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     return acks;
   }
 
+  // Gene - Dec, 20, 2026: enforce physical nodes, line_id parity, complete receive, request/cancel, notes, and sales log
   void _applyDemoEvent(
     String orgId,
+    String deviceId,
+    String idempotencyKey,
     String eventType,
     Map<String, dynamic> payload,
   ) {
     switch (eventType) {
       case 'receive_stock':
         final target = payload['target_node_id'] as String;
-        for (final line in (payload['lines'] as List<dynamic>)) {
-          final m = Map<String, dynamic>.from(line as Map);
-          _adjustBalance(
-            orgId,
-            target,
-            m['product_id'] as String,
-            (m['qty_base'] as num).toInt(),
+        _assertPhysicalNode(orgId, target);
+        final lines = _requireLines(payload);
+        for (final m in lines) {
+          final qty = (m['qty_base'] as num).toInt();
+          if (qty <= 0) throw StateError('INVALID_QTY: qty_base must be > 0');
+          final prodId = m['product_id'] as String;
+          _adjustBalance(orgId, target, prodId, qty);
+          _recordDemoLedger(
+            orgId: orgId,
+            fromNodeId: 'SYS_SUPPLIER',
+            toNodeId: target,
+            productId: prodId,
+            qtyBase: qty,
+            inputUomId: m['input_uom_id'] as String?,
+            inputQty: (m['input_qty'] as num?)?.toInt(),
+            reason: 'receive',
+            referenceType: 'receive',
+            deviceId: deviceId,
           );
         }
+
+      case 'transfer_request':
+        final transferId = payload['transfer_id'] as String;
+        final fromNodeId = payload['from_node_id'] as String;
+        final toNodeId = payload['to_node_id'] as String;
+        _assertPhysicalNode(orgId, fromNodeId);
+        _assertPhysicalNode(orgId, toNodeId);
+        final lines = _requireLines(payload);
+        final seen = <String>{};
+        _transfers[transferId] = StockTransfer(
+          id: transferId,
+          orgId: orgId,
+          transferNo: payload['transfer_no'] as String? ?? 'REQ-LOCAL',
+          fromNodeId: fromNodeId,
+          toNodeId: toNodeId,
+          status: TransferStatus.requested,
+          notes: payload['notes'] as String?,
+          syncSeq: _nextSeq(),
+        );
+        for (final m in lines) {
+          final prodId = m['product_id'] as String;
+          if (!seen.add(prodId)) {
+            throw StateError('DUPLICATE_TRANSFER_LINE: duplicate product $prodId');
+          }
+          final qty = (m['qty_base'] as num).toInt();
+          final lineId = (m['line_id'] as String?) ?? _uuid.v7();
+          _transferLines[lineId] = StockTransferLine(
+            id: lineId,
+            orgId: orgId,
+            transferId: transferId,
+            productId: prodId,
+            inputUomId: m['input_uom_id'] as String?,
+            requestedBase: qty,
+            dispatchedBase: 0,
+            receivedBase: 0,
+            damagedBase: 0,
+            syncSeq: _nextSeq(),
+          );
+        }
+
+      case 'transfer_cancel':
+        final transferId = payload['transfer_id'] as String;
+        final transfer = _transfers[transferId];
+        if (transfer == null) throw StateError('TRANSFER_NOT_FOUND');
+        if (transfer.status != TransferStatus.draft &&
+            transfer.status != TransferStatus.requested) {
+          throw StateError('INVALID_TRANSFER_STATE: cannot cancel ${transfer.status.wire}');
+        }
+        _transfers[transferId] = StockTransfer(
+          id: transfer.id,
+          orgId: transfer.orgId,
+          transferNo: transfer.transferNo,
+          fromNodeId: transfer.fromNodeId,
+          toNodeId: transfer.toNodeId,
+          status: TransferStatus.cancelled,
+          notes: (payload['reason'] as String?) ?? transfer.notes,
+          dispatchedAt: transfer.dispatchedAt,
+          receivedAt: transfer.receivedAt,
+          syncSeq: _nextSeq(),
+        );
 
       case 'transfer_dispatch':
         final transferId = payload['transfer_id'] as String;
         final fromNodeId = payload['from_node_id'] as String;
         final toNodeId = payload['to_node_id'] as String;
+        _assertPhysicalNode(orgId, fromNodeId);
+        _assertPhysicalNode(orgId, toNodeId);
+        final existingTransfer = _transfers[transferId];
+        if (existingTransfer != null &&
+            existingTransfer.status != TransferStatus.draft &&
+            existingTransfer.status != TransferStatus.requested) {
+          throw StateError('INVALID_TRANSFER_STATE: transfer cannot be dispatched');
+        }
         final fromNode = _nodes[fromNodeId];
-        final lines = (payload['lines'] as List<dynamic>)
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .toList();
+        final lines = _requireLines(payload);
+        final seen = <String>{};
 
-        // Check available stock before mutating
         for (final m in lines) {
           final prodId = m['product_id'] as String;
+          if (!seen.add(prodId)) {
+            throw StateError('DUPLICATE_TRANSFER_LINE: duplicate product $prodId');
+          }
           final qty = (m['qty_base'] as num).toInt();
           final available = _getBalance(orgId, fromNodeId, prodId);
           if (fromNode != null && !fromNode.allowNegativeStock && available < qty) {
@@ -741,7 +1103,7 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
           fromNodeId: fromNodeId,
           toNodeId: toNodeId,
           status: TransferStatus.dispatched,
-          notes: payload['notes'] as String?,
+          notes: (payload['notes'] as String?) ?? existingTransfer?.notes,
           dispatchedAt: DateTime.now().toUtc(),
           syncSeq: _nextSeq(),
         );
@@ -750,14 +1112,36 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
           final prodId = m['product_id'] as String;
           final qty = (m['qty_base'] as num).toInt();
           _adjustBalance(orgId, fromNodeId, prodId, -qty);
-          final lineId = _uuid.v7();
+          _recordDemoLedger(
+            orgId: orgId,
+            fromNodeId: fromNodeId,
+            toNodeId: 'SYS_IN_TRANSIT',
+            productId: prodId,
+            qtyBase: qty,
+            inputUomId: m['input_uom_id'] as String?,
+            inputQty: (m['input_qty'] as num?)?.toInt(),
+            reason: 'transfer_dispatch',
+            referenceType: 'stock_transfer',
+            referenceId: transferId,
+            deviceId: deviceId,
+          );
+          final existingLine = _transferLines.entries
+              .where(
+                (e) =>
+                    e.value.transferId == transferId &&
+                    e.value.productId == prodId,
+              )
+              .firstOrNull;
+          final lineId = existingLine?.key ?? (m['line_id'] as String?) ?? _uuid.v7();
           _transferLines[lineId] = StockTransferLine(
             id: lineId,
             orgId: orgId,
             transferId: transferId,
             productId: prodId,
-            inputUomId: m['input_uom_id'] as String?,
-            requestedBase: qty,
+            inputUomId: (m['input_uom_id'] as String?) ?? existingLine?.value.inputUomId,
+            requestedBase: existingLine?.value.requestedBase ??
+                (m['requested_base'] as num?)?.toInt() ??
+                qty,
             dispatchedBase: qty,
             receivedBase: 0,
             damagedBase: 0,
@@ -774,11 +1158,21 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
         if (transfer.status != TransferStatus.dispatched) {
           throw StateError('INVALID_TRANSFER_STATE: already ${transfer.status.wire}');
         }
+        final lines = _requireLines(payload);
+        final seenProducts = <String>{};
+        final staged = <({
+          String key,
+          StockTransferLine line,
+          int received,
+          int damaged,
+          int shortage,
+        })>[];
 
-        var hasVariance = false;
-        for (final rawLine in (payload['lines'] as List<dynamic>)) {
-          final m = Map<String, dynamic>.from(rawLine as Map);
+        for (final m in lines) {
           final prodId = m['product_id'] as String;
+          if (!seenProducts.add(prodId)) {
+            throw StateError('DUPLICATE_TRANSFER_LINE: duplicate product $prodId');
+          }
           final received = (m['received_base'] as num).toInt();
           final damaged = (m['damaged_base'] as num).toInt();
 
@@ -791,47 +1185,100 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
             throw StateError('INVALID_RECEIVE_QTY: received + damaged exceeds dispatched');
           }
           final shortage = line.dispatchedBase - received - damaged;
-          if (received > 0) {
-            _adjustBalance(orgId, transfer.toNodeId, prodId, received);
+          staged.add((
+            key: existingEntry.key,
+            line: line,
+            received: received,
+            damaged: damaged,
+            shortage: shortage,
+          ));
+        }
+
+        final expectedCount = _transferLines.values
+            .where((l) => l.transferId == transferId && l.orgId == orgId)
+            .length;
+        if (seenProducts.length != expectedCount) {
+          throw StateError(
+            'INCOMPLETE_TRANSFER_RECEIVE: received ${seenProducts.length} of $expectedCount lines',
+          );
+        }
+
+        var hasVariance = false;
+        for (final s in staged) {
+          final line = s.line;
+          if (s.received > 0) {
+            _adjustBalance(orgId, transfer.toNodeId, line.productId, s.received);
+            _recordDemoLedger(
+              orgId: orgId,
+              fromNodeId: 'SYS_IN_TRANSIT',
+              toNodeId: transfer.toNodeId,
+              productId: line.productId,
+              qtyBase: s.received,
+              reason: 'transfer_receive',
+              referenceType: 'stock_transfer',
+              referenceId: transferId,
+              deviceId: deviceId,
+            );
           }
-          if (damaged > 0) {
+          if (s.damaged > 0) {
             hasVariance = true;
+            _recordDemoLedger(
+              orgId: orgId,
+              fromNodeId: 'SYS_IN_TRANSIT',
+              toNodeId: 'SYS_QUARANTINE',
+              productId: line.productId,
+              qtyBase: s.damaged,
+              reason: 'transfer_damage',
+              referenceType: 'stock_transfer',
+              referenceId: transferId,
+              deviceId: deviceId,
+            );
             final discId = _uuid.v7();
             _discrepancies[discId] = StockDiscrepancy(
               id: discId,
               orgId: orgId,
               nodeId: transfer.toNodeId,
-              productId: prodId,
+              productId: line.productId,
               discrepancyType: DiscrepancyType.transferDamage,
               expectedBase: line.dispatchedBase,
-              actualBase: received,
-              varianceBase: -damaged,
+              actualBase: s.received,
+              varianceBase: -s.damaged,
               status: 'open',
               referenceType: 'stock_transfer',
               referenceId: transferId,
               syncSeq: _nextSeq(),
             );
           }
-          if (shortage > 0) {
+          if (s.shortage > 0) {
             hasVariance = true;
+            _recordDemoLedger(
+              orgId: orgId,
+              fromNodeId: 'SYS_IN_TRANSIT',
+              toNodeId: 'SYS_ADJUSTMENT',
+              productId: line.productId,
+              qtyBase: s.shortage,
+              reason: 'transfer_shortage',
+              referenceType: 'stock_transfer',
+              referenceId: transferId,
+              deviceId: deviceId,
+            );
             final discId = _uuid.v7();
             _discrepancies[discId] = StockDiscrepancy(
               id: discId,
               orgId: orgId,
               nodeId: transfer.toNodeId,
-              productId: prodId,
+              productId: line.productId,
               discrepancyType: DiscrepancyType.transferShortage,
               expectedBase: line.dispatchedBase,
-              actualBase: received,
-              varianceBase: -shortage,
+              actualBase: s.received,
+              varianceBase: -s.shortage,
               status: 'open',
               referenceType: 'stock_transfer',
               referenceId: transferId,
               syncSeq: _nextSeq(),
             );
           }
-
-          _transferLines[existingEntry.key] = StockTransferLine(
+          _transferLines[s.key] = StockTransferLine(
             id: line.id,
             orgId: line.orgId,
             transferId: line.transferId,
@@ -839,8 +1286,8 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
             inputUomId: line.inputUomId,
             requestedBase: line.requestedBase,
             dispatchedBase: line.dispatchedBase,
-            receivedBase: received,
-            damagedBase: damaged,
+            receivedBase: s.received,
+            damagedBase: s.damaged,
             syncSeq: _nextSeq(),
           );
         }
@@ -863,10 +1310,10 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
       case 'direct_transfer':
         final fromNodeId = payload['from_node_id'] as String;
         final toNodeId = payload['to_node_id'] as String;
+        _assertPhysicalNode(orgId, fromNodeId);
+        _assertPhysicalNode(orgId, toNodeId);
         final fromNode = _nodes[fromNodeId];
-        final lines = (payload['lines'] as List<dynamic>)
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .toList();
+        final lines = _requireLines(payload);
 
         for (final m in lines) {
           final prodId = m['product_id'] as String;
@@ -883,18 +1330,55 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
           final qty = (m['qty_base'] as num).toInt();
           _adjustBalance(orgId, fromNodeId, prodId, -qty);
           _adjustBalance(orgId, toNodeId, prodId, qty);
+          _recordDemoLedger(
+            orgId: orgId,
+            fromNodeId: fromNodeId,
+            toNodeId: toNodeId,
+            productId: prodId,
+            qtyBase: qty,
+            inputUomId: m['input_uom_id'] as String?,
+            inputQty: (m['input_qty'] as num?)?.toInt(),
+            reason: 'direct_transfer',
+            referenceType: 'direct_transfer',
+            deviceId: deviceId,
+          );
         }
 
       case 'pos_sale':
         final termId = payload['pos_terminal_id'] as String;
         final terminal = _terminals[termId];
         if (terminal == null) throw StateError('POS_NOT_FOUND');
+        final lines = _requireLines(payload);
         final stockNode = _nodes[terminal.stockNodeId];
-        for (final rawLine in (payload['lines'] as List<dynamic>)) {
-          final m = Map<String, dynamic>.from(rawLine as Map);
+        final saleId = (payload['sale_id'] as String?) ?? _uuid.v7();
+        final saleLines = <PosSaleLine>[];
+        for (final m in lines) {
           final prodId = m['product_id'] as String;
           final qty = (m['qty_base'] as num).toInt();
           _adjustBalance(orgId, terminal.stockNodeId, prodId, -qty);
+          _recordDemoLedger(
+            orgId: orgId,
+            fromNodeId: terminal.stockNodeId,
+            toNodeId: 'SYS_CUSTOMER',
+            productId: prodId,
+            qtyBase: qty,
+            inputUomId: m['product_uom_id'] as String?,
+            inputQty: (m['input_qty'] as num?)?.toInt(),
+            reason: 'pos_sale',
+            referenceType: 'pos_sale',
+            referenceId: saleId,
+            deviceId: deviceId,
+          );
+          saleLines.add(
+            PosSaleLine(
+              productId: prodId,
+              productUomId: m['product_uom_id'] as String?,
+              inputQty: (m['input_qty'] as num?)?.toInt() ?? qty,
+              qtyBase: qty,
+              unitPriceMinor: (m['unit_price_minor'] as num?)?.toInt() ?? 0,
+              lineTotalMinor: (m['line_total_minor'] as num?)?.toInt() ?? 0,
+            ),
+          );
           final nextBal = _getBalance(orgId, terminal.stockNodeId, prodId);
           if (stockNode != null && !stockNode.allowNegativeStock && nextBal < 0) {
             final discId = _uuid.v7();
@@ -909,35 +1393,90 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
               varianceBase: nextBal,
               status: 'open',
               referenceType: 'pos_sale',
-              referenceId: payload['sale_id'] as String?,
+              referenceId: saleId,
               syncSeq: _nextSeq(),
             );
           }
         }
+        _sales[saleId] = PosSale(
+          id: saleId,
+          orgId: orgId,
+          posTerminalId: terminal.id,
+          locationNodeId: terminal.locationNodeId,
+          stockNodeId: terminal.stockNodeId,
+          receiptNo: payload['receipt_no'] as String? ?? 'RCP-DEMO',
+          totalMinor: (payload['total_minor'] as num?)?.toInt() ?? 0,
+          status: PosSaleStatus.completed,
+          idempotencyKey: idempotencyKey,
+          soldAt: DateTime.now().toUtc(),
+          lines: saleLines,
+        );
 
       case 'pos_return':
         final termId = payload['pos_terminal_id'] as String;
         final terminal = _terminals[termId];
         if (terminal == null) throw StateError('POS_NOT_FOUND');
-        for (final rawLine in (payload['lines'] as List<dynamic>)) {
-          final m = Map<String, dynamic>.from(rawLine as Map);
+        final lines = _requireLines(payload);
+        final origSaleId = payload['original_sale_id'] as String?;
+        for (final m in lines) {
           final isDamaged = m['is_damaged'] as bool? ?? false;
+          final prodId = m['product_id'] as String;
+          final qty = (m['qty_base'] as num).toInt();
           if (!isDamaged) {
-            _adjustBalance(
-              orgId,
-              terminal.stockNodeId,
-              m['product_id'] as String,
-              (m['qty_base'] as num).toInt(),
+            _adjustBalance(orgId, terminal.stockNodeId, prodId, qty);
+          }
+          _recordDemoLedger(
+            orgId: orgId,
+            fromNodeId: 'SYS_CUSTOMER',
+            toNodeId: isDamaged ? 'SYS_QUARANTINE' : terminal.stockNodeId,
+            productId: prodId,
+            qtyBase: qty,
+            inputUomId: m['product_uom_id'] as String?,
+            inputQty: (m['input_qty'] as num?)?.toInt(),
+            reason: 'pos_return',
+            referenceType: 'pos_sale',
+            referenceId: origSaleId,
+            deviceId: deviceId,
+          );
+        }
+        if ((payload['mark_refunded'] as bool? ?? false) && origSaleId != null) {
+          final existing = _sales[origSaleId];
+          if (existing != null && existing.status == PosSaleStatus.completed) {
+            _sales[origSaleId] = PosSale(
+              id: existing.id,
+              orgId: existing.orgId,
+              posTerminalId: existing.posTerminalId,
+              locationNodeId: existing.locationNodeId,
+              stockNodeId: existing.stockNodeId,
+              receiptNo: existing.receiptNo,
+              totalMinor: existing.totalMinor,
+              status: PosSaleStatus.refunded,
+              idempotencyKey: existing.idempotencyKey,
+              soldAt: existing.soldAt,
+              lines: existing.lines,
             );
           }
         }
 
       case 'stock_adjustment':
-        _adjustBalance(
-          orgId,
-          payload['target_node_id'] as String,
-          payload['product_id'] as String,
-          (payload['delta_base'] as num).toInt(),
+        final target = payload['target_node_id'] as String;
+        _assertPhysicalNode(orgId, target);
+        final prodId = payload['product_id'] as String;
+        final delta = (payload['delta_base'] as num).toInt();
+        if (delta == 0) throw StateError('INVALID_DELTA: delta_base must be non-zero');
+        _adjustBalance(orgId, target, prodId, delta);
+        _recordDemoLedger(
+          orgId: orgId,
+          fromNodeId: delta > 0 ? 'SYS_ADJUSTMENT' : target,
+          toNodeId: delta > 0 ? target : 'SYS_ADJUSTMENT',
+          productId: prodId,
+          qtyBase: delta.abs(),
+          reason: (payload['reason'] as String?)?.isNotEmpty == true
+              ? payload['reason'] as String
+              : 'adjustment',
+          referenceType: 'adjustment',
+          deviceId: deviceId,
+          note: payload['note'] as String?,
         );
 
       default:

@@ -4020,6 +4020,17 @@ class $StockTransfersTableTable extends StockTransfersTable
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _pendingOutboxKeyMeta = const VerificationMeta(
+    'pendingOutboxKey',
+  );
+  @override
+  late final GeneratedColumn<String> pendingOutboxKey = GeneratedColumn<String>(
+    'pending_outbox_key',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -4032,6 +4043,7 @@ class $StockTransfersTableTable extends StockTransfersTable
     dispatchedAt,
     receivedAt,
     syncSeq,
+    pendingOutboxKey,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -4120,6 +4132,15 @@ class $StockTransfersTableTable extends StockTransfersTable
         syncSeq.isAcceptableOrUnknown(data['sync_seq']!, _syncSeqMeta),
       );
     }
+    if (data.containsKey('pending_outbox_key')) {
+      context.handle(
+        _pendingOutboxKeyMeta,
+        pendingOutboxKey.isAcceptableOrUnknown(
+          data['pending_outbox_key']!,
+          _pendingOutboxKeyMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -4169,6 +4190,10 @@ class $StockTransfersTableTable extends StockTransfersTable
         DriftSqlType.int,
         data['${effectivePrefix}sync_seq'],
       )!,
+      pendingOutboxKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}pending_outbox_key'],
+      ),
     );
   }
 
@@ -4190,6 +4215,7 @@ class StockTransferRow extends DataClass
   final DateTime? dispatchedAt;
   final DateTime? receivedAt;
   final int syncSeq;
+  final String? pendingOutboxKey;
   const StockTransferRow({
     required this.id,
     required this.orgId,
@@ -4201,6 +4227,7 @@ class StockTransferRow extends DataClass
     this.dispatchedAt,
     this.receivedAt,
     required this.syncSeq,
+    this.pendingOutboxKey,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -4221,6 +4248,9 @@ class StockTransferRow extends DataClass
       map['received_at'] = Variable<DateTime>(receivedAt);
     }
     map['sync_seq'] = Variable<int>(syncSeq);
+    if (!nullToAbsent || pendingOutboxKey != null) {
+      map['pending_outbox_key'] = Variable<String>(pendingOutboxKey);
+    }
     return map;
   }
 
@@ -4242,6 +4272,9 @@ class StockTransferRow extends DataClass
           ? const Value.absent()
           : Value(receivedAt),
       syncSeq: Value(syncSeq),
+      pendingOutboxKey: pendingOutboxKey == null && nullToAbsent
+          ? const Value.absent()
+          : Value(pendingOutboxKey),
     );
   }
 
@@ -4261,6 +4294,7 @@ class StockTransferRow extends DataClass
       dispatchedAt: serializer.fromJson<DateTime?>(json['dispatchedAt']),
       receivedAt: serializer.fromJson<DateTime?>(json['receivedAt']),
       syncSeq: serializer.fromJson<int>(json['syncSeq']),
+      pendingOutboxKey: serializer.fromJson<String?>(json['pendingOutboxKey']),
     );
   }
   @override
@@ -4277,6 +4311,7 @@ class StockTransferRow extends DataClass
       'dispatchedAt': serializer.toJson<DateTime?>(dispatchedAt),
       'receivedAt': serializer.toJson<DateTime?>(receivedAt),
       'syncSeq': serializer.toJson<int>(syncSeq),
+      'pendingOutboxKey': serializer.toJson<String?>(pendingOutboxKey),
     };
   }
 
@@ -4291,6 +4326,7 @@ class StockTransferRow extends DataClass
     Value<DateTime?> dispatchedAt = const Value.absent(),
     Value<DateTime?> receivedAt = const Value.absent(),
     int? syncSeq,
+    Value<String?> pendingOutboxKey = const Value.absent(),
   }) => StockTransferRow(
     id: id ?? this.id,
     orgId: orgId ?? this.orgId,
@@ -4302,6 +4338,9 @@ class StockTransferRow extends DataClass
     dispatchedAt: dispatchedAt.present ? dispatchedAt.value : this.dispatchedAt,
     receivedAt: receivedAt.present ? receivedAt.value : this.receivedAt,
     syncSeq: syncSeq ?? this.syncSeq,
+    pendingOutboxKey: pendingOutboxKey.present
+        ? pendingOutboxKey.value
+        : this.pendingOutboxKey,
   );
   StockTransferRow copyWithCompanion(StockTransfersTableCompanion data) {
     return StockTransferRow(
@@ -4323,6 +4362,9 @@ class StockTransferRow extends DataClass
           ? data.receivedAt.value
           : this.receivedAt,
       syncSeq: data.syncSeq.present ? data.syncSeq.value : this.syncSeq,
+      pendingOutboxKey: data.pendingOutboxKey.present
+          ? data.pendingOutboxKey.value
+          : this.pendingOutboxKey,
     );
   }
 
@@ -4338,7 +4380,8 @@ class StockTransferRow extends DataClass
           ..write('notes: $notes, ')
           ..write('dispatchedAt: $dispatchedAt, ')
           ..write('receivedAt: $receivedAt, ')
-          ..write('syncSeq: $syncSeq')
+          ..write('syncSeq: $syncSeq, ')
+          ..write('pendingOutboxKey: $pendingOutboxKey')
           ..write(')'))
         .toString();
   }
@@ -4355,6 +4398,7 @@ class StockTransferRow extends DataClass
     dispatchedAt,
     receivedAt,
     syncSeq,
+    pendingOutboxKey,
   );
   @override
   bool operator ==(Object other) =>
@@ -4369,7 +4413,8 @@ class StockTransferRow extends DataClass
           other.notes == this.notes &&
           other.dispatchedAt == this.dispatchedAt &&
           other.receivedAt == this.receivedAt &&
-          other.syncSeq == this.syncSeq);
+          other.syncSeq == this.syncSeq &&
+          other.pendingOutboxKey == this.pendingOutboxKey);
 }
 
 class StockTransfersTableCompanion extends UpdateCompanion<StockTransferRow> {
@@ -4383,6 +4428,7 @@ class StockTransfersTableCompanion extends UpdateCompanion<StockTransferRow> {
   final Value<DateTime?> dispatchedAt;
   final Value<DateTime?> receivedAt;
   final Value<int> syncSeq;
+  final Value<String?> pendingOutboxKey;
   final Value<int> rowid;
   const StockTransfersTableCompanion({
     this.id = const Value.absent(),
@@ -4395,6 +4441,7 @@ class StockTransfersTableCompanion extends UpdateCompanion<StockTransferRow> {
     this.dispatchedAt = const Value.absent(),
     this.receivedAt = const Value.absent(),
     this.syncSeq = const Value.absent(),
+    this.pendingOutboxKey = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   StockTransfersTableCompanion.insert({
@@ -4408,6 +4455,7 @@ class StockTransfersTableCompanion extends UpdateCompanion<StockTransferRow> {
     this.dispatchedAt = const Value.absent(),
     this.receivedAt = const Value.absent(),
     this.syncSeq = const Value.absent(),
+    this.pendingOutboxKey = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        orgId = Value(orgId),
@@ -4426,6 +4474,7 @@ class StockTransfersTableCompanion extends UpdateCompanion<StockTransferRow> {
     Expression<DateTime>? dispatchedAt,
     Expression<DateTime>? receivedAt,
     Expression<int>? syncSeq,
+    Expression<String>? pendingOutboxKey,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -4439,6 +4488,7 @@ class StockTransfersTableCompanion extends UpdateCompanion<StockTransferRow> {
       if (dispatchedAt != null) 'dispatched_at': dispatchedAt,
       if (receivedAt != null) 'received_at': receivedAt,
       if (syncSeq != null) 'sync_seq': syncSeq,
+      if (pendingOutboxKey != null) 'pending_outbox_key': pendingOutboxKey,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -4454,6 +4504,7 @@ class StockTransfersTableCompanion extends UpdateCompanion<StockTransferRow> {
     Value<DateTime?>? dispatchedAt,
     Value<DateTime?>? receivedAt,
     Value<int>? syncSeq,
+    Value<String?>? pendingOutboxKey,
     Value<int>? rowid,
   }) {
     return StockTransfersTableCompanion(
@@ -4467,6 +4518,7 @@ class StockTransfersTableCompanion extends UpdateCompanion<StockTransferRow> {
       dispatchedAt: dispatchedAt ?? this.dispatchedAt,
       receivedAt: receivedAt ?? this.receivedAt,
       syncSeq: syncSeq ?? this.syncSeq,
+      pendingOutboxKey: pendingOutboxKey ?? this.pendingOutboxKey,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -4504,6 +4556,9 @@ class StockTransfersTableCompanion extends UpdateCompanion<StockTransferRow> {
     if (syncSeq.present) {
       map['sync_seq'] = Variable<int>(syncSeq.value);
     }
+    if (pendingOutboxKey.present) {
+      map['pending_outbox_key'] = Variable<String>(pendingOutboxKey.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -4523,6 +4578,7 @@ class StockTransfersTableCompanion extends UpdateCompanion<StockTransferRow> {
           ..write('dispatchedAt: $dispatchedAt, ')
           ..write('receivedAt: $receivedAt, ')
           ..write('syncSeq: $syncSeq, ')
+          ..write('pendingOutboxKey: $pendingOutboxKey, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -10121,6 +10177,7 @@ typedef $$StockTransfersTableTableCreateCompanionBuilder =
       Value<DateTime?> dispatchedAt,
       Value<DateTime?> receivedAt,
       Value<int> syncSeq,
+      Value<String?> pendingOutboxKey,
       Value<int> rowid,
     });
 typedef $$StockTransfersTableTableUpdateCompanionBuilder =
@@ -10135,6 +10192,7 @@ typedef $$StockTransfersTableTableUpdateCompanionBuilder =
       Value<DateTime?> dispatchedAt,
       Value<DateTime?> receivedAt,
       Value<int> syncSeq,
+      Value<String?> pendingOutboxKey,
       Value<int> rowid,
     });
 
@@ -10194,6 +10252,11 @@ class $$StockTransfersTableTableFilterComposer
 
   ColumnFilters<int> get syncSeq => $composableBuilder(
     column: $table.syncSeq,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get pendingOutboxKey => $composableBuilder(
+    column: $table.pendingOutboxKey,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -10256,6 +10319,11 @@ class $$StockTransfersTableTableOrderingComposer
     column: $table.syncSeq,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get pendingOutboxKey => $composableBuilder(
+    column: $table.pendingOutboxKey,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$StockTransfersTableTableAnnotationComposer
@@ -10304,6 +10372,11 @@ class $$StockTransfersTableTableAnnotationComposer
 
   GeneratedColumn<int> get syncSeq =>
       $composableBuilder(column: $table.syncSeq, builder: (column) => column);
+
+  GeneratedColumn<String> get pendingOutboxKey => $composableBuilder(
+    column: $table.pendingOutboxKey,
+    builder: (column) => column,
+  );
 }
 
 class $$StockTransfersTableTableTableManager
@@ -10359,6 +10432,7 @@ class $$StockTransfersTableTableTableManager
                 Value<DateTime?> dispatchedAt = const Value.absent(),
                 Value<DateTime?> receivedAt = const Value.absent(),
                 Value<int> syncSeq = const Value.absent(),
+                Value<String?> pendingOutboxKey = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => StockTransfersTableCompanion(
                 id: id,
@@ -10371,6 +10445,7 @@ class $$StockTransfersTableTableTableManager
                 dispatchedAt: dispatchedAt,
                 receivedAt: receivedAt,
                 syncSeq: syncSeq,
+                pendingOutboxKey: pendingOutboxKey,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -10385,6 +10460,7 @@ class $$StockTransfersTableTableTableManager
                 Value<DateTime?> dispatchedAt = const Value.absent(),
                 Value<DateTime?> receivedAt = const Value.absent(),
                 Value<int> syncSeq = const Value.absent(),
+                Value<String?> pendingOutboxKey = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => StockTransfersTableCompanion.insert(
                 id: id,
@@ -10397,6 +10473,7 @@ class $$StockTransfersTableTableTableManager
                 dispatchedAt: dispatchedAt,
                 receivedAt: receivedAt,
                 syncSeq: syncSeq,
+                pendingOutboxKey: pendingOutboxKey,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
