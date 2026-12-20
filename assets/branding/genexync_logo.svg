@@ -1,12 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+    <linearGradient id="bg" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#2563EB"/>
-      <stop offset="100%" stop-color="#1E40AF"/>
+      <stop offset="55%" stop-color="#1D4ED8"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="240" cy="200" r="580" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#60A5FA" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="nodeGrad" x1="735.38" y1="294.43" x2="831.38" y2="390.43" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6EE7B7"/>
+      <stop offset="50%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#10B981"/>
     </linearGradient>
   </defs>
   <rect width="1024" height="1024" rx="224" fill="url(#bg)"/>
-  <path d="M 768 512 A 256 256 0 1 1 578.26 264.72" fill="none" stroke="#FFFFFF" stroke-width="92" stroke-linecap="round"/>
-  <line x1="512" y1="512" x2="768" y2="512" stroke="#FFFFFF" stroke-width="92" stroke-linecap="round"/>
-  <circle cx="715.10" cy="356.16" r="54" fill="#34D399"/>
+  <rect width="1024" height="1024" rx="224" fill="url(#glow)"/>
+  <rect x="5" y="5" width="1014" height="1014" rx="219" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="10"/>
+  <g id="mark">
+    <!-- Faceted isometric inventory cube -->
+    <polygon points="512.00,341.00 647.10,419.00 512.00,497.00 376.90,419.00" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="12" stroke-linejoin="round"/>
+    <polygon points="499.01,519.50 363.91,441.50 363.91,597.50 499.01,675.50" fill="#DBEAFE" stroke="#DBEAFE" stroke-width="12" stroke-linejoin="round"/>
+    <polygon points="524.99,519.50 660.09,441.50 660.09,597.50 524.99,675.50" fill="#93C5FD" stroke="#93C5FD" stroke-width="12" stroke-linejoin="round"/>
+    <!-- G-shaped sync arc and directional chevron -->
+    <path d="M 752 512 L 832 512 A 320 320 0 1 1 610.89 207.66" fill="none" stroke="#FFFFFF" stroke-width="72" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 589.53 143.94 L 633.71 215.08 L 556.15 246.66" fill="none" stroke="#FFFFFF" stroke-width="56" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Emerald live-sync pulse node -->
+    <circle cx="783.38" cy="342.43" r="76" fill="#34D399" fill-opacity="0.24"/>
+    <circle cx="783.38" cy="342.43" r="48" fill="url(#nodeGrad)"/>
+  </g>
 </svg>
