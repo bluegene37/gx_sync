@@ -11,11 +11,7 @@ import 'package:genexync/core/state/node_tree_store.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 class PosCartLine {
-  const PosCartLine({
-    required this.product,
-    required this.inputQty,
-    this.uom,
-  });
+  const PosCartLine({required this.product, required this.inputQty, this.uom});
 
   final Product product;
   final ProductUom? uom;
@@ -42,12 +38,15 @@ class PosCartLine {
 
 /// Reactive cart, bound terminal, and local receipts store for the Phase 3 Hybrid POS UI.
 class PosCartStore {
+  // Gene - Dec, 23, 2026: scope terminal selection for branch-locked roles
   PosCartStore({
     required this._db,
     required this._orgId,
     required this._nodeTreeStore,
     required this._catalogStore,
     required this._inventoryRepository,
+    this.scopedNodeId,
+    this.orgRole,
   }) {
     boundTerminalId = signal<String?>(null);
     cartLines = signal<List<PosCartLine>>(const []);
@@ -55,8 +54,27 @@ class PosCartStore {
     isSubmitting = signal<bool>(false);
     lastSale = signal<PosSale?>(null);
 
-    boundTerminal = computed(() {
+    accessibleTerminals = computed(() {
       final terminals = _nodeTreeStore.terminals.value;
+      final scope = scopedNodeId;
+      final orgWide = const {
+        'owner',
+        'admin',
+        'warehouse_manager',
+      }.contains(orgRole);
+      if (scope == null || orgWide) return terminals;
+      final subtree = _nodeTreeStore.subtreeIdsOf(scope);
+      return terminals
+          .where(
+            (t) =>
+                subtree.contains(t.locationNodeId) ||
+                subtree.contains(t.stockNodeId),
+          )
+          .toList();
+    });
+
+    boundTerminal = computed(() {
+      final terminals = accessibleTerminals.value;
       if (terminals.isEmpty) return null;
       final id = boundTerminalId.value;
       if (id != null) {
@@ -65,12 +83,23 @@ class PosCartStore {
       }
       return terminals.first;
     });
+    // boundTerminal = computed(() {
+    //   final terminals = _nodeTreeStore.terminals.value;
+    //   if (terminals.isEmpty) return null;
+    //   final id = boundTerminalId.value;
+    //   if (id != null) {
+    //     final match = terminals.firstWhereOrNull((t) => t.id == id);
+    //     if (match != null) return match;
+    //   }
+    //   return terminals.first;
+    // });
 
     activeStockNode = computed(() {
       final term = boundTerminal.value;
       if (term == null) return null;
-      return _nodeTreeStore.physicalNodes.value
-          .firstWhereOrNull((n) => n.id == term.stockNodeId);
+      return _nodeTreeStore.physicalNodes.value.firstWhereOrNull(
+        (n) => n.id == term.stockNodeId,
+      );
     });
 
     subtotalMinor = computed(
@@ -96,6 +125,8 @@ class PosCartStore {
   final NodeTreeStore _nodeTreeStore;
   final CatalogStore _catalogStore;
   final InventoryRepository _inventoryRepository;
+  final String? scopedNodeId;
+  final String? orgRole;
 
   late final Signal<String?> boundTerminalId;
   late final Signal<List<PosCartLine>> cartLines;
@@ -103,6 +134,7 @@ class PosCartStore {
   late final Signal<bool> isSubmitting;
   late final Signal<PosSale?> lastSale;
 
+  late final Computed<List<PosTerminal>> accessibleTerminals;
   late final Computed<PosTerminal?> boundTerminal;
   late final Computed<StockNode?> activeStockNode;
   late final Computed<int> subtotalMinor;
@@ -127,9 +159,11 @@ class PosCartStore {
   }
 
   void addProduct(Product product, {ProductUom? uom}) {
-    final chosenUom = uom ??
-        _catalogStore.uomsByProductId.value[product.id]
-            ?.firstWhereOrNull((u) => u.isDefaultSell) ??
+    final chosenUom =
+        uom ??
+        _catalogStore.uomsByProductId.value[product.id]?.firstWhereOrNull(
+          (u) => u.isDefaultSell,
+        ) ??
         _catalogStore.uomsByProductId.value[product.id]?.firstOrNull;
     final current = List<PosCartLine>.of(cartLines.value);
     final idx = current.indexWhere(
@@ -157,9 +191,27 @@ class PosCartStore {
   void setLineUom(int index, ProductUom? uom) {
     final current = List<PosCartLine>.of(cartLines.value);
     if (index < 0 || index >= current.length) return;
-    current[index] = current[index].copyWith(uom: uom, clearUom: uom == null);
+    // Gene - Dec, 23, 2026: merge duplicate cart lines when switching to a UOM already in cart
+    final updated = current[index].copyWith(uom: uom, clearUom: uom == null);
+    final dupIndex = current.indexWhere(
+      (l) => l.product.id == updated.product.id && l.uom?.id == updated.uom?.id,
+    );
+    if (dupIndex >= 0 && dupIndex != index) {
+      current[dupIndex] = current[dupIndex].copyWith(
+        inputQty: current[dupIndex].inputQty + updated.inputQty,
+      );
+      current.removeAt(index);
+    } else {
+      current[index] = updated;
+    }
     cartLines.value = current;
   }
+  // void setLineUom(int index, ProductUom? uom) {
+  //   final current = List<PosCartLine>.of(cartLines.value);
+  //   if (index < 0 || index >= current.length) return;
+  //   current[index] = current[index].copyWith(uom: uom, clearUom: uom == null);
+  //   cartLines.value = current;
+  // }
 
   void removeLine(int index) {
     final current = List<PosCartLine>.of(cartLines.value);
@@ -176,6 +228,10 @@ class PosCartStore {
     required String deviceId,
     String? receiptNo,
   }) async {
+    // Gene - Dec, 23, 2026: guard against double-tap checkout calls
+    if (isSubmitting.value) {
+      throw StateError('Checkout is already in progress.');
+    }
     final terminal = boundTerminal.value;
     if (terminal == null) {
       throw StateError('No active POS terminal configured.');

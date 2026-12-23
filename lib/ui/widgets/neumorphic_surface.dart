@@ -1,6 +1,7 @@
 // Gene - Dec, 8, 2026: switch package imports to genexync
 import 'package:genexync/ui/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
+
 // import 'package:gx_sync/ui/theme/app_theme.dart';
 
 /// Soft Neumorphic card container supporting raised extrusion and recessed trays.
@@ -129,12 +130,20 @@ class GenexyncStatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Gene - Dec, 23, 2026: blend badge fill over a clean base for >5:1 text contrast and allow 2-line wrap
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fillColor = Color.alphaBlend(
+      color.withValues(alpha: isDark ? 0.16 : 0.10),
+      isDark ? AppColors.neumorphicDarkRecess : const Color(0xFFF8FAFC),
+    );
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
+        color: fillColor,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: color.withValues(alpha: 0.28)),
+        border: Border.all(
+          color: color.withValues(alpha: isDark ? 0.45 : 0.38),
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -153,7 +162,7 @@ class GenexyncStatusBadge extends StatelessWidget {
           Flexible(
             child: Text(
               label,
-              maxLines: 1,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 12,
@@ -166,6 +175,18 @@ class GenexyncStatusBadge extends StatelessWidget {
       ),
     );
   }
+  // @override
+  // Widget build(BuildContext context) {
+  //   return Container(
+  //     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+  //     decoration: BoxDecoration(
+  //       color: color.withValues(alpha: 0.12),
+  //       borderRadius: BorderRadius.circular(20),
+  //       border: Border.all(color: color.withValues(alpha: 0.28)),
+  //     ),
+  //     child: ...
+  //   );
+  // }
 }
 
 // class GxStatusBadge extends StatelessWidget {

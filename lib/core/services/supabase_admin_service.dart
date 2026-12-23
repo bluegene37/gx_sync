@@ -7,6 +7,7 @@ import 'package:genexync/core/models/stock_ledger_entry.dart';
 import 'package:genexync/core/models/stock_node.dart';
 import 'package:genexync/core/services/workspace_admin_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 // import 'package:gx_sync/core/models/product_catalog.dart';
 // import 'package:gx_sync/core/models/stock_node.dart';
 // import 'package:gx_sync/core/services/workspace_admin_service.dart';
@@ -179,10 +180,7 @@ class SupabaseAdminService implements WorkspaceAdminService {
   }) async {
     final row = await _client
         .from('pos_terminals')
-        .update({
-          'name': name.trim(),
-          'is_active': isActive,
-        })
+        .update({'name': name.trim(), 'is_active': isActive})
         .eq('org_id', orgId)
         .eq('id', terminalId)
         .select()
@@ -430,10 +428,7 @@ class SupabaseAdminService implements WorkspaceAdminService {
   }) async {
     final row = await _client
         .from('org_members')
-        .update({
-          'role': role,
-          'scoped_node_id': scopedNodeId,
-        })
+        .update({'role': role, 'scoped_node_id': scopedNodeId})
         .eq('org_id', orgId)
         .eq('user_id', userId)
         .select('org_id, user_id, role, scoped_node_id')

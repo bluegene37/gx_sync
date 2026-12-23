@@ -7,6 +7,7 @@ import 'package:genexync/core/models/stock_node.dart';
 import 'package:genexync/core/models/sync_event.dart';
 import 'package:genexync/core/repositories/catalog_repository.dart';
 import 'package:genexync/core/repositories/inventory_repository.dart';
+
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/models/product_catalog.dart';
 // import 'package:gx_sync/core/models/stock_node.dart';
@@ -183,74 +184,90 @@ void main() {
     expect(subIds, {branch1, pos2Station});
   });
 
-  test('receiveStock converts pack UOM multiplier to base units and triggers hook', () async {
-    await inventoryRepo.receiveStock(
-      orgId: orgId,
-      targetNodeId: whMain,
-      deviceId: 'dev-wh',
-      lines: const [
-        MovementLineInput(productId: prodWater, uomId: uomCase, inputQty: 2),
-      ],
-    );
+  test(
+    'receiveStock converts pack UOM multiplier to base units and triggers hook',
+    () async {
+      await inventoryRepo.receiveStock(
+        orgId: orgId,
+        targetNodeId: whMain,
+        deviceId: 'dev-wh',
+        lines: const [
+          MovementLineInput(productId: prodWater, uomId: uomCase, inputQty: 2),
+        ],
+      );
 
-    final bal = await db.inventoryDao.getEffectiveBalance(orgId, whMain, prodWater);
-    expect(bal.effectiveOnHandBase, 48);
-    expect(mutationHookCount, 1);
-  });
+      final bal = await db.inventoryDao.getEffectiveBalance(
+        orgId,
+        whMain,
+        prodWater,
+      );
+      expect(bal.effectiveOnHandBase, 48);
+      expect(mutationHookCount, 1);
+    },
+  );
 
-  test('hybrid POS sales deduct shared vs dedicated nodes independently', () async {
-    // Load 20 pcs from Branch 1 -> POS 2 dedicated station
-    await inventoryRepo.directTransfer(
-      orgId: orgId,
-      fromNodeId: branch1,
-      toNodeId: pos2Station,
-      deviceId: 'dev-mgr',
-      lines: const [MovementLineInput(productId: prodWater, inputQty: 20)],
-    );
+  test(
+    'hybrid POS sales deduct shared vs dedicated nodes independently',
+    () async {
+      // Load 20 pcs from Branch 1 -> POS 2 dedicated station
+      await inventoryRepo.directTransfer(
+        orgId: orgId,
+        fromNodeId: branch1,
+        toNodeId: pos2Station,
+        deviceId: 'dev-mgr',
+        lines: const [MovementLineInput(productId: prodWater, inputQty: 20)],
+      );
 
-    // POS 1 (shared pool) sells 4 single bottles -> Branch 1 drops 80 -> 76
-    final sale1 = await inventoryRepo.recordPosSale(
-      orgId: orgId,
-      terminal: pos1Shared,
-      deviceId: 'dev-pos-1',
-      lines: const [
-        PosSaleLineInput(
-          productId: prodWater,
-          productUomId: uomPcs,
-          inputQty: 4,
-        ),
-      ],
-    );
-    expect(sale1.totalMinor, 600);
-    expect(sale1.stockNodeId, branch1);
+      // POS 1 (shared pool) sells 4 single bottles -> Branch 1 drops 80 -> 76
+      final sale1 = await inventoryRepo.recordPosSale(
+        orgId: orgId,
+        terminal: pos1Shared,
+        deviceId: 'dev-pos-1',
+        lines: const [
+          PosSaleLineInput(
+            productId: prodWater,
+            productUomId: uomPcs,
+            inputQty: 4,
+          ),
+        ],
+      );
+      expect(sale1.totalMinor, 600);
+      expect(sale1.stockNodeId, branch1);
 
-    // POS 2 (dedicated station) sells 1 case (24 pcs) offline -> POS 2 goes 20 -> -4, Branch 1 untouched at 76
-    final sale2 = await inventoryRepo.recordPosSale(
-      orgId: orgId,
-      terminal: pos2Dedicated,
-      deviceId: 'dev-pos-2',
-      lines: const [
-        PosSaleLineInput(
-          productId: prodWater,
-          productUomId: uomCase,
-          inputQty: 1,
-        ),
-      ],
-    );
-    expect(sale2.totalMinor, 3200);
-    expect(sale2.stockNodeId, pos2Station);
+      // POS 2 (dedicated station) sells 1 case (24 pcs) offline -> POS 2 goes 20 -> -4, Branch 1 untouched at 76
+      final sale2 = await inventoryRepo.recordPosSale(
+        orgId: orgId,
+        terminal: pos2Dedicated,
+        deviceId: 'dev-pos-2',
+        lines: const [
+          PosSaleLineInput(
+            productId: prodWater,
+            productUomId: uomCase,
+            inputQty: 1,
+          ),
+        ],
+      );
+      expect(sale2.totalMinor, 3200);
+      expect(sale2.stockNodeId, pos2Station);
 
-    final branchBal =
-        await db.inventoryDao.getEffectiveBalance(orgId, branch1, prodWater);
-    final pos2Bal =
-        await db.inventoryDao.getEffectiveBalance(orgId, pos2Station, prodWater);
+      final branchBal = await db.inventoryDao.getEffectiveBalance(
+        orgId,
+        branch1,
+        prodWater,
+      );
+      final pos2Bal = await db.inventoryDao.getEffectiveBalance(
+        orgId,
+        pos2Station,
+        prodWater,
+      );
 
-    expect(branchBal.effectiveOnHandBase, 76);
-    expect(pos2Bal.effectiveOnHandBase, -4);
+      expect(branchBal.effectiveOnHandBase, 76);
+      expect(pos2Bal.effectiveOnHandBase, -4);
 
-    final localSales = await db.transferDao.watchLocalSales(orgId).first;
-    expect(localSales, hasLength(2));
-  });
+      final localSales = await db.transferDao.watchLocalSales(orgId).first;
+      expect(localSales, hasLength(2));
+    },
+  );
 
   test('damaged POS return does not inflate sellable POS stock', () async {
     await inventoryRepo.recordPosReturn(
@@ -274,33 +291,39 @@ void main() {
       ],
     );
 
-    final branchBal =
-        await db.inventoryDao.getEffectiveBalance(orgId, branch1, prodWater);
+    final branchBal = await db.inventoryDao.getEffectiveBalance(
+      orgId,
+      branch1,
+      prodWater,
+    );
     expect(branchBal.effectiveOnHandBase, 102);
   });
 
-  test('rejects invalid quantities or self-transfers without writing to outbox', () async {
-    await expectLater(
-      inventoryRepo.receiveStock(
-        orgId: orgId,
-        targetNodeId: whMain,
-        deviceId: 'dev-1',
-        lines: const [MovementLineInput(productId: prodWater, inputQty: 0)],
-      ),
-      throwsArgumentError,
-    );
+  test(
+    'rejects invalid quantities or self-transfers without writing to outbox',
+    () async {
+      await expectLater(
+        inventoryRepo.receiveStock(
+          orgId: orgId,
+          targetNodeId: whMain,
+          deviceId: 'dev-1',
+          lines: const [MovementLineInput(productId: prodWater, inputQty: 0)],
+        ),
+        throwsArgumentError,
+      );
 
-    await expectLater(
-      inventoryRepo.directTransfer(
-        orgId: orgId,
-        fromNodeId: branch1,
-        toNodeId: branch1,
-        deviceId: 'dev-1',
-        lines: const [MovementLineInput(productId: prodWater, inputQty: 5)],
-      ),
-      throwsArgumentError,
-    );
+      await expectLater(
+        inventoryRepo.directTransfer(
+          orgId: orgId,
+          fromNodeId: branch1,
+          toNodeId: branch1,
+          deviceId: 'dev-1',
+          lines: const [MovementLineInput(productId: prodWater, inputQty: 5)],
+        ),
+        throwsArgumentError,
+      );
 
-    expect(await db.syncOutboxDao.watchPendingCount(orgId).first, 0);
-  });
+      expect(await db.syncOutboxDao.watchPendingCount(orgId).first, 0);
+    },
+  );
 }

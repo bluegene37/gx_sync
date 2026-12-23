@@ -16,19 +16,17 @@ enum StockNodeType {
   final String wire;
 
   bool get isPhysical => switch (this) {
-        StockNodeType.warehouse ||
-        StockNodeType.subWarehouse ||
-        StockNodeType.location ||
-        StockNodeType.department ||
-        StockNodeType.posStation =>
-          true,
-        StockNodeType.inTransit ||
-        StockNodeType.supplier ||
-        StockNodeType.customer ||
-        StockNodeType.quarantine ||
-        StockNodeType.adjustment =>
-          false,
-      };
+    StockNodeType.warehouse ||
+    StockNodeType.subWarehouse ||
+    StockNodeType.location ||
+    StockNodeType.department ||
+    StockNodeType.posStation => true,
+    StockNodeType.inTransit ||
+    StockNodeType.supplier ||
+    StockNodeType.customer ||
+    StockNodeType.quarantine ||
+    StockNodeType.adjustment => false,
+  };
 
   static StockNodeType fromWire(String value) {
     for (final type in StockNodeType.values) {

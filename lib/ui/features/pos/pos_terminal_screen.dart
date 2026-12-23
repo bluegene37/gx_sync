@@ -22,6 +22,9 @@ class PosTerminalScreen extends StatefulWidget {
 class _PosTerminalScreenState extends State<PosTerminalScreen> {
   int _mode = 0; // 0 = Register, 1 = Receipts & Returns
   final _barcodeCtrl = TextEditingController();
+  // Gene - Dec, 23, 2026: keep barcode field focused for scanner guns and show inline errors
+  final _barcodeFocusNode = FocusNode();
+  String? _barcodeError;
   final _searchCtrl = TextEditingController();
   String _searchQuery = '';
   List<PosSale> _cloudSales = const [];
@@ -30,6 +33,7 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
   @override
   void dispose() {
     _barcodeCtrl.dispose();
+    _barcodeFocusNode.dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -41,14 +45,21 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
 
   Future<void> _handleBarcodeScan() async {
     final code = _barcodeCtrl.text.trim();
-    if (code.isEmpty) return;
+    if (code.isEmpty) {
+      setState(() => _barcodeError = 'Enter or scan a barcode.');
+      _barcodeFocusNode.requestFocus();
+      return;
+    }
     final found = await widget.workspace.posCartStore.scanBarcode(code);
     if (!mounted) return;
     if (found == null) {
-      _showSnack('No item found for barcode "$code".');
+      setState(() => _barcodeError = 'No item found for barcode "$code".');
+      _barcodeFocusNode.requestFocus();
       return;
     }
+    setState(() => _barcodeError = null);
     _barcodeCtrl.clear();
+    _barcodeFocusNode.requestFocus();
     _showSnack(
       'Added ${found.product.name} (${found.uom.uomCode} x${found.uom.multiplierToBase}).',
     );
@@ -64,9 +75,9 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
     } on OfflineModeDisabledException catch (e) {
       _showSnack(e.message);
     } on RemoteWriteRejectedException catch (e) {
-      _showSnack('Sale rejected: ${e.message}');
+      _showSnack('Sale rejected: ${GxFormatters.friendlyError(e)}');
     } catch (e) {
-      _showSnack('Checkout failed: $e');
+      _showSnack('Checkout failed: ${GxFormatters.friendlyError(e)}');
     }
   }
 
@@ -128,16 +139,23 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                             line.lineTotalMinor,
                             symbol: currency,
                           ),
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
                         ),
                       ],
                     ),
                   ),
                 const Divider(height: 20),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                // Gene - Dec, 23, 2026: wrap receipt total row so scaled text doesn't overflow horizontally
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 4,
                   children: [
                     Text(
                       'Total',
@@ -154,6 +172,24 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                     ),
                   ],
                 ),
+                // Row(
+                //   mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                //   children: [
+                //     Text(
+                //       'Total',
+                //       style: Theme.of(context).textTheme.titleMedium,
+                //     ),
+                //     Text(
+                //       GxFormatters.formatMinor(
+                //         sale.totalMinor,
+                //         symbol: currency,
+                //       ),
+                //       style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                //         fontFeatures: const [FontFeature.tabularFigures()],
+                //       ),
+                //     ),
+                //   ],
+                // ),
               ],
             ),
           ),
@@ -177,14 +213,15 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
     var prodId = products.first.id;
     String? uomId;
     var qtyText = '10';
+    String? qtyError;
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) {
           final uoms = uomsByProduct[prodId] ?? const <ProductUom>[];
-          final activeUom = uoms.firstWhereOrNull((u) => u.id == uomId) ??
-              uoms.firstOrNull;
+          final activeUom =
+              uoms.firstWhereOrNull((u) => u.id == uomId) ?? uoms.firstOrNull;
           uomId = activeUom?.id;
           return AlertDialog(
             title: Text('Replenish ${terminal.code}'),
@@ -222,7 +259,9 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                       key: ValueKey('rep-uom-$prodId'),
                       initialValue: activeUom?.id,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Unit / Pack'),
+                      decoration: const InputDecoration(
+                        labelText: 'Unit / Pack',
+                      ),
                       items: [
                         for (final u in uoms)
                           DropdownMenuItem(
@@ -240,8 +279,16 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                   TextFormField(
                     initialValue: qtyText,
                     keyboardType: TextInputType.number,
-                    onChanged: (v) => qtyText = v,
-                    decoration: const InputDecoration(labelText: 'Quantity'),
+                    onChanged: (v) {
+                      qtyText = v;
+                      if (qtyError != null) {
+                        setDialogState(() => qtyError = null);
+                      }
+                    },
+                    decoration: InputDecoration(
+                      labelText: 'Quantity',
+                      errorText: qtyError,
+                    ),
                   ),
                 ],
               ),
@@ -252,7 +299,16 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                 child: const Text('Cancel'),
               ),
               FilledButton(
-                onPressed: () => Navigator.of(context).pop(true),
+                onPressed: () {
+                  final qty = int.tryParse(qtyText.trim()) ?? 0;
+                  if (qty <= 0) {
+                    setDialogState(
+                      () => qtyError = 'Enter a whole number greater than 0.',
+                    );
+                    return;
+                  }
+                  Navigator.of(context).pop(true);
+                },
                 child: const Text('Move Stock'),
               ),
             ],
@@ -273,16 +329,12 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
         toNodeId: terminal.stockNodeId,
         deviceId: widget.workspace.deviceId,
         lines: [
-          MovementLineInput(
-            productId: prodId,
-            uomId: uomId,
-            inputQty: qty,
-          ),
+          MovementLineInput(productId: prodId, uomId: uomId, inputQty: qty),
         ],
       );
       _showSnack('Moved stock to ${terminal.code}.');
     } catch (e) {
-      _showSnack('Replenish failed: $e');
+      _showSnack('Replenish failed: ${GxFormatters.friendlyError(e)}');
     }
   }
 
@@ -297,7 +349,7 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
       if (!mounted) return;
       setState(() => _cloudSales = sales);
     } catch (e) {
-      _showSnack('Failed to load sales: $e');
+      _showSnack('Failed to load sales: ${GxFormatters.friendlyError(e)}');
     } finally {
       if (mounted) setState(() => _loadingCloudSales = false);
     }
@@ -309,7 +361,8 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
     Map<String, Product> productById,
   ) async {
     final qtyText = <int, String>{
-      for (var i = 0; i < sale.lines.length; i++) i: '${sale.lines[i].inputQty}',
+      for (var i = 0; i < sale.lines.length; i++)
+        i: '${sale.lines[i].inputQty}',
     };
     final damaged = <int, bool>{
       for (var i = 0; i < sale.lines.length; i++) i: false,
@@ -359,8 +412,18 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                                 key: ValueKey('ret-qty-$i'),
                                 initialValue: qtyText[i],
                                 keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(
+                                // Gene - Dec, 23, 2026: attach valid return range error directly to the field
+                                decoration: InputDecoration(
                                   labelText: 'Return Qty',
+                                  errorText: () {
+                                    final q = int.tryParse(qtyText[i]!.trim());
+                                    if (q == null ||
+                                        q < 0 ||
+                                        q > sale.lines[i].inputQty) {
+                                      return 'Enter 0 to ${sale.lines[i].inputQty}';
+                                    }
+                                    return null;
+                                  }(),
                                 ),
                                 onChanged: (v) =>
                                     setDialogState(() => qtyText[i] = v),
@@ -368,7 +431,9 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                               SwitchListTile(
                                 key: ValueKey('ret-dmg-$i'),
                                 contentPadding: EdgeInsets.zero,
-                                title: const Text('Damaged (send to Quarantine)'),
+                                title: const Text(
+                                  'Damaged (send to Quarantine)',
+                                ),
                                 value: damaged[i] ?? false,
                                 onChanged: (v) =>
                                     setDialogState(() => damaged[i] = v),
@@ -435,9 +500,9 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
     } on OfflineModeDisabledException catch (e) {
       _showSnack(e.message);
     } on RemoteWriteRejectedException catch (e) {
-      _showSnack('Return rejected: ${e.message}');
+      _showSnack('Return rejected: ${GxFormatters.friendlyError(e)}');
     } catch (e) {
-      _showSnack('Return failed: $e');
+      _showSnack('Return failed: ${GxFormatters.friendlyError(e)}');
     }
   }
 
@@ -450,7 +515,8 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
 
     return SignalBuilder(
       builder: (context) {
-        final terminals = ws.nodeTreeStore.terminals.value;
+        // Gene - Dec, 23, 2026: show only terminals allowed for the signed-in role/scope
+        final terminals = ws.posCartStore.accessibleTerminals.value;
         final nodes = ws.nodeTreeStore.physicalNodes.value;
         final nodeById = {for (final n in nodes) n.id: n};
         final terminal = ws.posCartStore.boundTerminal.value;
@@ -474,12 +540,12 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
         final visibleProducts = q.isEmpty
             ? products
             : products
-                .where(
-                  (p) =>
-                      p.name.toLowerCase().contains(q) ||
-                      p.sku.toLowerCase().contains(q),
-                )
-                .toList();
+                  .where(
+                    (p) =>
+                        p.name.toLowerCase().contains(q) ||
+                        p.sku.toLowerCase().contains(q),
+                  )
+                  .toList();
 
         if (terminal == null) {
           return Center(
@@ -495,8 +561,8 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
           );
         }
 
-        final stockNodeName = nodeById[terminal.stockNodeId]?.name ??
-            terminal.stockNodeId;
+        final stockNodeName =
+            nodeById[terminal.stockNodeId]?.name ?? terminal.stockNodeId;
 
         final headerCard = NeumorphicSurface(
           padding: const EdgeInsets.all(14),
@@ -511,8 +577,8 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                 spacing: 10,
                 runSpacing: 8,
                 children: [
-                  SizedBox(
-                    width: 240,
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 260),
                     child: DropdownButtonFormField<String>(
                       initialValue: terminal.id,
                       isExpanded: true,
@@ -572,7 +638,9 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                       icon: const Icon(Icons.move_down_rounded, size: 16),
                       label: const Text('Replenish'),
                     ),
+                  // Gene - Dec, 23, 2026: hide selected checkmark so Register/Receipts fit 375px at 1.5x text scale
                   SegmentedButton<int>(
+                    showSelectedIcon: false,
                     segments: const [
                       ButtonSegment(value: 0, label: Text('Register')),
                       ButtonSegment(value: 1, label: Text('Receipts')),
@@ -601,14 +669,22 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                     child: TextField(
                       key: const ValueKey('pos-barcode-field'),
                       controller: _barcodeCtrl,
-                      decoration: const InputDecoration(
+                      focusNode: _barcodeFocusNode,
+                      textInputAction: TextInputAction.search,
+                      decoration: InputDecoration(
                         labelText: 'Scan or Enter Barcode',
                         hintText: 'e.g. 480000100024',
-                        prefixIcon: Icon(
+                        errorText: _barcodeError,
+                        prefixIcon: const Icon(
                           Icons.qr_code_scanner_outlined,
                           size: 18,
                         ),
                       ),
+                      onChanged: (_) {
+                        if (_barcodeError != null) {
+                          setState(() => _barcodeError = null);
+                        }
+                      },
                       onSubmitted: (_) => _handleBarcodeScan(),
                     ),
                   ),
@@ -659,9 +735,10 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                                     ),
                                     Text(
                                       '${prod.sku} · ${GxFormatters.formatMinor(prod.priceMinor, symbol: currency)}',
-                                      style: theme.textTheme.bodySmall?.copyWith(
-                                        color: scheme.onSurfaceVariant,
-                                      ),
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: scheme.onSurfaceVariant,
+                                          ),
                                     ),
                                   ],
                                 ),
@@ -759,7 +836,9 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                                     child: Text(
                                       line.product.name,
                                       style: theme.textTheme.bodyMedium
-                                          ?.copyWith(fontWeight: FontWeight.w600),
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                          ),
                                     ),
                                   ),
                                   Text(
@@ -774,8 +853,12 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                                     ),
                                   ),
                                   IconButton(
-                                    visualDensity: VisualDensity.compact,
-                                    icon: const Icon(Icons.close_rounded, size: 16),
+                                    tooltip:
+                                        'Remove ${line.product.name} from cart',
+                                    icon: const Icon(
+                                      Icons.close_rounded,
+                                      size: 18,
+                                    ),
                                     onPressed: () =>
                                         ws.posCartStore.removeLine(i),
                                   ),
@@ -797,22 +880,32 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       IconButton(
-                                        visualDensity: VisualDensity.compact,
-                                        icon: const Icon(Icons.remove_circle_outline, size: 18),
+                                        tooltip:
+                                            'Decrease quantity of ${line.product.name}',
+                                        icon: const Icon(
+                                          Icons.remove_circle_outline,
+                                          size: 20,
+                                        ),
                                         onPressed: () => ws.posCartStore
                                             .setLineQty(i, line.inputQty - 1),
                                       ),
                                       Text(
                                         '${line.inputQty}',
-                                        style: theme.textTheme.titleSmall?.copyWith(
-                                          fontFeatures: const [
-                                            FontFeature.tabularFigures(),
-                                          ],
-                                        ),
+                                        style: theme.textTheme.titleSmall
+                                            ?.copyWith(
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
                                       ),
+                                      const SizedBox(width: 4),
                                       IconButton(
-                                        visualDensity: VisualDensity.compact,
-                                        icon: const Icon(Icons.add_circle_outline, size: 18),
+                                        tooltip:
+                                            'Increase quantity of ${line.product.name}',
+                                        icon: const Icon(
+                                          Icons.add_circle_outline,
+                                          size: 20,
+                                        ),
                                         onPressed: () => ws.posCartStore
                                             .setLineQty(i, line.inputQty + 1),
                                       ),
@@ -822,10 +915,14 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                               ),
                               if (oversell) ...[
                                 const SizedBox(height: 4),
-                                GenexyncStatusBadge(
-                                  label:
-                                      'Oversell warning (avail: $avail) - logs discrepancy',
-                                  color: statusColors.warning,
+                                Semantics(
+                                  container: true,
+                                  liveRegion: true,
+                                  child: GenexyncStatusBadge(
+                                    label:
+                                        'Oversell warning (avail: $avail) - logs discrepancy',
+                                    color: statusColors.warning,
+                                  ),
                                 ),
                               ],
                             ],
@@ -835,8 +932,12 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                     },
                   ),
               const Divider(height: 20),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              // Gene - Dec, 23, 2026: wrap cart total row to avoid 0.55px overflow at 375px with 1.5x text
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 4,
                 children: [
                   Text('Total', style: theme.textTheme.titleMedium),
                   Text(
@@ -850,11 +951,26 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                   ),
                 ],
               ),
+              // Row(
+              //   mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              //   children: [
+              //     Text('Total', style: theme.textTheme.titleMedium),
+              //     Text(
+              //       GxFormatters.formatMinor(
+              //         ws.posCartStore.subtotalMinor.value,
+              //         symbol: currency,
+              //       ),
+              //       style: theme.textTheme.headlineSmall?.copyWith(
+              //         fontFeatures: const [FontFeature.tabularFigures()],
+              //       ),
+              //     ),
+              //   ],
+              // ),
               const SizedBox(height: 12),
               FilledButton.icon(
                 key: const ValueKey('pos-complete-sale'),
-                onPressed: (cartLines.isEmpty ||
-                        ws.posCartStore.isSubmitting.value)
+                onPressed:
+                    (cartLines.isEmpty || ws.posCartStore.isSubmitting.value)
                     ? null
                     : () => _completeSale(terminal),
                 icon: const Icon(Icons.point_of_sale_rounded),
@@ -871,8 +987,7 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
         final mergedSales = <String, PosSale>{
           for (final s in _cloudSales) s.id: s,
           for (final s in ws.posCartStore.recentSales.value) s.id: s,
-        }.values.toList()
-          ..sort((a, b) => b.soldAt.compareTo(a.soldAt));
+        }.values.toList()..sort((a, b) => b.soldAt.compareTo(a.soldAt));
 
         final receiptsPane = NeumorphicSurface(
           padding: const EdgeInsets.all(16),
@@ -885,7 +1000,10 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  Text('Recent Receipts & Returns', style: theme.textTheme.titleMedium),
+                  Text(
+                    'Recent Receipts & Returns',
+                    style: theme.textTheme.titleMedium,
+                  ),
                   OutlinedButton.icon(
                     onPressed: _loadingCloudSales
                         ? null
@@ -983,9 +1101,16 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(flex: 3, child: catalogPane),
+                        // Gene - Dec, 23, 2026: group catalog and cart panes for keyboard navigation
+                        Expanded(
+                          flex: 3,
+                          child: FocusTraversalGroup(child: catalogPane),
+                        ),
                         const SizedBox(width: 16),
-                        Expanded(flex: 2, child: cartPane),
+                        Expanded(
+                          flex: 2,
+                          child: FocusTraversalGroup(child: cartPane),
+                        ),
                       ],
                     )
                   else ...[

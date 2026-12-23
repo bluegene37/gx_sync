@@ -32,13 +32,13 @@ class PosSaleLine {
   final int lineTotalMinor;
 
   Map<String, dynamic> toRpcJson() => {
-        'product_id': productId,
-        if (productUomId != null) 'product_uom_id': productUomId,
-        'input_qty': inputQty,
-        'qty_base': qtyBase,
-        'unit_price_minor': unitPriceMinor,
-        'line_total_minor': lineTotalMinor,
-      };
+    'product_id': productId,
+    if (productUomId != null) 'product_uom_id': productUomId,
+    'input_qty': inputQty,
+    'qty_base': qtyBase,
+    'unit_price_minor': unitPriceMinor,
+    'line_total_minor': lineTotalMinor,
+  };
 }
 
 class PosSale {

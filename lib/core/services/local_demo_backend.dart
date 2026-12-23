@@ -11,6 +11,7 @@ import 'package:genexync/core/models/sync_event.dart';
 import 'package:genexync/core/services/supabase_sync_service.dart';
 import 'package:genexync/core/services/workspace_admin_service.dart';
 import 'package:uuid/uuid.dart';
+
 // import 'package:gx_sync/core/models/inventory_balance.dart';
 // import 'package:gx_sync/core/models/product_catalog.dart';
 // import 'package:gx_sync/core/models/stock_node.dart';
@@ -88,90 +89,104 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     );
 
     void addNode(StockNode n) => _nodes[n.id] = n;
-    addNode(StockNode(
-      id: whMainId,
-      orgId: demoOrgId,
-      parentId: null,
-      nodeType: StockNodeType.warehouse,
-      code: 'WH_MAIN',
-      name: 'Main Warehouse',
-      isSystem: false,
-      allowNegativeStock: false,
-      isActive: true,
-      syncSeq: _nextSeq(),
-    ));
-    addNode(StockNode(
-      id: subNorthId,
-      orgId: demoOrgId,
-      parentId: whMainId,
-      nodeType: StockNodeType.subWarehouse,
-      code: 'SUB_NORTH',
-      name: 'North Sub-Warehouse',
-      isSystem: false,
-      allowNegativeStock: false,
-      isActive: true,
-      syncSeq: _nextSeq(),
-    ));
-    addNode(StockNode(
-      id: subSouthId,
-      orgId: demoOrgId,
-      parentId: whMainId,
-      nodeType: StockNodeType.subWarehouse,
-      code: 'SUB_SOUTH',
-      name: 'South Backroom Warehouse',
-      isSystem: false,
-      allowNegativeStock: false,
-      isActive: true,
-      syncSeq: _nextSeq(),
-    ));
-    addNode(StockNode(
-      id: branch1Id,
-      orgId: demoOrgId,
-      parentId: subNorthId,
-      nodeType: StockNodeType.location,
-      code: 'BR_MALL1',
-      name: 'Mall Branch 1',
-      isSystem: false,
-      allowNegativeStock: false,
-      isActive: true,
-      syncSeq: _nextSeq(),
-    ));
-    addNode(StockNode(
-      id: deptRetailId,
-      orgId: demoOrgId,
-      parentId: branch1Id,
-      nodeType: StockNodeType.department,
-      code: 'DEPT_RETAIL',
-      name: 'Retail Floor',
-      isSystem: false,
-      allowNegativeStock: false,
-      isActive: true,
-      syncSeq: _nextSeq(),
-    ));
-    addNode(StockNode(
-      id: pos2StationId,
-      orgId: demoOrgId,
-      parentId: deptRetailId,
-      nodeType: StockNodeType.posStation,
-      code: 'POS02_STOCK',
-      name: 'Kiosk 2 Stock',
-      isSystem: false,
-      allowNegativeStock: false,
-      isActive: true,
-      syncSeq: _nextSeq(),
-    ));
-    addNode(StockNode(
-      id: outlet2Id,
-      orgId: demoOrgId,
-      parentId: subSouthId,
-      nodeType: StockNodeType.location,
-      code: 'BR_OUTLET2',
-      name: 'South Outlet 2',
-      isSystem: false,
-      allowNegativeStock: false,
-      isActive: true,
-      syncSeq: _nextSeq(),
-    ));
+    addNode(
+      StockNode(
+        id: whMainId,
+        orgId: demoOrgId,
+        parentId: null,
+        nodeType: StockNodeType.warehouse,
+        code: 'WH_MAIN',
+        name: 'Main Warehouse',
+        isSystem: false,
+        allowNegativeStock: false,
+        isActive: true,
+        syncSeq: _nextSeq(),
+      ),
+    );
+    addNode(
+      StockNode(
+        id: subNorthId,
+        orgId: demoOrgId,
+        parentId: whMainId,
+        nodeType: StockNodeType.subWarehouse,
+        code: 'SUB_NORTH',
+        name: 'North Sub-Warehouse',
+        isSystem: false,
+        allowNegativeStock: false,
+        isActive: true,
+        syncSeq: _nextSeq(),
+      ),
+    );
+    addNode(
+      StockNode(
+        id: subSouthId,
+        orgId: demoOrgId,
+        parentId: whMainId,
+        nodeType: StockNodeType.subWarehouse,
+        code: 'SUB_SOUTH',
+        name: 'South Backroom Warehouse',
+        isSystem: false,
+        allowNegativeStock: false,
+        isActive: true,
+        syncSeq: _nextSeq(),
+      ),
+    );
+    addNode(
+      StockNode(
+        id: branch1Id,
+        orgId: demoOrgId,
+        parentId: subNorthId,
+        nodeType: StockNodeType.location,
+        code: 'BR_MALL1',
+        name: 'Mall Branch 1',
+        isSystem: false,
+        allowNegativeStock: false,
+        isActive: true,
+        syncSeq: _nextSeq(),
+      ),
+    );
+    addNode(
+      StockNode(
+        id: deptRetailId,
+        orgId: demoOrgId,
+        parentId: branch1Id,
+        nodeType: StockNodeType.department,
+        code: 'DEPT_RETAIL',
+        name: 'Retail Floor',
+        isSystem: false,
+        allowNegativeStock: false,
+        isActive: true,
+        syncSeq: _nextSeq(),
+      ),
+    );
+    addNode(
+      StockNode(
+        id: pos2StationId,
+        orgId: demoOrgId,
+        parentId: deptRetailId,
+        nodeType: StockNodeType.posStation,
+        code: 'POS02_STOCK',
+        name: 'Kiosk 2 Stock',
+        isSystem: false,
+        allowNegativeStock: false,
+        isActive: true,
+        syncSeq: _nextSeq(),
+      ),
+    );
+    addNode(
+      StockNode(
+        id: outlet2Id,
+        orgId: demoOrgId,
+        parentId: subSouthId,
+        nodeType: StockNodeType.location,
+        code: 'BR_OUTLET2',
+        name: 'South Outlet 2',
+        isSystem: false,
+        allowNegativeStock: false,
+        isActive: true,
+        syncSeq: _nextSeq(),
+      ),
+    );
 
     _terminals[pos1Id] = PosTerminal(
       id: pos1Id,
@@ -239,90 +254,104 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     );
 
     void addUom(ProductUom u) => _uoms[u.id] = u;
-    addUom(ProductUom(
-      id: uomWaterPcsId,
-      orgId: demoOrgId,
-      productId: prodWaterId,
-      uomCode: 'pcs',
-      name: 'Single Bottle',
-      multiplierToBase: 1,
-      sellPriceMinor: 150,
-      isDefaultReceive: false,
-      isDefaultSell: true,
-      syncSeq: _nextSeq(),
-    ));
-    addUom(ProductUom(
-      id: uomWaterPack6Id,
-      orgId: demoOrgId,
-      productId: prodWaterId,
-      uomCode: 'pack6',
-      name: '6-Pack',
-      multiplierToBase: 6,
-      sellPriceMinor: 840,
-      isDefaultReceive: false,
-      isDefaultSell: false,
-      syncSeq: _nextSeq(),
-    ));
-    addUom(ProductUom(
-      id: uomWaterCase24Id,
-      orgId: demoOrgId,
-      productId: prodWaterId,
-      uomCode: 'case24',
-      name: 'Case of 24',
-      multiplierToBase: 24,
-      sellPriceMinor: 3200,
-      isDefaultReceive: true,
-      isDefaultSell: false,
-      syncSeq: _nextSeq(),
-    ));
-    addUom(ProductUom(
-      id: uomCoffeePcsId,
-      orgId: demoOrgId,
-      productId: prodCoffeeId,
-      uomCode: 'pcs',
-      name: 'Single Bag',
-      multiplierToBase: 1,
-      sellPriceMinor: 750,
-      isDefaultReceive: false,
-      isDefaultSell: true,
-      syncSeq: _nextSeq(),
-    ));
-    addUom(ProductUom(
-      id: uomCoffeeCase12Id,
-      orgId: demoOrgId,
-      productId: prodCoffeeId,
-      uomCode: 'case12',
-      name: 'Case of 12',
-      multiplierToBase: 12,
-      sellPriceMinor: 8400,
-      isDefaultReceive: true,
-      isDefaultSell: false,
-      syncSeq: _nextSeq(),
-    ));
-    addUom(ProductUom(
-      id: uomChipsPcsId,
-      orgId: demoOrgId,
-      productId: prodChipsId,
-      uomCode: 'pcs',
-      name: 'Single Pack',
-      multiplierToBase: 1,
-      sellPriceMinor: 220,
-      isDefaultReceive: false,
-      isDefaultSell: true,
-      syncSeq: _nextSeq(),
-    ));
-    addUom(ProductUom(
-      id: uomChipsBox20Id,
-      orgId: demoOrgId,
-      productId: prodChipsId,
-      uomCode: 'box20',
-      name: 'Box of 20',
-      multiplierToBase: 20,
-      sellPriceMinor: 4000,
-      isDefaultReceive: true,
-      isDefaultSell: false,
-      syncSeq: _nextSeq(),
-    ));
+    addUom(
+      ProductUom(
+        id: uomWaterPcsId,
+        orgId: demoOrgId,
+        productId: prodWaterId,
+        uomCode: 'pcs',
+        name: 'Single Bottle',
+        multiplierToBase: 1,
+        sellPriceMinor: 150,
+        isDefaultReceive: false,
+        isDefaultSell: true,
+        syncSeq: _nextSeq(),
+      ),
+    );
+    addUom(
+      ProductUom(
+        id: uomWaterPack6Id,
+        orgId: demoOrgId,
+        productId: prodWaterId,
+        uomCode: 'pack6',
+        name: '6-Pack',
+        multiplierToBase: 6,
+        sellPriceMinor: 840,
+        isDefaultReceive: false,
+        isDefaultSell: false,
+        syncSeq: _nextSeq(),
+      ),
+    );
+    addUom(
+      ProductUom(
+        id: uomWaterCase24Id,
+        orgId: demoOrgId,
+        productId: prodWaterId,
+        uomCode: 'case24',
+        name: 'Case of 24',
+        multiplierToBase: 24,
+        sellPriceMinor: 3200,
+        isDefaultReceive: true,
+        isDefaultSell: false,
+        syncSeq: _nextSeq(),
+      ),
+    );
+    addUom(
+      ProductUom(
+        id: uomCoffeePcsId,
+        orgId: demoOrgId,
+        productId: prodCoffeeId,
+        uomCode: 'pcs',
+        name: 'Single Bag',
+        multiplierToBase: 1,
+        sellPriceMinor: 750,
+        isDefaultReceive: false,
+        isDefaultSell: true,
+        syncSeq: _nextSeq(),
+      ),
+    );
+    addUom(
+      ProductUom(
+        id: uomCoffeeCase12Id,
+        orgId: demoOrgId,
+        productId: prodCoffeeId,
+        uomCode: 'case12',
+        name: 'Case of 12',
+        multiplierToBase: 12,
+        sellPriceMinor: 8400,
+        isDefaultReceive: true,
+        isDefaultSell: false,
+        syncSeq: _nextSeq(),
+      ),
+    );
+    addUom(
+      ProductUom(
+        id: uomChipsPcsId,
+        orgId: demoOrgId,
+        productId: prodChipsId,
+        uomCode: 'pcs',
+        name: 'Single Pack',
+        multiplierToBase: 1,
+        sellPriceMinor: 220,
+        isDefaultReceive: false,
+        isDefaultSell: true,
+        syncSeq: _nextSeq(),
+      ),
+    );
+    addUom(
+      ProductUom(
+        id: uomChipsBox20Id,
+        orgId: demoOrgId,
+        productId: prodChipsId,
+        uomCode: 'box20',
+        name: 'Box of 20',
+        multiplierToBase: 20,
+        sellPriceMinor: 4000,
+        isDefaultReceive: true,
+        isDefaultSell: false,
+        syncSeq: _nextSeq(),
+      ),
+    );
 
     void addBarcode(String id, String pId, String uId, String code) {
       _barcodes[id] = ProductBarcode(
@@ -438,7 +467,9 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
       scopedNodeId: deptRetailId,
       displayLabel: 'Floor Cashier (Demo)',
     );
-    final seededTime = DateTime.now().toUtc().subtract(const Duration(hours: 6));
+    final seededTime = DateTime.now().toUtc().subtract(
+      const Duration(hours: 6),
+    );
     for (final bal in _balances.values) {
       if (bal.onHandBase != 0) {
         _recordDemoLedger(
@@ -522,10 +553,42 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     );
   }
 
+  // Gene - Dec, 23, 2026: validate active product and compute node subtree for demo parity
+  void _assertActiveProduct(String orgId, String productId) {
+    final prod = _products[productId];
+    if (prod == null || prod.orgId != orgId) {
+      throw StateError('PRODUCT_NOT_FOUND: product $productId not in org');
+    }
+    if (!prod.isActive) {
+      throw StateError('PRODUCT_INACTIVE: product ${prod.sku} is inactive');
+    }
+  }
+
+  Set<String> _subtreeNodeIds(String orgId, String rootNodeId) {
+    final result = <String>{rootNodeId};
+    final queue = <String>[rootNodeId];
+    while (queue.isNotEmpty) {
+      final current = queue.removeAt(0);
+      for (final node in _nodes.values) {
+        if (node.orgId == orgId &&
+            node.parentId == current &&
+            result.add(node.id)) {
+          queue.add(node.id);
+        }
+      }
+    }
+    return result;
+  }
+
   void _assertPhysicalNode(String orgId, String nodeId) {
     final node = _nodes[nodeId];
-    if (node == null || node.orgId != orgId || node.isSystem || !node.isActive) {
-      throw StateError('INVALID_NODE: node must be an active physical node in org');
+    if (node == null ||
+        node.orgId != orgId ||
+        node.isSystem ||
+        !node.isActive) {
+      throw StateError(
+        'INVALID_NODE: node must be an active physical node in org',
+      );
     }
   }
 
@@ -537,7 +600,12 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     return raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
   }
 
-  void _adjustBalance(String orgId, String nodeId, String productId, int delta) {
+  void _adjustBalance(
+    String orgId,
+    String nodeId,
+    String productId,
+    int delta,
+  ) {
     final key = _balKey(orgId, nodeId, productId);
     final current = _balances[key]?.onHandBase ?? 0;
     _balances[key] = ServerStockBalance(
@@ -554,7 +622,8 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
       _balances[_balKey(orgId, nodeId, productId)]?.onHandBase ?? 0;
 
   @override
-  Future<List<OrgSummary>> listOrganizations() async => List.unmodifiable(_orgs);
+  Future<List<OrgSummary>> listOrganizations() async =>
+      List.unmodifiable(_orgs);
 
   @override
   Future<OrgSummary> createOrganization({
@@ -872,19 +941,20 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     String? reason,
     int limit = 100,
   }) async {
-    final filtered = _ledger
-        .where(
-          (e) =>
-              e.orgId == orgId &&
-              (nodeId == null || e.nodeId == nodeId) &&
-              (productId == null || e.productId == productId) &&
-              (reason == null || e.reason == reason),
-        )
-        .toList()
-      ..sort((a, b) {
-        final cmp = b.recordedAt.compareTo(a.recordedAt);
-        return cmp != 0 ? cmp : b.syncSeq.compareTo(a.syncSeq);
-      });
+    final filtered =
+        _ledger
+            .where(
+              (e) =>
+                  e.orgId == orgId &&
+                  (nodeId == null || e.nodeId == nodeId) &&
+                  (productId == null || e.productId == productId) &&
+                  (reason == null || e.reason == reason),
+            )
+            .toList()
+          ..sort((a, b) {
+            final cmp = b.recordedAt.compareTo(a.recordedAt);
+            return cmp != 0 ? cmp : b.syncSeq.compareTo(a.syncSeq);
+          });
     return filtered.take(limit).toList();
   }
 
@@ -894,14 +964,15 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     String? terminalId,
     int limit = 50,
   }) async {
-    final filtered = _sales.values
-        .where(
-          (s) =>
-              s.orgId == orgId &&
-              (terminalId == null || s.posTerminalId == terminalId),
-        )
-        .toList()
-      ..sort((a, b) => b.soldAt.compareTo(a.soldAt));
+    final filtered =
+        _sales.values
+            .where(
+              (s) =>
+                  s.orgId == orgId &&
+                  (terminalId == null || s.posTerminalId == terminalId),
+            )
+            .toList()
+          ..sort((a, b) => b.soldAt.compareTo(a.soldAt));
     return filtered.take(limit).toList();
   }
 
@@ -921,6 +992,25 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     if (existing == null || existing.orgId != orgId) {
       throw StateError('Member not found.');
     }
+    // Gene - Dec, 23, 2026: enforce valid scope node and protect last owner in demo mode
+    if (scopedNodeId != null) {
+      final scopeNode = _nodes[scopedNodeId];
+      if (scopeNode == null || scopeNode.orgId != orgId || scopeNode.isSystem) {
+        throw StateError(
+          'INVALID_SCOPE: scoped node must be a physical node in this organization.',
+        );
+      }
+    }
+    if (existing.role == 'owner' && role != 'owner') {
+      final otherOwnerExists = _members.values.any(
+        (m) => m.orgId == orgId && m.role == 'owner' && m.userId != userId,
+      );
+      if (!otherOwnerExists) {
+        throw StateError(
+          'LAST_OWNER_PROTECTED: organization must keep at least one owner.',
+        );
+      }
+    }
     final updated = OrgMember(
       orgId: existing.orgId,
       userId: existing.userId,
@@ -931,6 +1021,27 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     _members[userId] = updated;
     return updated;
   }
+  // @override
+  // Future<OrgMember> updateOrgMember({
+  //   required String orgId,
+  //   required String userId,
+  //   required String role,
+  //   String? scopedNodeId,
+  // }) async {
+  //   final existing = _members[userId];
+  //   if (existing == null || existing.orgId != orgId) {
+  //     throw StateError('Member not found.');
+  //   }
+  //   final updated = OrgMember(
+  //     orgId: existing.orgId,
+  //     userId: existing.userId,
+  //     role: role,
+  //     scopedNodeId: scopedNodeId,
+  //     displayLabel: existing.displayLabel,
+  //   );
+  //   _members[userId] = updated;
+  //   return updated;
+  // }
 
   @override
   Future<List<SyncEventAck>> pushBatch({
@@ -943,32 +1054,39 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     for (final raw in events) {
       final idemKey = raw['idempotency_key'] as String;
       final eventType = raw['event_type'] as String;
-      final payload =
-          Map<String, dynamic>.from(raw['payload'] as Map? ?? const {});
+      final payload = Map<String, dynamic>.from(
+        raw['payload'] as Map? ?? const {},
+      );
 
       if (_processedKeys.contains('$orgId|$idemKey')) {
-        acks.add(SyncEventAck(
-          idempotencyKey: idemKey,
-          status: SyncAckStatus.duplicate,
-        ));
+        acks.add(
+          SyncEventAck(
+            idempotencyKey: idemKey,
+            status: SyncAckStatus.duplicate,
+          ),
+        );
         continue;
       }
 
       try {
         _applyDemoEvent(orgId, deviceId, idemKey, eventType, payload);
         _processedKeys.add('$orgId|$idemKey');
-        acks.add(SyncEventAck(
-          idempotencyKey: idemKey,
-          status: SyncAckStatus.applied,
-          serverSyncSeq: _seq,
-        ));
+        acks.add(
+          SyncEventAck(
+            idempotencyKey: idemKey,
+            status: SyncAckStatus.applied,
+            serverSyncSeq: _seq,
+          ),
+        );
       } catch (err) {
-        acks.add(SyncEventAck(
-          idempotencyKey: idemKey,
-          status: SyncAckStatus.rejected,
-          errorCode: 'DEMO_REJECT',
-          errorMessage: err.toString().replaceFirst('StateError: ', ''),
-        ));
+        acks.add(
+          SyncEventAck(
+            idempotencyKey: idemKey,
+            status: SyncAckStatus.rejected,
+            errorCode: 'DEMO_REJECT',
+            errorMessage: err.toString().replaceFirst('StateError: ', ''),
+          ),
+        );
       }
     }
     return acks;
@@ -991,6 +1109,8 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
           final qty = (m['qty_base'] as num).toInt();
           if (qty <= 0) throw StateError('INVALID_QTY: qty_base must be > 0');
           final prodId = m['product_id'] as String;
+          // Gene - Dec, 23, 2026: block receiving inactive products
+          _assertActiveProduct(orgId, prodId);
           _adjustBalance(orgId, target, prodId, qty);
           _recordDemoLedger(
             orgId: orgId,
@@ -1027,8 +1147,12 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
         for (final m in lines) {
           final prodId = m['product_id'] as String;
           if (!seen.add(prodId)) {
-            throw StateError('DUPLICATE_TRANSFER_LINE: duplicate product $prodId');
+            throw StateError(
+              'DUPLICATE_TRANSFER_LINE: duplicate product $prodId',
+            );
           }
+          // Gene - Dec, 23, 2026: block requesting inactive products
+          _assertActiveProduct(orgId, prodId);
           final qty = (m['qty_base'] as num).toInt();
           final lineId = (m['line_id'] as String?) ?? _uuid.v7();
           _transferLines[lineId] = StockTransferLine(
@@ -1051,7 +1175,9 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
         if (transfer == null) throw StateError('TRANSFER_NOT_FOUND');
         if (transfer.status != TransferStatus.draft &&
             transfer.status != TransferStatus.requested) {
-          throw StateError('INVALID_TRANSFER_STATE: cannot cancel ${transfer.status.wire}');
+          throw StateError(
+            'INVALID_TRANSFER_STATE: cannot cancel ${transfer.status.wire}',
+          );
         }
         _transfers[transferId] = StockTransfer(
           id: transfer.id,
@@ -1076,7 +1202,9 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
         if (existingTransfer != null &&
             existingTransfer.status != TransferStatus.draft &&
             existingTransfer.status != TransferStatus.requested) {
-          throw StateError('INVALID_TRANSFER_STATE: transfer cannot be dispatched');
+          throw StateError(
+            'INVALID_TRANSFER_STATE: transfer cannot be dispatched',
+          );
         }
         final fromNode = _nodes[fromNodeId];
         final lines = _requireLines(payload);
@@ -1085,11 +1213,17 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
         for (final m in lines) {
           final prodId = m['product_id'] as String;
           if (!seen.add(prodId)) {
-            throw StateError('DUPLICATE_TRANSFER_LINE: duplicate product $prodId');
+            throw StateError(
+              'DUPLICATE_TRANSFER_LINE: duplicate product $prodId',
+            );
           }
+          // Gene - Dec, 23, 2026: block dispatching inactive products
+          _assertActiveProduct(orgId, prodId);
           final qty = (m['qty_base'] as num).toInt();
           final available = _getBalance(orgId, fromNodeId, prodId);
-          if (fromNode != null && !fromNode.allowNegativeStock && available < qty) {
+          if (fromNode != null &&
+              !fromNode.allowNegativeStock &&
+              available < qty) {
             throw StateError(
               'INSUFFICIENT_STOCK: only $available base units available, requested $qty',
             );
@@ -1132,14 +1266,18 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
                     e.value.productId == prodId,
               )
               .firstOrNull;
-          final lineId = existingLine?.key ?? (m['line_id'] as String?) ?? _uuid.v7();
+          final lineId =
+              existingLine?.key ?? (m['line_id'] as String?) ?? _uuid.v7();
           _transferLines[lineId] = StockTransferLine(
             id: lineId,
             orgId: orgId,
             transferId: transferId,
             productId: prodId,
-            inputUomId: (m['input_uom_id'] as String?) ?? existingLine?.value.inputUomId,
-            requestedBase: existingLine?.value.requestedBase ??
+            inputUomId:
+                (m['input_uom_id'] as String?) ??
+                existingLine?.value.inputUomId,
+            requestedBase:
+                existingLine?.value.requestedBase ??
                 (m['requested_base'] as num?)?.toInt() ??
                 qty,
             dispatchedBase: qty,
@@ -1156,33 +1294,45 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
           throw StateError('TRANSFER_NOT_FOUND');
         }
         if (transfer.status != TransferStatus.dispatched) {
-          throw StateError('INVALID_TRANSFER_STATE: already ${transfer.status.wire}');
+          throw StateError(
+            'INVALID_TRANSFER_STATE: already ${transfer.status.wire}',
+          );
         }
         final lines = _requireLines(payload);
         final seenProducts = <String>{};
-        final staged = <({
-          String key,
-          StockTransferLine line,
-          int received,
-          int damaged,
-          int shortage,
-        })>[];
+        final staged =
+            <
+              ({
+                String key,
+                StockTransferLine line,
+                int received,
+                int damaged,
+                int shortage,
+              })
+            >[];
 
         for (final m in lines) {
           final prodId = m['product_id'] as String;
           if (!seenProducts.add(prodId)) {
-            throw StateError('DUPLICATE_TRANSFER_LINE: duplicate product $prodId');
+            throw StateError(
+              'DUPLICATE_TRANSFER_LINE: duplicate product $prodId',
+            );
           }
           final received = (m['received_base'] as num).toInt();
           final damaged = (m['damaged_base'] as num).toInt();
 
           final existingEntry = _transferLines.entries.firstWhere(
-            (e) => e.value.transferId == transferId && e.value.productId == prodId,
+            (e) =>
+                e.value.transferId == transferId && e.value.productId == prodId,
             orElse: () => throw StateError('TRANSFER_LINE_NOT_FOUND'),
           );
           final line = existingEntry.value;
-          if (received < 0 || damaged < 0 || (received + damaged) > line.dispatchedBase) {
-            throw StateError('INVALID_RECEIVE_QTY: received + damaged exceeds dispatched');
+          if (received < 0 ||
+              damaged < 0 ||
+              (received + damaged) > line.dispatchedBase) {
+            throw StateError(
+              'INVALID_RECEIVE_QTY: received + damaged exceeds dispatched',
+            );
           }
           final shortage = line.dispatchedBase - received - damaged;
           staged.add((
@@ -1207,7 +1357,12 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
         for (final s in staged) {
           final line = s.line;
           if (s.received > 0) {
-            _adjustBalance(orgId, transfer.toNodeId, line.productId, s.received);
+            _adjustBalance(
+              orgId,
+              transfer.toNodeId,
+              line.productId,
+              s.received,
+            );
             _recordDemoLedger(
               orgId: orgId,
               fromNodeId: 'SYS_IN_TRANSIT',
@@ -1317,9 +1472,13 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
 
         for (final m in lines) {
           final prodId = m['product_id'] as String;
+          // Gene - Dec, 23, 2026: block direct transfers of inactive products
+          _assertActiveProduct(orgId, prodId);
           final qty = (m['qty_base'] as num).toInt();
           final available = _getBalance(orgId, fromNodeId, prodId);
-          if (fromNode != null && !fromNode.allowNegativeStock && available < qty) {
+          if (fromNode != null &&
+              !fromNode.allowNegativeStock &&
+              available < qty) {
             throw StateError(
               'INSUFFICIENT_STOCK: only $available base units available, requested $qty',
             );
@@ -1352,6 +1511,33 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
         final stockNode = _nodes[terminal.stockNodeId];
         final saleId = (payload['sale_id'] as String?) ?? _uuid.v7();
         final saleLines = <PosSaleLine>[];
+        // Gene - Dec, 23, 2026: validate active products and total_minor parity before mutating balances
+        var computedTotalMinor = 0;
+        for (final m in lines) {
+          final prodId = m['product_id'] as String;
+          _assertActiveProduct(orgId, prodId);
+          final qty = (m['qty_base'] as num).toInt();
+          final inputQty = (m['input_qty'] as num?)?.toInt() ?? qty;
+          final unitPrice = (m['unit_price_minor'] as num?)?.toInt() ?? 0;
+          if (unitPrice < 0) {
+            throw StateError('INVALID_PRICE: unit_price_minor must be >= 0');
+          }
+          final lineTotal = m['line_total_minor'] != null
+              ? (m['line_total_minor'] as num).toInt()
+              : inputQty * unitPrice;
+          if (lineTotal != inputQty * unitPrice) {
+            throw StateError(
+              'TOTAL_MISMATCH: line total $lineTotal does not match $inputQty * $unitPrice',
+            );
+          }
+          computedTotalMinor += lineTotal;
+        }
+        final declaredTotal = (payload['total_minor'] as num?)?.toInt();
+        if (declaredTotal != null && declaredTotal != computedTotalMinor) {
+          throw StateError(
+            'TOTAL_MISMATCH: total_minor $declaredTotal does not match lines sum $computedTotalMinor',
+          );
+        }
         for (final m in lines) {
           final prodId = m['product_id'] as String;
           final qty = (m['qty_base'] as num).toInt();
@@ -1380,7 +1566,9 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
             ),
           );
           final nextBal = _getBalance(orgId, terminal.stockNodeId, prodId);
-          if (stockNode != null && !stockNode.allowNegativeStock && nextBal < 0) {
+          if (stockNode != null &&
+              !stockNode.allowNegativeStock &&
+              nextBal < 0) {
             final discId = _uuid.v7();
             _discrepancies[discId] = StockDiscrepancy(
               id: discId,
@@ -1418,6 +1606,51 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
         if (terminal == null) throw StateError('POS_NOT_FOUND');
         final lines = _requireLines(payload);
         final origSaleId = payload['original_sale_id'] as String?;
+        // Gene - Dec, 23, 2026: enforce sale status and return quantity bounds for parity with Postgres
+        if (origSaleId != null) {
+          final origSale = _sales[origSaleId];
+          if (origSale == null || origSale.orgId != orgId) {
+            throw StateError(
+              'SALE_NOT_FOUND: original sale $origSaleId not found',
+            );
+          }
+          if (origSale.status != PosSaleStatus.completed) {
+            throw StateError(
+              'SALE_ALREADY_REFUNDED: sale $origSaleId has status ${origSale.status.wire}',
+            );
+          }
+          final requestedByProduct = <String, int>{};
+          for (final m in lines) {
+            final prodId = m['product_id'] as String;
+            final qty = (m['qty_base'] as num).toInt();
+            if (qty <= 0) {
+              throw StateError('INVALID_QTY: qty_base must be > 0');
+            }
+            requestedByProduct[prodId] =
+                (requestedByProduct[prodId] ?? 0) + qty;
+          }
+          for (final entry in requestedByProduct.entries) {
+            final soldBase = origSale.lines
+                .where((l) => l.productId == entry.key)
+                .fold<int>(0, (sum, l) => sum + l.qtyBase);
+            final alreadyReturned = _ledger
+                .where(
+                  (e) =>
+                      e.orgId == orgId &&
+                      e.referenceType == 'pos_sale' &&
+                      e.referenceId == origSaleId &&
+                      e.reason == 'pos_return' &&
+                      e.productId == entry.key &&
+                      e.deltaBase > 0,
+                )
+                .fold<int>(0, (sum, e) => sum + e.deltaBase);
+            if (alreadyReturned + entry.value > soldBase) {
+              throw StateError(
+                'RETURN_EXCEEDS_SOLD: return exceeds sold qty ($soldBase)',
+              );
+            }
+          }
+        }
         for (final m in lines) {
           final isDamaged = m['is_damaged'] as bool? ?? false;
           final prodId = m['product_id'] as String;
@@ -1439,7 +1672,8 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
             deviceId: deviceId,
           );
         }
-        if ((payload['mark_refunded'] as bool? ?? false) && origSaleId != null) {
+        if ((payload['mark_refunded'] as bool? ?? false) &&
+            origSaleId != null) {
           final existing = _sales[origSaleId];
           if (existing != null && existing.status == PosSaleStatus.completed) {
             _sales[origSaleId] = PosSale(
@@ -1462,18 +1696,52 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
         final target = payload['target_node_id'] as String;
         _assertPhysicalNode(orgId, target);
         final prodId = payload['product_id'] as String;
+        // Gene - Dec, 23, 2026: allowlist adjustment reasons and log negative stock discrepancies
+        final prod = _products[prodId];
+        if (prod == null || prod.orgId != orgId) {
+          throw StateError('PRODUCT_NOT_FOUND: product $prodId not in org');
+        }
+        final adjReason = (payload['reason'] as String?)?.isNotEmpty == true
+            ? payload['reason'] as String
+            : 'adjustment';
+        if (adjReason != 'adjustment' && adjReason != 'opening_balance') {
+          throw StateError(
+            'INVALID_REASON: adjustment reason $adjReason is not allowed',
+          );
+        }
         final delta = (payload['delta_base'] as num).toInt();
-        if (delta == 0) throw StateError('INVALID_DELTA: delta_base must be non-zero');
+        if (delta == 0) {
+          throw StateError('INVALID_DELTA: delta_base must be non-zero');
+        }
         _adjustBalance(orgId, target, prodId, delta);
+        final targetNode = _nodes[target];
+        final nextBal = _getBalance(orgId, target, prodId);
+        if (delta < 0 &&
+            targetNode != null &&
+            !targetNode.allowNegativeStock &&
+            nextBal < 0) {
+          final discId = _uuid.v7();
+          _discrepancies[discId] = StockDiscrepancy(
+            id: discId,
+            orgId: orgId,
+            nodeId: target,
+            productId: prodId,
+            discrepancyType: DiscrepancyType.negativeStock,
+            expectedBase: 0,
+            actualBase: nextBal,
+            varianceBase: nextBal,
+            status: 'open',
+            referenceType: 'adjustment',
+            syncSeq: _nextSeq(),
+          );
+        }
         _recordDemoLedger(
           orgId: orgId,
           fromNodeId: delta > 0 ? 'SYS_ADJUSTMENT' : target,
           toNodeId: delta > 0 ? target : 'SYS_ADJUSTMENT',
           productId: prodId,
           qtyBase: delta.abs(),
-          reason: (payload['reason'] as String?)?.isNotEmpty == true
-              ? payload['reason'] as String
-              : 'adjustment',
+          reason: adjReason,
           referenceType: 'adjustment',
           deviceId: deviceId,
           note: payload['note'] as String?,
@@ -1491,11 +1759,20 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     String? nodeId,
     int limit = 500,
   }) async {
+    // Gene - Dec, 23, 2026: filter pull results by full subtree including posTerminals and transferLines
+    final allowedIds = nodeId == null ? null : _subtreeNodeIds(orgId, nodeId);
     final nodes = _nodes.values
         .where((e) => e.orgId == orgId && e.syncSeq > cursor)
         .toList();
     final terminals = _terminals.values
-        .where((e) => e.orgId == orgId && e.syncSeq > cursor)
+        .where(
+          (e) =>
+              e.orgId == orgId &&
+              e.syncSeq > cursor &&
+              (allowedIds == null ||
+                  allowedIds.contains(e.locationNodeId) ||
+                  allowedIds.contains(e.stockNodeId)),
+        )
         .toList();
     final products = _products.values
         .where((e) => e.orgId == orgId && e.syncSeq > cursor)
@@ -1511,7 +1788,7 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
           (e) =>
               e.orgId == orgId &&
               e.syncSeq > cursor &&
-              (nodeId == null || e.nodeId == nodeId),
+              (allowedIds == null || allowedIds.contains(e.nodeId)),
         )
         .toList();
     final transfers = _transfers.values
@@ -1519,18 +1796,25 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
           (e) =>
               e.orgId == orgId &&
               e.syncSeq > cursor &&
-              (nodeId == null || e.fromNodeId == nodeId || e.toNodeId == nodeId),
+              (allowedIds == null ||
+                  allowedIds.contains(e.fromNodeId) ||
+                  allowedIds.contains(e.toNodeId)),
         )
         .toList();
-    final transferLines = _transferLines.values
-        .where((e) => e.orgId == orgId && e.syncSeq > cursor)
-        .toList();
+    final transferLines = _transferLines.values.where((e) {
+      if (e.orgId != orgId || e.syncSeq <= cursor) return false;
+      if (allowedIds == null) return true;
+      final parent = _transfers[e.transferId];
+      if (parent == null) return false;
+      return allowedIds.contains(parent.fromNodeId) ||
+          allowedIds.contains(parent.toNodeId);
+    }).toList();
     final discrepancies = _discrepancies.values
         .where(
           (e) =>
               e.orgId == orgId &&
               e.syncSeq > cursor &&
-              (nodeId == null || e.nodeId == nodeId),
+              (allowedIds == null || allowedIds.contains(e.nodeId)),
         )
         .toList();
 

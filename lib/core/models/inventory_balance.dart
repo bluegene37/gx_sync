@@ -31,13 +31,13 @@ class EffectiveBalance {
 
   @override
   int get hashCode => Object.hash(
-        orgId,
-        nodeId,
-        productId,
-        serverOnHandBase,
-        pendingDeltaBase,
-        syncSeq,
-      );
+    orgId,
+    nodeId,
+    productId,
+    serverOnHandBase,
+    pendingDeltaBase,
+    syncSeq,
+  );
 }
 
 enum DiscrepancyType {
@@ -95,8 +95,9 @@ class StockDiscrepancy {
       orgId: json['org_id'] as String,
       nodeId: json['node_id'] as String,
       productId: json['product_id'] as String,
-      discrepancyType:
-          DiscrepancyType.fromWire(json['discrepancy_type'] as String),
+      discrepancyType: DiscrepancyType.fromWire(
+        json['discrepancy_type'] as String,
+      ),
       expectedBase: (json['expected_base'] as num).toInt(),
       actualBase: (json['actual_base'] as num).toInt(),
       varianceBase: (json['variance_base'] as num).toInt(),

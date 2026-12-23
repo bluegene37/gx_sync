@@ -4,5 +4,8 @@
 <dict>
 	<key>com.apple.security.app-sandbox</key>
 	<true/>
+	<!-- Gene - Dec, 23, 2026: allow outbound HTTPS to Supabase in sandboxed release builds -->
+	<key>com.apple.security.network.client</key>
+	<true/>
 </dict>
 </plist>

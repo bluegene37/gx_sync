@@ -1,6 +1,7 @@
 // Gene - Dec, 8, 2026: switch package imports to genexync
 import 'package:genexync/core/models/sync_event.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 // import 'package:gx_sync/core/models/sync_event.dart';
 
 abstract interface class SyncRemoteService {
@@ -33,11 +34,7 @@ class SupabaseSyncService implements SyncRemoteService {
   }) async {
     final raw = await _client.rpc(
       'sync_push_batch',
-      params: {
-        'p_org_id': orgId,
-        'p_device_id': deviceId,
-        'p_events': events,
-      },
+      params: {'p_org_id': orgId, 'p_device_id': deviceId, 'p_events': events},
     );
 
     final list = raw as List<dynamic>? ?? const [];

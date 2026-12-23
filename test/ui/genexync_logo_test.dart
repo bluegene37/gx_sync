@@ -12,40 +12,43 @@ void main() {
     'light': AppTheme.lightTheme,
     'dark': AppTheme.darkTheme,
   }.entries) {
-    testWidgets('GenexyncLogo renders at standard sizes in ${entry.key} theme',
-        (WidgetTester tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: entry.value,
-          home: const Scaffold(
-            body: Center(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  GenexyncLogo(size: 24),
-                  GenexyncLogo(size: 32),
-                  GenexyncLogo(size: 46),
-                  GenexyncLogo(size: 128),
-                ],
+    testWidgets(
+      'GenexyncLogo renders at standard sizes in ${entry.key} theme',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: entry.value,
+            home: const Scaffold(
+              body: Center(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    GenexyncLogo(size: 24),
+                    GenexyncLogo(size: 32),
+                    GenexyncLogo(size: 46),
+                    GenexyncLogo(size: 128),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
-      );
-
-      expect(find.byType(GenexyncLogo), findsNWidgets(4));
-      for (final size in [24.0, 32.0, 46.0, 128.0]) {
-        final box = tester.getSize(
-          find.byWidgetPredicate((w) => w is GenexyncLogo && w.size == size),
         );
-        expect(box, Size(size, size));
-      }
-      expect(tester.takeException(), isNull);
-    });
+
+        expect(find.byType(GenexyncLogo), findsNWidgets(4));
+        for (final size in [24.0, 32.0, 46.0, 128.0]) {
+          final box = tester.getSize(
+            find.byWidgetPredicate((w) => w is GenexyncLogo && w.size == size),
+          );
+          expect(box, Size(size, size));
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
 
-  testWidgets('GenexyncLogo supports custom borderRadius and paints pixels',
-      (WidgetTester tester) async {
+  testWidgets('GenexyncLogo supports custom borderRadius and paints pixels', (
+    WidgetTester tester,
+  ) async {
     final key = GlobalKey();
     await tester.pumpWidget(
       MaterialApp(
@@ -63,7 +66,8 @@ void main() {
 
     final boundary =
         key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-    final ui.Image image = await tester.runAsync(() => boundary.toImage()) as ui.Image;
+    final ui.Image image =
+        await tester.runAsync(() => boundary.toImage()) as ui.Image;
     final byteData = await tester.runAsync(
       () => image.toByteData(format: ui.ImageByteFormat.rawRgba),
     );

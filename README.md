@@ -1,45 +1,97 @@
 # genexync
 
-Multi-warehouse, location, and hybrid POS inventory sync.
+Multi-warehouse, location, and hybrid POS inventory sync built with Flutter, Drift, Signals, and Supabase Postgres.
 
-## Getting Started
+## Architecture
 
-This project is a starting point for a Flutter application.
+Inventory moves through a double-entry ledger stored in Postgres (`stock_ledger`) and materialized into `stock_balances`. Quantities stay in exact integer base units (`bigint`) and money stays in exact integer minor units (`bigint`).
 
-A few resources to get you started if this is your first Flutter project:
+Every organization gets five virtual system nodes (`SYS_SUPPLIER`, `SYS_CUSTOMER`, `SYS_IN_TRANSIT`, `SYS_QUARANTINE`, `SYS_ADJUSTMENT`) plus physical nodes arranged in a cycle-safe tree (`warehouse`, `sub_warehouse`, `location`, `department`, `pos_station`).
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+POS terminals store two node references: `location_node_id` for reporting and `stock_node_id` for stock deduction. A lane can share its parent location pool (`stock_node_id = location_node_id`) or draw from its own child `pos_station` node.
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Offline Mode defaults to off on each device. When on, mutations queue in Drift (`sync_outbox`), apply optimistic deltas (`local_pending_deltas`), and sync in batches with idempotency keys through `sync_push_batch` and cursor pagination through `sync_pull_changes`.
 
-## Web Admin (Vercel)
+## Roles and access
 
-`vercel.json` configures Vercel to install Flutter (`tool/vercel_install.sh`), build the web admin (`tool/vercel_build.sh`), and serve `build/web`.
+| Role | Scope and permissions |
+| :--- | :--- |
+| `owner` | Full org access. Only owners can grant, change, or remove `owner`. An org must keep at least one owner. |
+| `admin` | Manages catalog, nodes, stock, POS terminals, and non-owner team roles. |
+| `warehouse_manager` | Org-wide inventory, catalog, node, and POS terminal management. |
+| `location_manager` | Inventory, transfers, adjustments, and POS terminals inside their assigned subtree. |
+| `cashier` | POS sales and returns inside their assigned subtree. |
 
-### 1. Import Project in Vercel
+Row Level Security enforces `can_access_node` across direct table reads and RPCs, not just in the UI.
+
+## Local setup
+
+1. Install Flutter `3.50.1` (Dart `3.14.0`).
+2. Run `flutter pub get`.
+3. Launch in Local Demo mode (no Supabase credentials needed):
+   ```bash
+   flutter run
+   ```
+4. Launch against Supabase Cloud:
+   ```bash
+   flutter run \
+     --dart-define=SUPABASE_URL="https://<your-project-ref>.supabase.co" \
+     --dart-define=SUPABASE_PUBLISHABLE_KEY="<your-supabase-publishable-key>"
+   ```
+
+## Database migrations and tests
+
+Migrations live under `supabase/migrations/` and run in chronological order:
+
+1. `20261206160000_core_schema.sql`
+2. `20261206160100_rls_policies.sql`
+3. `20261206160200_inventory_and_sync_rpcs.sql`
+4. `20261220174000_hardening_phase2_phase3.sql`
+5. `20261223180000_production_hardening.sql`
+
+Push pending migrations to a linked Supabase project with `supabase db push`. Verify all 22 SQL integration assertions by running `supabase/tests/inventory_sync_test.sql` against a test Postgres 17 database with Supabase `anon`/`authenticated` roles and `auth.uid()` configured.
+
+## Checks and CI
+
+`.github/workflows/ci.yml` runs on pushes to `main` and pull requests:
+
+```bash
+dart format --output=none --set-exit-if-changed lib test
+flutter analyze --fatal-infos
+flutter test
+bash tool/vercel_build.sh
+```
+
+## Platform notes
+
+- Android: `android/app/src/main/AndroidManifest.xml` declares `INTERNET` and `ACCESS_NETWORK_STATE`. Configure a release keystore before publishing; `android/app/build.gradle.kts` currently uses debug signing for local release builds.
+- iOS: Keep `CFBundleShortVersionString` pinned during TestFlight testing and bump only the build number until App Store release.
+- macOS: Both `DebugProfile.entitlements` and `Release.entitlements` grant `com.apple.security.network.client` for outbound HTTPS to Supabase inside the app sandbox.
+
+## Web admin (Vercel)
+
+`vercel.json` installs Flutter (`tool/vercel_install.sh`), builds `build/web` (`tool/vercel_build.sh`), and sets security and cache headers.
+
+### 1. Import project in Vercel
 - Import the repository in Vercel.
-- Keep **Framework Preset** as `Other` (matches `"framework": null` in `vercel.json`).
-- Keep **Install Command**, **Build Command**, and **Output Directory** (`build/web`) at their `vercel.json` defaults.
+- Keep Framework Preset as `Other` (matches `"framework": null` in `vercel.json`).
+- Keep Install Command, Build Command, and Output Directory (`build/web`) at their `vercel.json` defaults.
 
-### 2. Environment Variables
-Add these in **Vercel Project Settings -> Environment Variables** (as **Config** / non-secret variables, since Flutter `--dart-define` values are compiled into the browser bundle):
+### 2. Environment variables
+Add these in Vercel Project Settings -> Environment Variables (as non-secret Config values, since Flutter `--dart-define` values compile into the browser bundle):
 - `SUPABASE_URL`: `https://<your-project-ref>.supabase.co`
 - `SUPABASE_PUBLISHABLE_KEY`: `<your-supabase-publishable-key>`
-- `SUPABASE_ANON_KEY` *(optional fallback)*: `<your-supabase-anon-key>`
-- `FLUTTER_VERSION` *(optional, defaults to `3.50.1`)*: Flutter SDK tag for Vercel builds
+- `SUPABASE_ANON_KEY` (optional fallback): `<your-supabase-anon-key>`
+- `FLUTTER_VERSION` (optional, defaults to `3.50.1`): Flutter SDK tag for Vercel builds
 
-> Never add `SUPABASE_SERVICE_ROLE_KEY` to Vercel client environment variables. If `SUPABASE_URL` or a Supabase key is omitted, the web build still succeeds in Local Demo mode.
+Never add `SUPABASE_SERVICE_ROLE_KEY` to client environment variables. If `SUPABASE_URL` or a Supabase key is omitted, the web build still succeeds in Local Demo mode.
 
-### 3. Supabase Auth URL Configuration
-In your Supabase Dashboard (**Authentication -> URL Configuration**):
-- Set **Site URL** to your production Vercel domain (`https://<your-project>.vercel.app`).
-- Add `https://*.vercel.app/**` (and any custom domain) to **Redirect URLs** so preview and production sign-in redirects succeed.
+### 3. Supabase Auth URL configuration
+In Supabase Dashboard (Authentication -> URL Configuration):
+- Set Site URL to your production Vercel domain (`https://<your-project>.vercel.app`).
+- Add `https://*.vercel.app/**` (and any custom domain) to Redirect URLs so preview and production sign-in redirects work.
 
-### 4. Local Build Check
+### 4. Local web build check
 ```bash
 # Local Demo mode build
 bash tool/vercel_build.sh
@@ -50,5 +102,5 @@ SUPABASE_PUBLISHABLE_KEY="<your-supabase-publishable-key>" \
 bash tool/vercel_build.sh
 ```
 
-### 5. Cross-Origin Isolation (Drift OPFS)
-`vercel.json` sets `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` along with `Content-Type: application/wasm` for `.wasm` files and local CanvasKit bundling (`--no-web-resources-cdn`). After deploying, run `window.crossOriginIsolated` in the browser DevTools console and confirm it returns `true` so Drift uses OPFS storage.
+### 5. Cross-origin isolation and headers
+`vercel.json` sets `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`, `Strict-Transport-Security`, `Permissions-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `X-Frame-Options: DENY`, and `Content-Type: application/wasm` for `.wasm` files alongside local CanvasKit bundling (`--no-web-resources-cdn`). After deploying, run `window.crossOriginIsolated` in browser DevTools and confirm it returns `true` so Drift uses OPFS storage.

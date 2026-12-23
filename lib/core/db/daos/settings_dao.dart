@@ -13,11 +13,7 @@ import 'package:uuid/uuid.dart';
 part 'settings_dao.g.dart';
 
 class CachedOrgSession {
-  const CachedOrgSession({
-    required this.org,
-    this.userId,
-    this.userEmail,
-  });
+  const CachedOrgSession({required this.org, this.userId, this.userEmail});
 
   final OrgSummary org;
   final String? userId;
@@ -39,9 +35,9 @@ class SettingsDao extends DatabaseAccessor<AppDatabase>
   static const currencySymbolKey = 'currency_symbol';
 
   Future<String?> _readValue(String key) async {
-    final row = await (select(appSettingsTable)
-          ..where((t) => t.key.equals(key)))
-        .getSingleOrNull();
+    final row = await (select(
+      appSettingsTable,
+    )..where((t) => t.key.equals(key))).getSingleOrNull();
     return row?.value;
   }
 
@@ -122,8 +118,9 @@ class SettingsDao extends DatabaseAccessor<AppDatabase>
   }
 
   Future<void> clearCachedOrg() async {
-    await (delete(appSettingsTable)..where((t) => t.key.equals(cachedOrgKey)))
-        .go();
+    await (delete(
+      appSettingsTable,
+    )..where((t) => t.key.equals(cachedOrgKey))).go();
   }
 
   Future<String?> getBoundPosTerminalId() async {
@@ -142,9 +139,9 @@ class SettingsDao extends DatabaseAccessor<AppDatabase>
 
   Future<void> setBoundPosTerminalId(String? terminalId) async {
     if (terminalId == null || terminalId.isEmpty) {
-      await (delete(appSettingsTable)
-            ..where((t) => t.key.equals(boundPosTerminalIdKey)))
-          .go();
+      await (delete(
+        appSettingsTable,
+      )..where((t) => t.key.equals(boundPosTerminalIdKey))).go();
       return;
     }
     await _writeValue(boundPosTerminalIdKey, terminalId);
@@ -164,6 +161,8 @@ class SettingsDao extends DatabaseAccessor<AppDatabase>
     });
   }
 
-  Future<void> setCurrencySymbol(String symbol) =>
-      _writeValue(currencySymbolKey, symbol.trim().isEmpty ? r'$' : symbol.trim());
+  Future<void> setCurrencySymbol(String symbol) => _writeValue(
+    currencySymbolKey,
+    symbol.trim().isEmpty ? r'$' : symbol.trim(),
+  );
 }

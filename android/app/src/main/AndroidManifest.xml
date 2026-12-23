@@ -1,4 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Gene - Dec, 23, 2026: declare internet and network state permissions for release builds -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Gene - Dec, 8, 2026: rename Android launcher label from gx_sync to genexync -->
     <application
         android:label="genexync"

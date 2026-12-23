@@ -9,6 +9,7 @@ import 'package:genexync/ui/widgets/formatters.dart';
 import 'package:genexync/ui/widgets/neumorphic_surface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+
 // import 'package:gx_sync/core/models/product_catalog.dart';
 // import 'package:gx_sync/core/models/stock_node.dart';
 // import 'package:gx_sync/core/repositories/inventory_repository.dart';
@@ -40,6 +41,9 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
   final _qtyCtrl = TextEditingController(text: '1');
   final _countedCtrl = TextEditingController();
   final _noteCtrl = TextEditingController();
+  // Gene - Dec, 23, 2026: track inline field errors for receive and stocktake forms
+  String? _qtyError;
+  String? _countedError;
   bool _submitting = false;
 
   @override
@@ -78,10 +82,11 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
   void _stageLine(Product product, ProductUom? uom) {
     final inputQty = int.tryParse(_qtyCtrl.text.trim());
     if (inputQty == null || inputQty <= 0) {
-      _showSnack('Enter a positive whole quantity.');
+      setState(() => _qtyError = 'Enter a whole number greater than 0.');
       return;
     }
     setState(() {
+      _qtyError = null;
       _stagedLines.add(
         _StagedReceiveLine(product: product, uom: uom, inputQty: inputQty),
       );
@@ -115,7 +120,7 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
       }
       final inputQty = int.tryParse(_qtyCtrl.text.trim());
       if (inputQty == null || inputQty <= 0) {
-        _showSnack('Enter a positive whole quantity.');
+        setState(() => _qtyError = 'Enter a whole number greater than 0.');
         return;
       }
       linesToSend.add(
@@ -128,7 +133,10 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
       addedBase = inputQty * (uom?.multiplierToBase ?? 1);
     }
 
-    setState(() => _submitting = true);
+    setState(() {
+      _qtyError = null;
+      _submitting = true;
+    });
     try {
       await widget.workspace.inventoryRepository.receiveStock(
         orgId: widget.workspace.org.id,
@@ -145,9 +153,9 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
     } on OfflineModeDisabledException catch (e) {
       _showSnack(e.message);
     } on RemoteWriteRejectedException catch (e) {
-      _showSnack('Rejected by server: ${e.message}');
+      _showSnack('Rejected by server: ${GxFormatters.friendlyError(e)}');
     } catch (e) {
-      _showSnack('Receive failed: $e');
+      _showSnack('Receive failed: ${GxFormatters.friendlyError(e)}');
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -165,16 +173,19 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
   ) async {
     final counted = int.tryParse(_countedCtrl.text.trim());
     if (counted == null || counted < 0) {
-      _showSnack('Enter a valid non-negative counted quantity.');
+      setState(() => _countedError = 'Enter a whole number 0 or greater.');
       return;
     }
     final delta = counted - currentEffective;
     if (delta == 0) {
-      _showSnack('Counted quantity matches current balance (0 variance).');
+      setState(() => _countedError = 'Matches current balance (0 variance).');
       return;
     }
 
-    setState(() => _submitting = true);
+    setState(() {
+      _countedError = null;
+      _submitting = true;
+    });
     try {
       await widget.workspace.inventoryRepository.adjustStock(
         orgId: widget.workspace.org.id,
@@ -193,9 +204,9 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
     } on OfflineModeDisabledException catch (e) {
       _showSnack(e.message);
     } on RemoteWriteRejectedException catch (e) {
-      _showSnack('Rejected by server: ${e.message}');
+      _showSnack('Rejected by server: ${GxFormatters.friendlyError(e)}');
     } catch (e) {
-      _showSnack('Adjustment failed: $e');
+      _showSnack('Adjustment failed: ${GxFormatters.friendlyError(e)}');
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -227,16 +238,17 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
         final productId = products.any((p) => p.id == _selectedProductId)
             ? _selectedProductId
             : products.firstOrNull?.id;
-        final selectedProduct =
-            products.firstWhereOrNull((p) => p.id == productId);
+        final selectedProduct = products.firstWhereOrNull(
+          (p) => p.id == productId,
+        );
 
         final currentBal = (nodeId != null && productId != null)
             ? (allBalances
-                    .firstWhereOrNull(
-                      (b) => b.nodeId == nodeId && b.productId == productId,
-                    )
-                    ?.effectiveOnHandBase ??
-                0)
+                      .firstWhereOrNull(
+                        (b) => b.nodeId == nodeId && b.productId == productId,
+                      )
+                      ?.effectiveOnHandBase ??
+                  0)
             : 0;
 
         return Center(
@@ -274,7 +286,10 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                                 ButtonSegment(
                                   value: 1,
                                   label: Text('Adjust'),
-                                  icon: Icon(Icons.fact_check_outlined, size: 16),
+                                  icon: Icon(
+                                    Icons.fact_check_outlined,
+                                    size: 16,
+                                  ),
                                 ),
                               ],
                               selected: {_tab},
@@ -299,8 +314,10 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                                   child: TextField(
                                     controller: _barcodeCtrl,
                                     decoration: const InputDecoration(
-                                      labelText: 'Quick Barcode Lookup (optional)',
-                                      hintText: 'e.g. 480000100024 for Case of 24',
+                                      labelText:
+                                          'Quick Barcode Lookup (optional)',
+                                      hintText:
+                                          'e.g. 480000100024 for Case of 24',
                                       prefixIcon: Icon(
                                         Icons.qr_code_scanner_outlined,
                                         size: 18,
@@ -366,10 +383,14 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                             Builder(
                               builder: (context) {
                                 // Gene - Dec, 20, 2026: read cached UOMs from CatalogStore instead of inline StreamBuilder
-                                final uoms = ws.catalogStore.uomsByProductId
+                                final uoms =
+                                    ws
+                                        .catalogStore
+                                        .uomsByProductId
                                         .value[productId] ??
                                     const <ProductUom>[];
-                                final activeUom = uoms.firstWhereOrNull(
+                                final activeUom =
+                                    uoms.firstWhereOrNull(
                                       (u) => u.id == _selectedUomId,
                                     ) ??
                                     uoms.firstWhereOrNull(
@@ -386,7 +407,8 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                                 );
 
                                 return Column(
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
                                   children: [
                                     if (uoms.isNotEmpty) ...[
                                       DropdownButtonFormField<String>(
@@ -405,9 +427,8 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                                               ),
                                             ),
                                         ],
-                                        onChanged: (v) => setState(
-                                          () => _selectedUomId = v,
-                                        ),
+                                        onChanged: (v) =>
+                                            setState(() => _selectedUomId = v),
                                       ),
                                       const SizedBox(height: 14),
                                     ],
@@ -417,18 +438,22 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                                       decoration: InputDecoration(
                                         labelText:
                                             'Quantity (${activeUom?.uomCode ?? selectedProduct?.baseUom ?? 'pcs'})',
+                                        errorText: _qtyError,
                                       ),
-                                      onChanged: (_) => setState(() {}),
+                                      onChanged: (_) => setState(() {
+                                        _qtyError = null;
+                                      }),
                                     ),
                                     const SizedBox(height: 12),
                                     OutlinedButton.icon(
-                                      onPressed: (!ws.canManageInventory ||
+                                      onPressed:
+                                          (!ws.canManageInventory ||
                                               selectedProduct == null)
                                           ? null
                                           : () => _stageLine(
-                                                selectedProduct,
-                                                activeUom,
-                                              ),
+                                              selectedProduct,
+                                              activeUom,
+                                            ),
                                       icon: const Icon(
                                         Icons.playlist_add_rounded,
                                         size: 18,
@@ -450,25 +475,27 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                                               style: theme.textTheme.labelLarge,
                                             ),
                                             const SizedBox(height: 6),
-                                            for (var i = 0;
-                                                i < _stagedLines.length;
-                                                i++)
+                                            for (
+                                              var i = 0;
+                                              i < _stagedLines.length;
+                                              i++
+                                            )
                                               Row(
                                                 children: [
                                                   Expanded(
                                                     child: Text(
                                                       '${_stagedLines[i].product.name} · ${_stagedLines[i].inputQty} ${_stagedLines[i].uom?.uomCode ?? _stagedLines[i].product.baseUom} (+${_stagedLines[i].baseUnits} ${_stagedLines[i].product.baseUom})',
                                                       style: theme
-                                                          .textTheme.bodySmall,
+                                                          .textTheme
+                                                          .bodySmall,
                                                     ),
                                                   ),
                                                   IconButton(
-                                                    visualDensity:
-                                                        VisualDensity.compact,
-                                                    tooltip: 'Remove line',
+                                                    tooltip:
+                                                        'Remove ${_stagedLines[i].product.name}',
                                                     icon: const Icon(
                                                       Icons.close_rounded,
-                                                      size: 16,
+                                                      size: 18,
                                                     ),
                                                     onPressed: () => setState(
                                                       () => _stagedLines
@@ -482,58 +509,64 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                                       ),
                                     ],
                                     const SizedBox(height: 14),
-                                    NeumorphicSurface(
-                                      recessed: true,
-                                      borderRadius: AppTheme.controlRadius,
-                                      padding: const EdgeInsets.all(12),
-                                      child: Wrap(
-                                        alignment: WrapAlignment.spaceBetween,
-                                        crossAxisAlignment:
-                                            WrapCrossAlignment.center,
-                                        spacing: 8,
-                                        runSpacing: 4,
-                                        children: [
-                                          Text(
-                                            _stagedLines.isNotEmpty
-                                                ? 'Staged Receipt Total'
-                                                : 'Ledger Posting Preview',
-                                            style: theme.textTheme.bodySmall
-                                                ?.copyWith(
-                                              color: scheme.onSurfaceVariant,
+                                    Semantics(
+                                      container: true,
+                                      liveRegion: true,
+                                      child: NeumorphicSurface(
+                                        recessed: true,
+                                        borderRadius: AppTheme.controlRadius,
+                                        padding: const EdgeInsets.all(12),
+                                        child: Wrap(
+                                          alignment: WrapAlignment.spaceBetween,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
+                                          spacing: 8,
+                                          runSpacing: 4,
+                                          children: [
+                                            Text(
+                                              _stagedLines.isNotEmpty
+                                                  ? 'Staged Receipt Total'
+                                                  : 'Ledger Posting Preview',
+                                              style: theme.textTheme.bodySmall
+                                                  ?.copyWith(
+                                                    color:
+                                                        scheme.onSurfaceVariant,
+                                                  ),
                                             ),
-                                          ),
-                                          Text(
-                                            _stagedLines.isNotEmpty
-                                                ? '+$stagedBaseTotal base units (${_stagedLines.length} lines)'
-                                                : '+$baseUnits ${selectedProduct?.baseUom ?? 'pcs'} (current: $currentBal)',
-                                            style: theme.textTheme.titleSmall
-                                                ?.copyWith(
-                                              color: statusColors.synced,
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures(),
-                                              ],
+                                            Text(
+                                              _stagedLines.isNotEmpty
+                                                  ? '+$stagedBaseTotal base units (${_stagedLines.length} lines)'
+                                                  : '+$baseUnits ${selectedProduct?.baseUom ?? 'pcs'} (current: $currentBal)',
+                                              style: theme.textTheme.titleSmall
+                                                  ?.copyWith(
+                                                    color: statusColors.synced,
+                                                    fontFeatures: const [
+                                                      FontFeature.tabularFigures(),
+                                                    ],
+                                                  ),
                                             ),
-                                          ),
-                                        ],
+                                          ],
+                                        ),
                                       ),
                                     ),
                                     const SizedBox(height: 16),
                                     FilledButton.icon(
-                                      onPressed: (_submitting ||
+                                      onPressed:
+                                          (_submitting ||
                                               !ws.canManageInventory)
                                           ? null
                                           : () => _submitReceive(
-                                                nodeId,
-                                                selectedProduct,
-                                                activeUom,
-                                              ),
+                                              nodeId,
+                                              selectedProduct,
+                                              activeUom,
+                                            ),
                                       icon: const Icon(Icons.check_rounded),
                                       label: Text(
                                         _submitting
                                             ? 'Posting...'
                                             : (_stagedLines.isNotEmpty
-                                                ? 'Post ${_stagedLines.length}-Line Receipt'
-                                                : 'Post Inbound Receipt'),
+                                                  ? 'Post ${_stagedLines.length}-Line Receipt'
+                                                  : 'Post Inbound Receipt'),
                                       ),
                                     ),
                                   ],
@@ -579,11 +612,12 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                                   const Text('Current Effective On-Hand'),
                                   Text(
                                     '$currentBal ${selectedProduct?.baseUom ?? 'pcs'}',
-                                    style: theme.textTheme.titleMedium?.copyWith(
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
+                                    style: theme.textTheme.titleMedium
+                                        ?.copyWith(
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
                                   ),
                                 ],
                               ),
@@ -596,8 +630,11 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                                 labelText:
                                     'Physical Counted Qty (${selectedProduct?.baseUom ?? 'pcs'})',
                                 hintText: 'Enter exact counted base units',
+                                errorText: _countedError,
                               ),
-                              onChanged: (_) => setState(() {}),
+                              onChanged: (_) => setState(() {
+                                _countedError = null;
+                              }),
                             ),
                             const SizedBox(height: 12),
                             TextField(
@@ -610,55 +647,61 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                             const SizedBox(height: 12),
                             Builder(
                               builder: (context) {
-                                final counted =
-                                    int.tryParse(_countedCtrl.text.trim());
+                                final counted = int.tryParse(
+                                  _countedCtrl.text.trim(),
+                                );
                                 final variance = counted == null
                                     ? null
                                     : counted - currentBal;
-                                return NeumorphicSurface(
-                                  recessed: true,
-                                  borderRadius: AppTheme.controlRadius,
-                                  padding: const EdgeInsets.all(12),
-                                  child: Wrap(
-                                    alignment: WrapAlignment.spaceBetween,
-                                    crossAxisAlignment:
-                                        WrapCrossAlignment.center,
-                                    spacing: 8,
-                                    runSpacing: 4,
-                                    children: [
-                                      const Text('Computed Variance Delta'),
-                                      Text(
-                                        variance == null
-                                            ? '-'
-                                            : '${variance > 0 ? '+' : ''}$variance ${selectedProduct?.baseUom ?? 'pcs'}',
-                                        style: theme.textTheme.titleSmall
-                                            ?.copyWith(
-                                          color: variance == null ||
-                                                  variance == 0
-                                              ? scheme.onSurfaceVariant
-                                              : (variance > 0
-                                                  ? statusColors.synced
-                                                  : statusColors.critical),
-                                          fontFeatures: const [
-                                            FontFeature.tabularFigures(),
-                                          ],
+                                return Semantics(
+                                  container: true,
+                                  liveRegion: true,
+                                  child: NeumorphicSurface(
+                                    recessed: true,
+                                    borderRadius: AppTheme.controlRadius,
+                                    padding: const EdgeInsets.all(12),
+                                    child: Wrap(
+                                      alignment: WrapAlignment.spaceBetween,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      spacing: 8,
+                                      runSpacing: 4,
+                                      children: [
+                                        const Text('Computed Variance Delta'),
+                                        Text(
+                                          variance == null
+                                              ? '-'
+                                              : '${variance > 0 ? '+' : ''}$variance ${selectedProduct?.baseUom ?? 'pcs'}',
+                                          style: theme.textTheme.titleSmall
+                                              ?.copyWith(
+                                                color:
+                                                    variance == null ||
+                                                        variance == 0
+                                                    ? scheme.onSurfaceVariant
+                                                    : (variance > 0
+                                                          ? statusColors.synced
+                                                          : statusColors
+                                                                .critical),
+                                                fontFeatures: const [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 );
                               },
                             ),
                             const SizedBox(height: 16),
                             FilledButton.icon(
-                              onPressed:
-                                  (_submitting || !ws.canManageInventory)
-                                      ? null
-                                      : () => _submitAdjustment(
-                                            nodeId,
-                                            productId,
-                                            currentBal,
-                                          ),
+                              onPressed: (_submitting || !ws.canManageInventory)
+                                  ? null
+                                  : () => _submitAdjustment(
+                                      nodeId,
+                                      productId,
+                                      currentBal,
+                                    ),
                               icon: const Icon(Icons.fact_check_outlined),
                               label: Text(
                                 _submitting

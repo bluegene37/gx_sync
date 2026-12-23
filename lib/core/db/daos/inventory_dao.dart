@@ -58,10 +58,7 @@ class InventoryDao extends DatabaseAccessor<AppDatabase>
         ON p.org_id = k.org_id AND p.node_id = k.node_id AND p.product_id = k.product_id
       ORDER BY k.product_id
       ''',
-      variables: [
-        Variable.withString(orgId),
-        Variable.withString(nodeId),
-      ],
+      variables: [Variable.withString(orgId), Variable.withString(nodeId)],
       readsFrom: {stockBalancesTable, localPendingDeltasTable},
     ).watch().map((rows) => rows.map(_mapEffective).toList());
   }
@@ -162,27 +159,27 @@ class InventoryDao extends DatabaseAccessor<AppDatabase>
   }
 
   EffectiveBalance _mapEffective(QueryRow row) => EffectiveBalance(
-        orgId: row.read<String>('org_id'),
-        nodeId: row.read<String>('node_id'),
-        productId: row.read<String>('product_id'),
-        serverOnHandBase: row.read<int>('server_on_hand_base'),
-        pendingDeltaBase: row.read<int>('pending_delta_base'),
-        syncSeq: row.read<int>('sync_seq'),
-      );
+    orgId: row.read<String>('org_id'),
+    nodeId: row.read<String>('node_id'),
+    productId: row.read<String>('product_id'),
+    serverOnHandBase: row.read<int>('server_on_hand_base'),
+    pendingDeltaBase: row.read<int>('pending_delta_base'),
+    syncSeq: row.read<int>('sync_seq'),
+  );
 
   StockDiscrepancy _mapDiscrepancy(StockDiscrepancyRow row) => StockDiscrepancy(
-        id: row.id,
-        orgId: row.orgId,
-        nodeId: row.nodeId,
-        productId: row.productId,
-        discrepancyType: DiscrepancyType.fromWire(row.discrepancyType),
-        expectedBase: row.expectedBase,
-        actualBase: row.actualBase,
-        varianceBase: row.varianceBase,
-        status: row.status,
-        referenceType: row.referenceType,
-        referenceId: row.referenceId,
-        resolutionNote: row.resolutionNote,
-        syncSeq: row.syncSeq,
-      );
+    id: row.id,
+    orgId: row.orgId,
+    nodeId: row.nodeId,
+    productId: row.productId,
+    discrepancyType: DiscrepancyType.fromWire(row.discrepancyType),
+    expectedBase: row.expectedBase,
+    actualBase: row.actualBase,
+    varianceBase: row.varianceBase,
+    status: row.status,
+    referenceType: row.referenceType,
+    referenceId: row.referenceId,
+    resolutionNote: row.resolutionNote,
+    syncSeq: row.syncSeq,
+  );
 }

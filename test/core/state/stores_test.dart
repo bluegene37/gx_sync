@@ -17,6 +17,7 @@ import 'package:genexync/core/state/inventory_store.dart';
 import 'package:genexync/core/state/node_tree_store.dart';
 import 'package:genexync/core/state/sync_status_store.dart';
 import 'package:genexync/core/sync/sync_engine.dart';
+
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/models/inventory_balance.dart';
 // import 'package:gx_sync/core/models/product_catalog.dart';
@@ -57,14 +58,13 @@ class _StubRemote implements SyncRemoteService {
     required String orgId,
     required String deviceId,
     required List<Map<String, dynamic>> events,
-  }) async =>
-      [
-        for (final e in events)
-          SyncEventAck(
-            idempotencyKey: e['idempotency_key'] as String,
-            status: SyncAckStatus.applied,
-          ),
-      ];
+  }) async => [
+    for (final e in events)
+      SyncEventAck(
+        idempotencyKey: e['idempotency_key'] as String,
+        status: SyncAckStatus.applied,
+      ),
+  ];
 
   @override
   Future<SyncPullResponse> pullChanges({
@@ -72,8 +72,7 @@ class _StubRemote implements SyncRemoteService {
     required int cursor,
     String? nodeId,
     int limit = 500,
-  }) async =>
-      SyncPullResponse(nextCursor: cursor, hasMore: false);
+  }) async => SyncPullResponse(nextCursor: cursor, hasMore: false);
 }
 
 void main() {
@@ -291,15 +290,8 @@ void main() {
       orgId: orgId,
       nodeTreeStore: nodeTreeStore,
     );
-    syncStatusStore = SyncStatusStore(
-      db: db,
-      engine: engine,
-      orgId: orgId,
-    );
-    catalogStore = CatalogStore(
-      catalogRepository: catalogRepo,
-      orgId: orgId,
-    );
+    syncStatusStore = SyncStatusStore(db: db, engine: engine, orgId: orgId);
+    catalogStore = CatalogStore(catalogRepository: catalogRepo, orgId: orgId);
 
     await Future<void>.delayed(const Duration(milliseconds: 50));
   });
@@ -385,15 +377,18 @@ void main() {
     expect(syncStatusStore.lastSyncedAt.value, isNotNull);
   });
 
-  test('CatalogStore filters products by SKU/name and resolves barcodes offline', () async {
-    catalogStore.searchQuery.value = 'water';
-    expect(catalogStore.filteredProducts.value, hasLength(1));
+  test(
+    'CatalogStore filters products by SKU/name and resolves barcodes offline',
+    () async {
+      catalogStore.searchQuery.value = 'water';
+      expect(catalogStore.filteredProducts.value, hasLength(1));
 
-    catalogStore.searchQuery.value = 'soda';
-    expect(catalogStore.filteredProducts.value, isEmpty);
+      catalogStore.searchQuery.value = 'soda';
+      expect(catalogStore.filteredProducts.value, isEmpty);
 
-    final item = await catalogStore.resolveBarcode('480000100001');
-    expect(item, isNotNull);
-    expect(item!.product.id, prodWater);
-  });
+      final item = await catalogStore.resolveBarcode('480000100001');
+      expect(item, isNotNull);
+      expect(item!.product.id, prodWater);
+    },
+  );
 }

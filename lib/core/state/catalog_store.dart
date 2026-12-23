@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:genexync/core/models/product_catalog.dart';
 import 'package:genexync/core/repositories/catalog_repository.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+
 // import 'package:gx_sync/core/models/product_catalog.dart';
 // import 'package:gx_sync/core/repositories/catalog_repository.dart';
 
@@ -11,8 +12,8 @@ class CatalogStore {
   CatalogStore({
     required CatalogRepository catalogRepository,
     required String orgId,
-  })  : _catalogRepo = catalogRepository,
-        _orgId = orgId {
+  }) : _catalogRepo = catalogRepository,
+       _orgId = orgId {
     products = signal<List<Product>>(const []);
     // Gene - Dec, 20, 2026: keep org UOMs and barcodes cached in memory instead of per-card streams
     allUoms = signal<List<ProductUom>>(const []);

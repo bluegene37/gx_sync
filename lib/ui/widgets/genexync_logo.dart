@@ -4,18 +4,21 @@ import 'package:material_ui/material_ui.dart';
 
 /// Geometric genexync logo mark matching the brand icon tile.
 class GenexyncLogo extends StatelessWidget {
+  // Gene - Dec, 23, 2026: hide decorative logo from screen readers unless a label is supplied
   const GenexyncLogo({
     super.key,
     this.size = 40,
     this.borderRadius,
+    this.semanticLabel,
   });
 
   final double size;
   final double? borderRadius;
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
+    final mark = SizedBox(
       width: size,
       height: size,
       child: CustomPaint(
@@ -24,6 +27,10 @@ class GenexyncLogo extends StatelessWidget {
         ),
       ),
     );
+    if (semanticLabel == null) {
+      return ExcludeSemantics(child: mark);
+    }
+    return Semantics(image: true, label: semanticLabel, child: mark);
   }
 }
 
@@ -39,32 +46,29 @@ class _GenexyncLogoPainter extends CustomPainter {
     final rrect = RRect.fromRectAndRadius(rect, Radius.circular(borderRadius));
     final s = math.min(size.width, size.height) / 1024.0;
     final center = Offset(size.width / 2.0, size.height / 2.0);
-    Offset pt(double x, double y) => Offset(
-          center.dx + (x - 512.0) * s,
-          center.dy + (y - 512.0) * s,
-        );
+    Offset pt(double x, double y) =>
+        Offset(center.dx + (x - 512.0) * s, center.dy + (y - 512.0) * s);
 
     final bgPaint = Paint()
       ..shader = const LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         stops: [0.0, 0.55, 1.0],
-        colors: [
-          Color(0xFF2563EB),
-          Color(0xFF1D4ED8),
-          Color(0xFF1E3A8A),
-        ],
+        colors: [Color(0xFF2563EB), Color(0xFF1D4ED8), Color(0xFF1E3A8A)],
       ).createShader(rect);
     canvas.drawRRect(rrect, bgPaint);
 
     // Subtle top-left sheen matching the SVG radial glow.
     final glowPaint = Paint()
-      ..shader = RadialGradient(
-        colors: [
-          const Color(0xFF60A5FA).withValues(alpha: 0.22),
-          const Color(0xFF60A5FA).withValues(alpha: 0.0),
-        ],
-      ).createShader(Rect.fromCircle(center: pt(240.0, 200.0), radius: 580.0 * s));
+      ..shader =
+          RadialGradient(
+            colors: [
+              const Color(0xFF60A5FA).withValues(alpha: 0.22),
+              const Color(0xFF60A5FA).withValues(alpha: 0.0),
+            ],
+          ).createShader(
+            Rect.fromCircle(center: pt(240.0, 200.0), radius: 580.0 * s),
+          );
     canvas.drawRRect(rrect, glowPaint);
 
     // Inner rim highlight inset half a stroke from the tile edge.
@@ -101,33 +105,24 @@ class _GenexyncLogoPainter extends CustomPainter {
       );
     }
 
-    drawFace(
-      [
-        pt(512.00, 341.00),
-        pt(647.10, 419.00),
-        pt(512.00, 497.00),
-        pt(376.90, 419.00),
-      ],
-      const Color(0xFFFFFFFF),
-    );
-    drawFace(
-      [
-        pt(499.01, 519.50),
-        pt(363.91, 441.50),
-        pt(363.91, 597.50),
-        pt(499.01, 675.50),
-      ],
-      const Color(0xFFDBEAFE),
-    );
-    drawFace(
-      [
-        pt(524.99, 519.50),
-        pt(660.09, 441.50),
-        pt(660.09, 597.50),
-        pt(524.99, 675.50),
-      ],
-      const Color(0xFF93C5FD),
-    );
+    drawFace([
+      pt(512.00, 341.00),
+      pt(647.10, 419.00),
+      pt(512.00, 497.00),
+      pt(376.90, 419.00),
+    ], const Color(0xFFFFFFFF));
+    drawFace([
+      pt(499.01, 519.50),
+      pt(363.91, 441.50),
+      pt(363.91, 597.50),
+      pt(499.01, 675.50),
+    ], const Color(0xFFDBEAFE));
+    drawFace([
+      pt(524.99, 519.50),
+      pt(660.09, 441.50),
+      pt(660.09, 597.50),
+      pt(524.99, 675.50),
+    ], const Color(0xFF93C5FD));
 
     // G-shaped sync arc with inward crossbar.
     final arcPath = Path()
@@ -182,11 +177,7 @@ class _GenexyncLogoPainter extends CustomPainter {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           stops: [0.0, 0.5, 1.0],
-          colors: [
-            Color(0xFF6EE7B7),
-            Color(0xFF34D399),
-            Color(0xFF10B981),
-          ],
+          colors: [Color(0xFF6EE7B7), Color(0xFF34D399), Color(0xFF10B981)],
         ).createShader(nodeRect)
         ..style = PaintingStyle.fill,
     );

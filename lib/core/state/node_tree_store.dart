@@ -6,14 +6,12 @@ import 'package:collection/collection.dart';
 import 'package:genexync/core/db/app_database.dart';
 import 'package:genexync/core/models/stock_node.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/models/stock_node.dart';
 
 class NodeTreeStore {
-  NodeTreeStore({
-    required AppDatabase db,
-    required String orgId,
-  }) {
+  NodeTreeStore({required AppDatabase db, required String orgId}) {
     nodes = signal<List<StockNode>>(const []);
     terminals = signal<List<PosTerminal>>(const []);
     selectedNodeId = signal<String?>(null);

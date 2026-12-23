@@ -13,32 +13,34 @@ import 'package:genexync/app/genexync_app.dart';
 import 'package:genexync/core/db/app_database.dart';
 import 'package:genexync/ui/widgets/genexync_logo.dart';
 import 'package:material_ui/material_ui.dart';
+
 // import 'package:gx_sync/app/gx_sync_app.dart';
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/main.dart';
 
 void main() {
   // Gene - Dec, 8, 2026: update bootstrap test for GenexyncApp and GenexyncLogo
-  testWidgets('GenexyncApp boots on WorkspaceEntryScreen and persists theme toggle', (
-    WidgetTester tester,
-  ) async {
-    final db = AppDatabase.forTesting(NativeDatabase.memory());
+  testWidgets(
+    'GenexyncApp boots on WorkspaceEntryScreen and persists theme toggle',
+    (WidgetTester tester) async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
 
-    await tester.pumpWidget(GenexyncApp(database: db));
-    await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpWidget(GenexyncApp(database: db));
+      await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.text('genexync Inventory'), findsOneWidget);
-    expect(find.byType(GenexyncLogo), findsAtLeastNWidgets(1));
-    expect(find.text('Open Local Demo Workspace'), findsOneWidget);
+      expect(find.text('genexync Inventory'), findsOneWidget);
+      expect(find.byType(GenexyncLogo), findsAtLeastNWidgets(1));
+      expect(find.text('Open Local Demo Workspace'), findsOneWidget);
 
-    await tester.tap(find.byIcon(Icons.brightness_auto_outlined));
-    await tester.pump(const Duration(milliseconds: 150));
-    expect(await db.settingsDao.getThemeModeName(), 'light');
+      await tester.tap(find.byIcon(Icons.brightness_auto_outlined));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(await db.settingsDao.getThemeModeName(), 'light');
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(milliseconds: 100));
-    await db.close();
-  });
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 100));
+      await db.close();
+    },
+  );
 
   // // Gene - Dec, 6, 2026: verify Phase 2 GxSyncApp boots on WorkspaceEntryScreen with theme toggle and Local Demo CTA
   // testWidgets('GxSyncApp boots on WorkspaceEntryScreen and persists theme toggle', (

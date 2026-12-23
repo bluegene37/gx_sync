@@ -20,6 +20,7 @@ import 'package:genexync/core/state/transfer_store.dart';
 import 'package:genexync/core/sync/sync_engine.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/repositories/catalog_repository.dart';
 // import 'package:gx_sync/core/repositories/inventory_repository.dart';
@@ -40,7 +41,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 /// Online-Only blocking vs Offline Mode queueing directly in the UI.
 class DemoConnectivityMonitor implements ConnectivityMonitor {
   DemoConnectivityMonitor({bool initialOnline = true})
-      : _online = initialOnline;
+    : _online = initialOnline;
 
   bool _online;
   final _ctrl = StreamController<bool>.broadcast();
@@ -72,6 +73,7 @@ class DemoConnectivityMonitor implements ConnectivityMonitor {
 
 /// Active org session holding all live repositories, sync engine, and Signals stores.
 class ActiveWorkspace {
+  // Gene - Dec, 23, 2026: store connectivity monitor for cloud and demo offline gating
   ActiveWorkspace({
     required this.org,
     required this.isDemoMode,
@@ -89,6 +91,7 @@ class ActiveWorkspace {
     required this.settingsStore,
     // Gene - Dec, 20, 2026: expose PosCartStore on ActiveWorkspace
     required this.posCartStore,
+    this.connectivity,
     this.demoConnectivity,
   });
 
@@ -107,15 +110,31 @@ class ActiveWorkspace {
   final TransferStore transferStore;
   final SettingsStore settingsStore;
   final PosCartStore posCartStore;
+  final ConnectivityMonitor? connectivity;
   final DemoConnectivityMonitor? demoConnectivity;
 
   bool get canManageInventory => org.role != 'cashier';
+  // Gene - Dec, 23, 2026: match Postgres role permissions per admin action
+  bool get canManageCatalog =>
+      const {'owner', 'admin', 'warehouse_manager'}.contains(org.role);
+  bool get canManagePosTerminals => const {
+    'owner',
+    'admin',
+    'warehouse_manager',
+    'location_manager',
+  }.contains(org.role);
+  bool get canManageRoles => const {'owner', 'admin'}.contains(org.role);
 
   /// Runs a master-data admin write and immediately pulls updated rows into Drift.
   Future<T> runAdminAction<T>(
     Future<T> Function(WorkspaceAdminService admin) action,
   ) async {
-    // Gene - Dec, 20, 2026: block admin mutations while demo connectivity simulates offline
+    // Gene - Dec, 23, 2026: block admin mutations offline in both cloud and demo modes
+    if (connectivity != null && !(await connectivity!.isOnline())) {
+      throw const OfflineModeDisabledException(
+        'Internet connection is required for master-data updates.',
+      );
+    }
     if (demoConnectivity != null && !demoConnectivity!.currentOnline) {
       throw const OfflineModeDisabledException(
         'Internet connection is required for master-data updates.',
@@ -172,13 +191,13 @@ class WorkspaceSessionStore {
     this.deviceId,
     this._supabaseClientProvider,
   }) {
-  // WorkspaceSessionStore({
-  //   required this._db,
-  //   required this.isSupabaseConfigured,
-  //   // Gene - Dec, 8, 2026: use genexync default local device id
-  //   this.deviceId = 'genexync-device-local',
-  //   this._supabaseClientProvider,
-  // }) {
+    // WorkspaceSessionStore({
+    //   required this._db,
+    //   required this.isSupabaseConfigured,
+    //   // Gene - Dec, 8, 2026: use genexync default local device id
+    //   this.deviceId = 'genexync-device-local',
+    //   this._supabaseClientProvider,
+    // }) {
     activeWorkspace = signal<ActiveWorkspace?>(null);
     availableOrgs = signal<List<OrgSummary>>(const []);
     isAuthenticated = signal<bool>(false);
@@ -198,12 +217,19 @@ class WorkspaceSessionStore {
   late final Signal<String?> userEmail;
   late final Signal<bool> isLoading;
   late final Signal<String?> errorMessage;
+  // Gene - Dec, 23, 2026: track Supabase auth listener to clear expired/signed-out cloud sessions
+  StreamSubscription<AuthState>? _authStateSub;
 
   SupabaseClient get _client =>
       _supabaseClientProvider?.call() ?? Supabase.instance.client;
 
   Future<void> restoreSupabaseSessionIfPresent() async {
     if (!isSupabaseConfigured) return;
+    _authStateSub ??= _client.auth.onAuthStateChange.listen((authState) {
+      if (authState.event == AuthChangeEvent.signedOut) {
+        unawaited(_handleRemoteSignOut());
+      }
+    });
     final user = _client.auth.currentUser;
     if (user == null) return;
 
@@ -234,8 +260,7 @@ class WorkspaceSessionStore {
     required String password,
   }) async {
     if (!isSupabaseConfigured) {
-      errorMessage.value =
-          'Supabase is not configured. Pass --dart-define SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY, or use Local Demo Mode.';
+      errorMessage.value = 'Supabase is not configured. Pass --dart-define SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY, or use Local Demo Mode.';
       return;
     }
 
@@ -263,8 +288,7 @@ class WorkspaceSessionStore {
     required String password,
   }) async {
     if (!isSupabaseConfigured) {
-      errorMessage.value =
-          'Supabase is not configured. Pass --dart-define SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY.';
+      errorMessage.value = 'Supabase is not configured. Pass --dart-define SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY.';
       return;
     }
 
@@ -276,8 +300,7 @@ class WorkspaceSessionStore {
         password: password,
       );
       if (res.session == null) {
-        errorMessage.value =
-            'Account created! Check your inbox to verify your email, then sign in.';
+        errorMessage.value = 'Account created! Check your inbox to verify your email, then sign in.';
       } else {
         batch(() {
           isAuthenticated.value = true;
@@ -458,6 +481,9 @@ class WorkspaceSessionStore {
       nodeTreeStore: nodeTreeStore,
       catalogStore: catalogStore,
       inventoryRepository: inventoryRepo,
+      // Gene - Dec, 23, 2026: pass member role and scope so POS dropdown respects subtree
+      scopedNodeId: org.scopedNodeId,
+      orgRole: org.role,
     );
 
     await engine.start();
@@ -467,7 +493,7 @@ class WorkspaceSessionStore {
     final nodes = await _db.catalogDao.getNodes(org.id);
     final firstWarehouse =
         nodes.where((n) => !n.isSystem && n.parentId == null).firstOrNull ??
-            nodes.where((n) => !n.isSystem).firstOrNull;
+        nodes.where((n) => !n.isSystem).firstOrNull;
     if (firstWarehouse != null) {
       nodeTreeStore.selectNode(firstWarehouse.id);
     }
@@ -488,8 +514,24 @@ class WorkspaceSessionStore {
       transferStore: transferStore,
       settingsStore: settingsStore,
       posCartStore: posCartStore,
+      connectivity: connectivity,
       demoConnectivity: demoConnectivity,
     );
+  }
+
+  // Gene - Dec, 23, 2026: clear local cloud state if Supabase revokes or signs out the session
+  Future<void> _handleRemoteSignOut() async {
+    final wasCloud = activeWorkspace.value?.isDemoMode == false;
+    if (!wasCloud && !isAuthenticated.value) return;
+    if (wasCloud) {
+      await _disposeActiveWorkspace();
+      await _db.settingsDao.clearCachedOrg();
+    }
+    batch(() {
+      isAuthenticated.value = false;
+      userEmail.value = null;
+      availableOrgs.value = const [];
+    });
   }
 
   Future<void> signOut() async {
@@ -517,5 +559,10 @@ class WorkspaceSessionStore {
     }
   }
 
-  Future<void> dispose() => _disposeActiveWorkspace();
+  Future<void> dispose() async {
+    await _authStateSub?.cancel();
+    _authStateSub = null;
+    await _disposeActiveWorkspace();
+  }
+  // Future<void> dispose() => _disposeActiveWorkspace();
 }

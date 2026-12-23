@@ -19,8 +19,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 // Gene - Dec, 8, 2026: rename env config and app root to genexync
 class GenexyncEnv {
   static const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
-  static const _publishableKey =
-      String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
+  static const _publishableKey = String.fromEnvironment(
+    'SUPABASE_PUBLISHABLE_KEY',
+  );
   static const _anonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
 
   static String get supabasePublishableKey =>
@@ -80,11 +81,7 @@ Future<void> initializeGenexyncBackend() async {
 
 // Gene - Dec, 6, 2026: wire WorkspaceSessionStore so GxSyncApp routes cleanly between Auth/Demo entry and the Phase 2 Neumorphic management shell
 class GenexyncApp extends StatefulWidget {
-  const GenexyncApp({
-    super.key,
-    this.database,
-    this.sessionStore,
-  });
+  const GenexyncApp({super.key, this.database, this.sessionStore});
 
   final AppDatabase? database;
   final WorkspaceSessionStore? sessionStore;
@@ -107,7 +104,8 @@ class _GenexyncAppState extends State<GenexyncApp> {
     _db = widget.database ?? AppDatabase();
     _settingsStore = SettingsStore(db: _db);
     _ownsSession = widget.sessionStore == null;
-    _sessionStore = widget.sessionStore ??
+    _sessionStore =
+        widget.sessionStore ??
         WorkspaceSessionStore(
           db: _db,
           isSupabaseConfigured: GenexyncEnv.isSupabaseConfigured,

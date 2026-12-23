@@ -6,6 +6,7 @@ import 'package:genexync/core/sync/sync_engine.dart';
 // Gene - Dec, 6, 2026: expose persisted ThemeMode signal alongside Offline Mode
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/sync/sync_engine.dart';
 
@@ -22,11 +23,7 @@ class PendingSyncEventsException implements Exception {
 /// Manages per-device settings backed by Drift and exposed as Signals.
 class SettingsStore {
   // Gene - Dec, 6, 2026: subscribe to themeMode alongside offlineModeEnabled
-  SettingsStore({
-    required this._db,
-    this._orgId,
-    this._syncEngine,
-  }) {
+  SettingsStore({required this._db, this._orgId, this._syncEngine}) {
     offlineModeEnabled = signal<bool>(false);
     isUpdatingOfflineMode = signal<bool>(false);
     lastSettingsError = signal<String?>(null);
@@ -92,10 +89,10 @@ class SettingsStore {
   StreamSubscription<String>? _currencySub;
 
   static ThemeMode _parseThemeMode(String name) => switch (name) {
-        'light' => ThemeMode.light,
-        'dark' => ThemeMode.dark,
-        _ => ThemeMode.system,
-      };
+    'light' => ThemeMode.light,
+    'dark' => ThemeMode.dark,
+    _ => ThemeMode.system,
+  };
 
   Future<void> setThemeMode(ThemeMode mode) async {
     await _db.settingsDao.setThemeModeName(mode.name);

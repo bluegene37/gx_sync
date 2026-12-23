@@ -5,6 +5,7 @@ import 'package:genexync/core/models/pos_sale.dart';
 import 'package:genexync/core/models/product_catalog.dart';
 import 'package:genexync/core/models/stock_ledger_entry.dart';
 import 'package:genexync/core/models/stock_node.dart';
+
 // import 'package:gx_sync/core/models/product_catalog.dart';
 // import 'package:gx_sync/core/models/stock_node.dart';
 
@@ -25,20 +26,20 @@ class OrgSummary {
   final String? scopedNodeId;
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'slug': slug,
-        'role': role,
-        if (scopedNodeId != null) 'scoped_node_id': scopedNodeId,
-      };
+    'id': id,
+    'name': name,
+    'slug': slug,
+    'role': role,
+    if (scopedNodeId != null) 'scoped_node_id': scopedNodeId,
+  };
 
   factory OrgSummary.fromJson(Map<String, dynamic> json) => OrgSummary(
-        id: json['id'] as String,
-        name: json['name'] as String,
-        slug: json['slug'] as String,
-        role: json['role'] as String? ?? 'cashier',
-        scopedNodeId: json['scoped_node_id'] as String?,
-      );
+    id: json['id'] as String,
+    name: json['name'] as String,
+    slug: json['slug'] as String,
+    role: json['role'] as String? ?? 'cashier',
+    scopedNodeId: json['scoped_node_id'] as String?,
+  );
 }
 // class OrgSummary {
 //   const OrgSummary({

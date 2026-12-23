@@ -5,6 +5,7 @@ import 'package:genexync/core/db/app_database.dart';
 import 'package:genexync/core/models/inventory_balance.dart';
 import 'package:genexync/core/state/node_tree_store.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/models/inventory_balance.dart';
 // import 'package:gx_sync/core/state/node_tree_store.dart';
@@ -57,16 +58,19 @@ class InventoryStore {
 
     openDiscrepancyCount = computed(() => openDiscrepancies.value.length);
 
-    _balancesSub =
-        db.inventoryDao.watchAllEffectiveBalances(orgId).listen((list) {
+    _balancesSub = db.inventoryDao.watchAllEffectiveBalances(orgId).listen((
+      list,
+    ) {
       allBalances.value = list;
     });
-    _discrepanciesSub =
-        db.inventoryDao.watchOpenDiscrepancies(orgId).listen((list) {
+    _discrepanciesSub = db.inventoryDao.watchOpenDiscrepancies(orgId).listen((
+      list,
+    ) {
       openDiscrepancies.value = list;
     });
-    _allDiscrepanciesSub =
-        db.inventoryDao.watchAllDiscrepancies(orgId).listen((list) {
+    _allDiscrepanciesSub = db.inventoryDao.watchAllDiscrepancies(orgId).listen((
+      list,
+    ) {
       allDiscrepancies.value = list;
     });
   }

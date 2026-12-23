@@ -195,44 +195,50 @@ void main() {
     expect(acks[2].errorMessage, contains('INVALID_NODE'));
   });
 
-  test('Demo re-entry resets cursor so fresh backend changes pull cleanly (#6)', () async {
-    final db = AppDatabase.forTesting(NativeDatabase.memory());
-    addTearDown(db.close);
-    final session = WorkspaceSessionStore(db: db, isSupabaseConfigured: false);
-    addTearDown(session.dispose);
-
-    await session.enterDemoWorkspace();
-    final ws1 = session.activeWorkspace.value!;
-    // Push cursor far ahead via several receipts
-    for (var i = 0; i < 6; i++) {
-      await ws1.inventoryRepository.receiveStock(
-        orgId: ws1.org.id,
-        targetNodeId: LocalDemoBackend.whMainId,
-        deviceId: ws1.deviceId,
-        lines: const [
-          MovementLineInput(
-            productId: LocalDemoBackend.prodWaterId,
-            inputQty: 10,
-          ),
-        ],
+  test(
+    'Demo re-entry resets cursor so fresh backend changes pull cleanly (#6)',
+    () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final session = WorkspaceSessionStore(
+        db: db,
+        isSupabaseConfigured: false,
       );
-    }
-    final cursorBefore = await db.syncOutboxDao.getCursor(ws1.org.id, 'all');
-    expect(cursorBefore, greaterThan(40));
+      addTearDown(session.dispose);
 
-    await session.signOut();
-    await session.enterDemoWorkspace();
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+      await session.enterDemoWorkspace();
+      final ws1 = session.activeWorkspace.value!;
+      // Push cursor far ahead via several receipts
+      for (var i = 0; i < 6; i++) {
+        await ws1.inventoryRepository.receiveStock(
+          orgId: ws1.org.id,
+          targetNodeId: LocalDemoBackend.whMainId,
+          deviceId: ws1.deviceId,
+          lines: const [
+            MovementLineInput(
+              productId: LocalDemoBackend.prodWaterId,
+              inputQty: 10,
+            ),
+          ],
+        );
+      }
+      final cursorBefore = await db.syncOutboxDao.getCursor(ws1.org.id, 'all');
+      expect(cursorBefore, greaterThan(40));
 
-    final ws2 = session.activeWorkspace.value!;
-    expect(ws2.nodeTreeStore.physicalNodes.value, hasLength(7));
-    final whBal = await db.inventoryDao.getEffectiveBalance(
-      ws2.org.id,
-      LocalDemoBackend.whMainId,
-      LocalDemoBackend.prodWaterId,
-    );
-    expect(whBal.effectiveOnHandBase, 480);
-  });
+      await session.signOut();
+      await session.enterDemoWorkspace();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      final ws2 = session.activeWorkspace.value!;
+      expect(ws2.nodeTreeStore.physicalNodes.value, hasLength(7));
+      final whBal = await db.inventoryDao.getEffectiveBalance(
+        ws2.org.id,
+        LocalDemoBackend.whMainId,
+        LocalDemoBackend.prodWaterId,
+      );
+      expect(whBal.effectiveOnHandBase, 480);
+    },
+  );
 
   test('rejected offline dispatch removes ghost transfer and offline receive marks status (#7)', () async {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
@@ -266,8 +272,9 @@ void main() {
       ],
     );
     expect(
-      (await db.transferDao.watchTransfers(ws.org.id).first)
-          .any((t) => t.id == ghost.id),
+      (await db.transferDao.watchTransfers(ws.org.id).first).any(
+        (t) => t.id == ghost.id,
+      ),
       isTrue,
     );
 
@@ -345,64 +352,67 @@ void main() {
     expect(await db.syncOutboxDao.countPending(orgId: 'org-1'), 0);
   });
 
-  test('SyncEngine holds acks across multi-page pull until final page (#13)', () async {
-    final db = AppDatabase.forTesting(NativeDatabase.memory());
-    addTearDown(db.close);
-    await db.settingsDao.setOfflineModeEnabled(true);
-    await db.syncOutboxDao.applyPullPage(
-      'org-1',
-      'all',
-      const SyncPullResponse(
-        nextCursor: 1,
-        hasMore: false,
-        stockBalances: [
-          ServerStockBalance(
-            orgId: 'org-1',
-            nodeId: 'wh-1',
-            productId: 'p-1',
-            onHandBase: 50,
-            syncSeq: 1,
-          ),
-        ],
-      ),
-    );
+  test(
+    'SyncEngine holds acks across multi-page pull until final page (#13)',
+    () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      await db.settingsDao.setOfflineModeEnabled(true);
+      await db.syncOutboxDao.applyPullPage(
+        'org-1',
+        'all',
+        const SyncPullResponse(
+          nextCursor: 1,
+          hasMore: false,
+          stockBalances: [
+            ServerStockBalance(
+              orgId: 'org-1',
+              nodeId: 'wh-1',
+              productId: 'p-1',
+              onHandBase: 50,
+              syncSeq: 1,
+            ),
+          ],
+        ),
+      );
 
-    final connectivity = _TestConnectivity(initialOnline: true);
-    addTearDown(connectivity.dispose);
-    final remote = _MultiPageRemote();
-    final repo = InventoryRepository(db);
-    await repo.adjustStock(
-      orgId: 'org-1',
-      targetNodeId: 'wh-1',
-      productId: 'p-1',
-      deltaBase: 5,
-      deviceId: 'dev-1',
-    );
+      final connectivity = _TestConnectivity(initialOnline: true);
+      addTearDown(connectivity.dispose);
+      final remote = _MultiPageRemote();
+      final repo = InventoryRepository(db);
+      await repo.adjustStock(
+        orgId: 'org-1',
+        targetNodeId: 'wh-1',
+        productId: 'p-1',
+        deltaBase: 5,
+        deviceId: 'dev-1',
+      );
 
-    final seen = <int>[];
-    final sub = db.inventoryDao
-        .watchEffectiveBalances('org-1', 'wh-1')
-        .listen((rows) {
-      if (rows.isNotEmpty) seen.add(rows.first.effectiveOnHandBase);
-    });
+      final seen = <int>[];
+      final sub = db.inventoryDao
+          .watchEffectiveBalances('org-1', 'wh-1')
+          .listen((rows) {
+            if (rows.isNotEmpty) seen.add(rows.first.effectiveOnHandBase);
+          });
 
-    final engine = SyncEngine(
-      db: db,
-      remote: remote,
-      connectivity: connectivity,
-      orgId: 'org-1',
-      deviceId: 'dev-1',
-      periodicInterval: const Duration(hours: 1),
-    );
-    addTearDown(engine.dispose);
+      final engine = SyncEngine(
+        db: db,
+        remote: remote,
+        connectivity: connectivity,
+        orgId: 'org-1',
+        deviceId: 'dev-1',
+        periodicInterval: const Duration(hours: 1),
+      );
+      addTearDown(engine.dispose);
 
-    final res = await engine.syncNow();
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    await sub.cancel();
+      final res = await engine.syncNow();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await sub.cancel();
 
-    expect(res.pulledPages, 2);
-    expect(seen.every((v) => v == 55), isTrue);
-  });
+      expect(res.pulledPages, 2);
+      expect(seen.every((v) => v == 55), isTrue);
+    },
+  );
 
   test('persists unique deviceId, cached org, adjustment note, and subtree pending rollup (#5, #10, #11, #12)', () async {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
@@ -481,15 +491,14 @@ class _MultiPageRemote implements SyncRemoteService {
     required String orgId,
     required String deviceId,
     required List<Map<String, dynamic>> events,
-  }) async =>
-      [
-        for (final e in events)
-          SyncEventAck(
-            idempotencyKey: e['idempotency_key'] as String,
-            status: SyncAckStatus.applied,
-            serverSyncSeq: 3,
-          ),
-      ];
+  }) async => [
+    for (final e in events)
+      SyncEventAck(
+        idempotencyKey: e['idempotency_key'] as String,
+        status: SyncAckStatus.applied,
+        serverSyncSeq: 3,
+      ),
+  ];
 
   @override
   Future<SyncPullResponse> pullChanges({

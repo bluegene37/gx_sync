@@ -12,6 +12,7 @@ import 'package:genexync/ui/widgets/genexync_logo.dart';
 import 'package:genexync/ui/widgets/neumorphic_surface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+
 // import 'package:gx_sync/core/state/workspace_session_store.dart';
 // import 'package:gx_sync/ui/features/catalog/catalog_setup_screen.dart';
 // import 'package:gx_sync/ui/features/overview/overview_screen.dart';
@@ -85,16 +86,16 @@ class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
   ];
 
   Widget _buildBody() => switch (_index) {
-        0 => OverviewScreen(workspace: widget.workspace),
-        1 => PosTerminalScreen(workspace: widget.workspace),
-        2 => ReceiveAdjustScreen(workspace: widget.workspace),
-        3 => TransfersScreen(workspace: widget.workspace),
-        4 => CatalogSetupScreen(workspace: widget.workspace),
-        _ => SettingsSyncScreen(
-            workspace: widget.workspace,
-            sessionStore: widget.sessionStore,
-          ),
-      };
+    0 => OverviewScreen(workspace: widget.workspace),
+    1 => PosTerminalScreen(workspace: widget.workspace),
+    2 => ReceiveAdjustScreen(workspace: widget.workspace),
+    3 => TransfersScreen(workspace: widget.workspace),
+    4 => CatalogSetupScreen(workspace: widget.workspace),
+    _ => SettingsSyncScreen(
+      workspace: widget.workspace,
+      sessionStore: widget.sessionStore,
+    ),
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -116,44 +117,51 @@ class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
             final online = ws.syncStatusStore.isOnline.value;
             final pending = ws.syncStatusStore.pendingCount.value;
             final offlineMode = ws.settingsStore.offlineModeEnabled.value;
-            // Gene - Dec, 6, 2026: keep sidebar status pill compact with Flexible so narrow sidebars never overflow
+            // Gene - Dec, 23, 2026: mark sync status as live region and use full 48dp sync button target
             return Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Flexible(
-                  // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
-                  child: GenexyncStatusBadge(
-                    label: offlineMode
-                        ? (pending > 0 ? 'Offline ($pending)' : 'Offline ON')
-                        : (online ? 'Online-Only' : 'No Network'),
-                    color: !online
-                        ? statusColors.critical
-                        : (offlineMode
-                            ? statusColors.warning
-                            : statusColors.synced),
+                  child: Semantics(
+                    container: true,
+                    liveRegion: true,
+                    child: GenexyncStatusBadge(
+                      label: offlineMode
+                          ? (pending > 0 ? 'Offline ($pending)' : 'Offline ON')
+                          : (online ? 'Online-Only' : 'No Network'),
+                      color: !online
+                          ? statusColors.critical
+                          : (offlineMode
+                                ? statusColors.warning
+                                : statusColors.synced),
+                    ),
                   ),
-                  // child: GxStatusBadge(
-                  //   label: offlineMode
-                  //       ? (pending > 0 ? 'Offline ($pending)' : 'Offline ON')
-                  //       : (online ? 'Online-Only' : 'No Network'),
-                  //   color: !online
-                  //       ? statusColors.critical
-                  //       : (offlineMode
-                  //           ? statusColors.warning
-                  //           : statusColors.synced),
-                  // ),
                 ),
                 const SizedBox(width: 4),
                 IconButton(
                   tooltip: 'Sync now',
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.all(6),
-                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                  icon: const Icon(Icons.sync_rounded, size: 18),
+                  icon: const Icon(Icons.sync_rounded, size: 20),
                   onPressed: ws.syncStatusStore.syncNow,
                 ),
               ],
             );
+            // return Row(
+            //   mainAxisSize: MainAxisSize.min,
+            //   children: [
+            //     Flexible(
+            //       child: GenexyncStatusBadge(...),
+            //     ),
+            //     const SizedBox(width: 4),
+            //     IconButton(
+            //       tooltip: 'Sync now',
+            //       visualDensity: VisualDensity.compact,
+            //       padding: const EdgeInsets.all(6),
+            //       constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            //       icon: const Icon(Icons.sync_rounded, size: 18),
+            //       onPressed: ws.syncStatusStore.syncNow,
+            //     ),
+            //   ],
+            // );
             // return Row(
             //   mainAxisSize: MainAxisSize.min,
             //   children: [
@@ -180,144 +188,143 @@ class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
           return Scaffold(
             body: Row(
               children: [
-                SizedBox(
-                  width: 240,
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: NeumorphicSurface(
+                // Gene - Dec, 23, 2026: group sidebar and main workspace for predictable keyboard traversal
+                FocusTraversalGroup(
+                  child: SizedBox(
+                    width: 248,
+                    child: Padding(
                       padding: const EdgeInsets.all(14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          // Gene - Dec, 8, 2026: pair genexync logo with org and mode header in wide sidebar
-                          Row(
-                            children: [
-                              const GenexyncLogo(size: 32),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      ws.org.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.titleMedium,
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      ws.isDemoMode
-                                          ? 'genexync · Local Demo (${ws.org.role})'
-                                          : 'genexync · Cloud (${ws.org.role})',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style:
-                                          theme.textTheme.labelSmall?.copyWith(
-                                        color: scheme.onSurfaceVariant,
+                      child: NeumorphicSurface(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            // Gene - Dec, 8, 2026: pair genexync logo with org and mode header in wide sidebar
+                            Row(
+                              children: [
+                                const GenexyncLogo(size: 32),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        ws.org.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.titleMedium,
                                       ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                          // Text(
-                          //   ws.org.name,
-                          //   maxLines: 1,
-                          //   overflow: TextOverflow.ellipsis,
-                          //   style: theme.textTheme.titleMedium,
-                          // ),
-                          // const SizedBox(height: 4),
-                          // Text(
-                          //   ws.isDemoMode ? 'Local Demo Mode' : 'Supabase Cloud',
-                          //   style: theme.textTheme.labelSmall?.copyWith(
-                          //     color: scheme.onSurfaceVariant,
-                          //   ),
-                          // ),
-                          const Divider(height: 24),
-                          Expanded(
-                            child: SignalBuilder(
-                              builder: (context) {
-                                final inTransit =
-                                    ws.transferStore.inTransitCount.value;
-                                final pending =
-                                    ws.syncStatusStore.pendingCount.value;
-                                return ListView.builder(
-                                  itemCount: _items.length,
-                                  itemBuilder: (context, i) {
-                                    final item = _items[i];
-                                    final selected = i == _index;
-                                    final badgeCount = i == 3
-                                        ? inTransit
-                                        : (i == 5 ? pending : 0);
-
-                                    return Padding(
-                                      padding: const EdgeInsets.only(bottom: 8),
-                                      child: NeumorphicSurface(
-                                        recessed: selected,
-                                        borderRadius: AppTheme.controlRadius,
-                                        borderColor:
-                                            selected ? scheme.primary : null,
-                                        padding: EdgeInsets.zero,
-                                        child: ListTile(
-                                          dense: true,
-                                          leading: Icon(
-                                            selected
-                                                ? item.selectedIcon
-                                                : item.icon,
-                                            size: 19,
-                                            color: selected
-                                                ? scheme.primary
-                                                : scheme.onSurfaceVariant,
-                                          ),
-                                          title: Text(
-                                            item.label,
-                                            style: theme.textTheme.bodyMedium
-                                                ?.copyWith(
-                                              fontWeight: selected
-                                                  ? FontWeight.w700
-                                                  : FontWeight.w500,
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        ws.isDemoMode
+                                            ? 'genexync · Local Demo (${ws.org.role})'
+                                            : 'genexync · Cloud (${ws.org.role})',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                              color: scheme.onSurfaceVariant,
                                             ),
-                                          ),
-                                          // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
-                                          trailing: badgeCount > 0
-                                              ? GenexyncStatusBadge(
-                                                  label: '$badgeCount',
-                                                  color: statusColors.warning,
-                                                )
-                                              : null,
-                                          // trailing: badgeCount > 0
-                                          //     ? GxStatusBadge(
-                                          //         label: '$badgeCount',
-                                          //         color: statusColors.warning,
-                                          //       )
-                                          //     : null,
-                                          onTap: () =>
-                                              setState(() => _index = i),
-                                        ),
                                       ),
-                                    );
-                                  },
-                                );
-                              },
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
-                          ),
-                          const Divider(height: 16),
-                          statusPill,
-                        ],
+                            const Divider(height: 24),
+                            Expanded(
+                              child: SignalBuilder(
+                                builder: (context) {
+                                  final inTransit =
+                                      ws.transferStore.inTransitCount.value;
+                                  final pending =
+                                      ws.syncStatusStore.pendingCount.value;
+                                  return ListView.builder(
+                                    itemCount: _items.length,
+                                    itemBuilder: (context, i) {
+                                      final item = _items[i];
+                                      final selected = i == _index;
+                                      final badgeCount = i == 3
+                                          ? inTransit
+                                          : (i == 5 ? pending : 0);
+
+                                      return Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 8,
+                                        ),
+                                        child: NeumorphicSurface(
+                                          recessed: selected,
+                                          borderRadius: AppTheme.controlRadius,
+                                          borderColor: selected
+                                              ? scheme.primary
+                                              : null,
+                                          padding: EdgeInsets.zero,
+                                          child: ListTile(
+                                            dense: true,
+                                            // Gene - Dec, 23, 2026: expose selected state and descriptive badge label
+                                            selected: selected,
+                                            selectedColor: scheme.primary,
+                                            leading: Icon(
+                                              selected
+                                                  ? item.selectedIcon
+                                                  : item.icon,
+                                              size: 19,
+                                              color: selected
+                                                  ? scheme.primary
+                                                  : scheme.onSurfaceVariant,
+                                            ),
+                                            title: Text(
+                                              item.label,
+                                              style: theme.textTheme.bodyMedium
+                                                  ?.copyWith(
+                                                    fontWeight: selected
+                                                        ? FontWeight.w700
+                                                        : FontWeight.w500,
+                                                  ),
+                                            ),
+                                            trailing: badgeCount > 0
+                                                ? Semantics(
+                                                    label: i == 3
+                                                        ? '$badgeCount in-transit transfers'
+                                                        : '$badgeCount pending sync events',
+                                                    excludeSemantics: true,
+                                                    child: GenexyncStatusBadge(
+                                                      label: '$badgeCount',
+                                                      color:
+                                                          statusColors.warning,
+                                                    ),
+                                                  )
+                                                : null,
+                                            onTap: () =>
+                                                setState(() => _index = i),
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  );
+                                },
+                              ),
+                            ),
+                            const Divider(height: 16),
+                            statusPill,
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
                 Expanded(
-                  child: Column(
-                    children: [
-                      AppBar(
-                        title: Text(_items[_index].label),
-                        automaticallyImplyLeading: false,
-                      ),
-                      Expanded(child: _buildBody()),
-                    ],
+                  child: FocusTraversalGroup(
+                    child: Column(
+                      children: [
+                        AppBar(
+                          title: Text(_items[_index].label),
+                          automaticallyImplyLeading: false,
+                        ),
+                        Expanded(child: _buildBody()),
+                      ],
+                    ),
                   ),
                 ),
               ],

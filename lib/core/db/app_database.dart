@@ -49,18 +49,12 @@ part 'app_database.g.dart';
     // Gene - Dec, 6, 2026: store per-device offline mode flag locally in Drift
     AppSettingsTable,
   ],
-  daos: [
-    CatalogDao,
-    InventoryDao,
-    TransferDao,
-    SyncOutboxDao,
-    SettingsDao,
-  ],
+  daos: [CatalogDao, InventoryDao, TransferDao, SyncOutboxDao, SettingsDao],
 )
 class AppDatabase extends _$AppDatabase {
   // Gene - Dec, 8, 2026: rename default Drift DB name and opener to genexync
   AppDatabase({String name = 'genexync'})
-      : super(openGenexyncConnection(name: name));
+    : super(openGenexyncConnection(name: name));
   // AppDatabase({String name = 'gx_sync'})
   //     : super(openGxSyncConnection(name: name));
 
@@ -77,51 +71,51 @@ class AppDatabase extends _$AppDatabase {
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
-        onCreate: (m) async {
-          await m.createAll();
-          await customStatement(
-            'CREATE INDEX IF NOT EXISTS idx_barcodes_org_code '
-            'ON product_barcodes (org_id, barcode)',
-          );
-          await customStatement(
-            'CREATE INDEX IF NOT EXISTS idx_pending_deltas_lookup '
-            'ON local_pending_deltas (org_id, node_id, product_id)',
-          );
-          await customStatement(
-            'CREATE INDEX IF NOT EXISTS idx_pending_deltas_idem '
-            'ON local_pending_deltas (idempotency_key)',
-          );
-          await customStatement(
-            'CREATE INDEX IF NOT EXISTS idx_outbox_queue '
-            'ON sync_outbox (org_id, status, created_at)',
-          );
-          // Gene - Dec, 20, 2026: prevent duplicate transfer line rows per product
-          await customStatement(
-            'CREATE UNIQUE INDEX IF NOT EXISTS idx_transfer_lines_trf_prod '
-            'ON stock_transfer_lines (transfer_id, product_id)',
-          );
-        },
-        onUpgrade: (m, from, to) async {
-          if (from < 2) {
-            await m.createTable(appSettingsTable);
-          }
-          if (from < 3) {
-            await m.addColumn(
-              stockTransfersTable,
-              stockTransfersTable.pendingOutboxKey,
-            );
-            await customStatement(
-              'DELETE FROM stock_transfer_lines '
-              'WHERE rowid NOT IN ('
-              '  SELECT MAX(rowid) FROM stock_transfer_lines '
-              '  GROUP BY transfer_id, product_id'
-              ')',
-            );
-            await customStatement(
-              'CREATE UNIQUE INDEX IF NOT EXISTS idx_transfer_lines_trf_prod '
-              'ON stock_transfer_lines (transfer_id, product_id)',
-            );
-          }
-        },
+    onCreate: (m) async {
+      await m.createAll();
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_barcodes_org_code '
+        'ON product_barcodes (org_id, barcode)',
       );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_pending_deltas_lookup '
+        'ON local_pending_deltas (org_id, node_id, product_id)',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_pending_deltas_idem '
+        'ON local_pending_deltas (idempotency_key)',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_outbox_queue '
+        'ON sync_outbox (org_id, status, created_at)',
+      );
+      // Gene - Dec, 20, 2026: prevent duplicate transfer line rows per product
+      await customStatement(
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_transfer_lines_trf_prod '
+        'ON stock_transfer_lines (transfer_id, product_id)',
+      );
+    },
+    onUpgrade: (m, from, to) async {
+      if (from < 2) {
+        await m.createTable(appSettingsTable);
+      }
+      if (from < 3) {
+        await m.addColumn(
+          stockTransfersTable,
+          stockTransfersTable.pendingOutboxKey,
+        );
+        await customStatement(
+          'DELETE FROM stock_transfer_lines '
+          'WHERE rowid NOT IN ('
+          '  SELECT MAX(rowid) FROM stock_transfer_lines '
+          '  GROUP BY transfer_id, product_id'
+          ')',
+        );
+        await customStatement(
+          'CREATE UNIQUE INDEX IF NOT EXISTS idx_transfer_lines_trf_prod '
+          'ON stock_transfer_lines (transfer_id, product_id)',
+        );
+      }
+    },
+  );
 }

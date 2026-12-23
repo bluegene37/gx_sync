@@ -6,6 +6,7 @@ import 'package:genexync/core/db/app_database.dart';
 import 'package:genexync/core/models/sync_event.dart';
 import 'package:genexync/core/services/connectivity_service.dart';
 import 'package:genexync/core/services/supabase_sync_service.dart';
+
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/models/sync_event.dart';
 // import 'package:gx_sync/core/services/connectivity_service.dart';
@@ -310,7 +311,9 @@ class SyncEngine {
       return const SyncCycleResult(skippedOffline: true);
     }
 
-    _emit(_snapshot.copyWith(isOnline: true, isSyncing: true, clearError: true));
+    _emit(
+      _snapshot.copyWith(isOnline: true, isSyncing: true, clearError: true),
+    );
 
     var appliedCount = 0;
     var duplicateCount = 0;
@@ -321,9 +324,11 @@ class SyncEngine {
 
     try {
       // Gene - Dec, 6, 2026: skip background outbox push when Offline Mode is off unless force-flushing
-      final offlineEnabled = await (_isOfflineModeEnabled?.call() ??
-          _db.settingsDao.getOfflineModeEnabled());
-      final shouldPushOutbox = pushOutbox && (offlineEnabled || forceFlushOutbox);
+      final offlineEnabled =
+          await (_isOfflineModeEnabled?.call() ??
+              _db.settingsDao.getOfflineModeEnabled());
+      final shouldPushOutbox =
+          pushOutbox && (offlineEnabled || forceFlushOutbox);
 
       final seenKeys = <String>{};
       // 1. Push due outbox batches
@@ -334,8 +339,9 @@ class SyncEngine {
           limit: batchSize,
           now: now,
         );
-        final batchRows =
-            dueRows.where((r) => seenKeys.add(r.idempotencyKey)).toList();
+        final batchRows = dueRows
+            .where((r) => seenKeys.add(r.idempotencyKey))
+            .toList();
         if (batchRows.isEmpty) break;
 
         final payloadEvents = [
@@ -419,27 +425,27 @@ class SyncEngine {
         cursor = page.nextCursor;
         hasMore = page.hasMore;
       }
-    // var appliedCount = 0;
-    // var duplicateCount = 0;
-    // var rejectedCount = 0;
-    // var pulledPages = 0;
-    // List<SyncEventAck> pendingAcksToCommit = const [];
-    //
-    // try {
-    //   final offlineEnabled = await (_isOfflineModeEnabled?.call() ??
-    //       _db.settingsDao.getOfflineModeEnabled());
-    //   final shouldPushOutbox = pushOutbox && (offlineEnabled || forceFlushOutbox);
-    //
-    //   while (shouldPushOutbox) {
-    //     final now = _clock();
-    //     final dueRows = await _db.syncOutboxDao.fetchPendingBatch(
-    //       _orgId,
-    //       limit: batchSize,
-    //       now: now,
-    //     );
-    //     if (dueRows.isEmpty) break;
-    //     ...
-    //   }
+      // var appliedCount = 0;
+      // var duplicateCount = 0;
+      // var rejectedCount = 0;
+      // var pulledPages = 0;
+      // List<SyncEventAck> pendingAcksToCommit = const [];
+      //
+      // try {
+      //   final offlineEnabled = await (_isOfflineModeEnabled?.call() ??
+      //       _db.settingsDao.getOfflineModeEnabled());
+      //   final shouldPushOutbox = pushOutbox && (offlineEnabled || forceFlushOutbox);
+      //
+      //   while (shouldPushOutbox) {
+      //     final now = _clock();
+      //     final dueRows = await _db.syncOutboxDao.fetchPendingBatch(
+      //       _orgId,
+      //       limit: batchSize,
+      //       now: now,
+      //     );
+      //     if (dueRows.isEmpty) break;
+      //     ...
+      //   }
 
       _emit(
         _snapshot.copyWith(

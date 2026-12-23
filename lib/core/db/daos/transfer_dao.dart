@@ -42,9 +42,7 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
     String transferId,
   ) {
     final query = select(stockTransferLinesTable)
-      ..where(
-        (t) => t.orgId.equals(orgId) & t.transferId.equals(transferId),
-      );
+      ..where((t) => t.orgId.equals(orgId) & t.transferId.equals(transferId));
     return query.watch().map((rows) => rows.map(_mapTransferLine).toList());
   }
 
@@ -53,11 +51,11 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
     String orgId,
     String transferId,
   ) async {
-    final rows = await (select(stockTransferLinesTable)
-          ..where(
-            (t) => t.orgId.equals(orgId) & t.transferId.equals(transferId),
-          ))
-        .get();
+    final rows =
+        await (select(stockTransferLinesTable)..where(
+              (t) => t.orgId.equals(orgId) & t.transferId.equals(transferId),
+            ))
+            .get();
     return rows.map(_mapTransferLine).toList();
   }
 
@@ -91,34 +89,30 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
     );
     if (lines.isNotEmpty) {
       for (final line in lines) {
-        await (delete(stockTransferLinesTable)
-              ..where(
-                (t) =>
-                    t.transferId.equals(line.transferId) &
-                    t.productId.equals(line.productId) &
-                    t.id.isNotValue(line.id),
-              ))
+        await (delete(stockTransferLinesTable)..where(
+              (t) =>
+                  t.transferId.equals(line.transferId) &
+                  t.productId.equals(line.productId) &
+                  t.id.isNotValue(line.id),
+            ))
             .go();
       }
       await batch((b) {
-        b.insertAllOnConflictUpdate(
-          stockTransferLinesTable,
-          [
-            for (final line in lines)
-              StockTransferLinesTableCompanion(
-                id: Value(line.id),
-                orgId: Value(line.orgId),
-                transferId: Value(line.transferId),
-                productId: Value(line.productId),
-                inputUomId: Value(line.inputUomId),
-                requestedBase: Value(line.requestedBase),
-                dispatchedBase: Value(line.dispatchedBase),
-                receivedBase: Value(line.receivedBase),
-                damagedBase: Value(line.damagedBase),
-                syncSeq: Value(line.syncSeq),
-              ),
-          ],
-        );
+        b.insertAllOnConflictUpdate(stockTransferLinesTable, [
+          for (final line in lines)
+            StockTransferLinesTableCompanion(
+              id: Value(line.id),
+              orgId: Value(line.orgId),
+              transferId: Value(line.transferId),
+              productId: Value(line.productId),
+              inputUomId: Value(line.inputUomId),
+              requestedBase: Value(line.requestedBase),
+              dispatchedBase: Value(line.dispatchedBase),
+              receivedBase: Value(line.receivedBase),
+              damagedBase: Value(line.damagedBase),
+              syncSeq: Value(line.syncSeq),
+            ),
+        ]);
       });
     }
   }
@@ -129,12 +123,13 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
     required String transferId,
     required String outboxKey,
     required TransferStatus optimisticStatus,
-    required List<({String productId, int receivedBase, int damagedBase})> lines,
+    required List<({String productId, int receivedBase, int damagedBase})>
+    lines,
     DateTime? receivedAt,
   }) async {
-    await (update(stockTransfersTable)
-          ..where((t) => t.orgId.equals(orgId) & t.id.equals(transferId)))
-        .write(
+    await (update(
+      stockTransfersTable,
+    )..where((t) => t.orgId.equals(orgId) & t.id.equals(transferId))).write(
       StockTransfersTableCompanion(
         status: Value(optimisticStatus.wire),
         receivedAt: Value((receivedAt ?? DateTime.now()).toUtc()),
@@ -142,19 +137,18 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
       ),
     );
     for (final line in lines) {
-      await (update(stockTransferLinesTable)
-            ..where(
-              (t) =>
-                  t.orgId.equals(orgId) &
-                  t.transferId.equals(transferId) &
-                  t.productId.equals(line.productId),
-            ))
+      await (update(stockTransferLinesTable)..where(
+            (t) =>
+                t.orgId.equals(orgId) &
+                t.transferId.equals(transferId) &
+                t.productId.equals(line.productId),
+          ))
           .write(
-        StockTransferLinesTableCompanion(
-          receivedBase: Value(line.receivedBase),
-          damagedBase: Value(line.damagedBase),
-        ),
-      );
+            StockTransferLinesTableCompanion(
+              receivedBase: Value(line.receivedBase),
+              damagedBase: Value(line.damagedBase),
+            ),
+          );
     }
   }
 
@@ -164,9 +158,9 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
     required String outboxKey,
     String? reason,
   }) async {
-    await (update(stockTransfersTable)
-          ..where((t) => t.orgId.equals(orgId) & t.id.equals(transferId)))
-        .write(
+    await (update(
+      stockTransfersTable,
+    )..where((t) => t.orgId.equals(orgId) & t.id.equals(transferId))).write(
       StockTransfersTableCompanion(
         status: Value(TransferStatus.cancelled.wire),
         notes: reason != null ? Value(reason) : const Value.absent(),
@@ -175,29 +169,84 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
-  Future<void> rollbackOptimisticTransfer(String outboxKey) async {
-    final matching = await (select(stockTransfersTable)
-          ..where((t) => t.pendingOutboxKey.equals(outboxKey)))
-        .get();
+  // Gene - Dec, 23, 2026: rollback transfer status and line counts per rejected event type
+  Future<void> rollbackOptimisticTransfer(
+    String outboxKey, {
+    String? eventType,
+  }) async {
+    final matching = await (select(
+      stockTransfersTable,
+    )..where((t) => t.pendingOutboxKey.equals(outboxKey))).get();
     for (final row in matching) {
       if (row.syncSeq == 0) {
-        await (delete(stockTransferLinesTable)
-              ..where((t) => t.transferId.equals(row.id)))
-            .go();
-        await (delete(stockTransfersTable)..where((t) => t.id.equals(row.id)))
-            .go();
+        await (delete(
+          stockTransferLinesTable,
+        )..where((t) => t.transferId.equals(row.id))).go();
+        await (delete(
+          stockTransfersTable,
+        )..where((t) => t.id.equals(row.id))).go();
+      } else if (eventType == 'transfer_cancel' ||
+          eventType == 'transfer_dispatch') {
+        await (update(
+          stockTransfersTable,
+        )..where((t) => t.id.equals(row.id))).write(
+          StockTransfersTableCompanion(
+            status: Value(TransferStatus.requested.wire),
+            dispatchedAt: const Value(null),
+            pendingOutboxKey: const Value(null),
+          ),
+        );
+        if (eventType == 'transfer_dispatch') {
+          await (update(
+            stockTransferLinesTable,
+          )..where((t) => t.transferId.equals(row.id))).write(
+            const StockTransferLinesTableCompanion(dispatchedBase: Value(0)),
+          );
+        }
       } else {
-        await (update(stockTransfersTable)..where((t) => t.id.equals(row.id)))
-            .write(
+        await (update(
+          stockTransfersTable,
+        )..where((t) => t.id.equals(row.id))).write(
           StockTransfersTableCompanion(
             status: Value(TransferStatus.dispatched.wire),
             receivedAt: const Value(null),
             pendingOutboxKey: const Value(null),
           ),
         );
+        await (update(
+          stockTransferLinesTable,
+        )..where((t) => t.transferId.equals(row.id))).write(
+          const StockTransferLinesTableCompanion(
+            receivedBase: Value(0),
+            damagedBase: Value(0),
+          ),
+        );
       }
     }
   }
+  // Future<void> rollbackOptimisticTransfer(String outboxKey) async {
+  //   final matching = await (select(stockTransfersTable)
+  //         ..where((t) => t.pendingOutboxKey.equals(outboxKey)))
+  //       .get();
+  //   for (final row in matching) {
+  //     if (row.syncSeq == 0) {
+  //       await (delete(stockTransferLinesTable)
+  //             ..where((t) => t.transferId.equals(row.id)))
+  //           .go();
+  //       await (delete(stockTransfersTable)..where((t) => t.id.equals(row.id)))
+  //           .go();
+  //     } else {
+  //       await (update(stockTransfersTable)..where((t) => t.id.equals(row.id)))
+  //           .write(
+  //         StockTransfersTableCompanion(
+  //           status: Value(TransferStatus.dispatched.wire),
+  //           receivedAt: const Value(null),
+  //           pendingOutboxKey: const Value(null),
+  //         ),
+  //       );
+  //     }
+  //   }
+  // }
 
   // Future<void> upsertOptimisticTransfer(
   //   StockTransfer transfer,
@@ -256,25 +305,22 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
         soldAt: Value(sale.soldAt),
       ),
     );
-    await (delete(localPosSaleLinesTable)
-          ..where((t) => t.saleId.equals(sale.id)))
-        .go();
+    await (delete(
+      localPosSaleLinesTable,
+    )..where((t) => t.saleId.equals(sale.id))).go();
     await batch((b) {
-      b.insertAll(
-        localPosSaleLinesTable,
-        [
-          for (final line in sale.lines)
-            LocalPosSaleLinesTableCompanion.insert(
-              saleId: sale.id,
-              productId: line.productId,
-              productUomId: Value(line.productUomId),
-              inputQty: line.inputQty,
-              qtyBase: line.qtyBase,
-              unitPriceMinor: line.unitPriceMinor,
-              lineTotalMinor: line.lineTotalMinor,
-            ),
-        ],
-      );
+      b.insertAll(localPosSaleLinesTable, [
+        for (final line in sale.lines)
+          LocalPosSaleLinesTableCompanion.insert(
+            saleId: sale.id,
+            productId: line.productId,
+            productUomId: Value(line.productUomId),
+            inputQty: line.inputQty,
+            qtyBase: line.qtyBase,
+            unitPriceMinor: line.unitPriceMinor,
+            lineTotalMinor: line.lineTotalMinor,
+          ),
+      ]);
     });
   }
 
@@ -307,12 +353,14 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
     return query.watch().asyncMap((sales) async {
       if (sales.isEmpty) return const <PosSale>[];
       final saleIds = sales.map((s) => s.id).toList();
-      final lines = await (select(localPosSaleLinesTable)
-            ..where((t) => t.saleId.isIn(saleIds)))
-          .get();
+      final lines = await (select(
+        localPosSaleLinesTable,
+      )..where((t) => t.saleId.isIn(saleIds))).get();
       final linesBySale = <String, List<PosSaleLine>>{};
       for (final l in lines) {
-        linesBySale.putIfAbsent(l.saleId, () => []).add(
+        linesBySale
+            .putIfAbsent(l.saleId, () => [])
+            .add(
               PosSaleLine(
                 productId: l.productId,
                 productUomId: l.productUomId,
@@ -351,23 +399,38 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
         .write(LocalPosSalesTableCompanion(status: Value(status)));
   }
 
+  // Gene - Dec, 23, 2026: flip a previously voided local sale back to completed after retry ack
+  Future<void> restoreVoidedLocalSale(String idempotencyKey) async {
+    await (update(localPosSalesTable)..where(
+          (t) =>
+              t.idempotencyKey.equals(idempotencyKey) &
+              t.status.equals('voided'),
+        ))
+        .write(
+          LocalPosSalesTableCompanion(
+            status: Value(PosSaleStatus.completed.wire),
+          ),
+        );
+  }
+
   Future<void> markLocalSaleRefunded(String saleId) async {
-    await (update(localPosSalesTable)..where((t) => t.id.equals(saleId)))
-        .write(LocalPosSalesTableCompanion(status: Value(PosSaleStatus.refunded.wire)));
+    await (update(localPosSalesTable)..where((t) => t.id.equals(saleId))).write(
+      LocalPosSalesTableCompanion(status: Value(PosSaleStatus.refunded.wire)),
+    );
   }
 
   StockTransfer _mapTransfer(StockTransferRow row) => StockTransfer(
-        id: row.id,
-        orgId: row.orgId,
-        transferNo: row.transferNo,
-        fromNodeId: row.fromNodeId,
-        toNodeId: row.toNodeId,
-        status: TransferStatus.fromWire(row.status),
-        notes: row.notes,
-        dispatchedAt: row.dispatchedAt,
-        receivedAt: row.receivedAt,
-        syncSeq: row.syncSeq,
-      );
+    id: row.id,
+    orgId: row.orgId,
+    transferNo: row.transferNo,
+    fromNodeId: row.fromNodeId,
+    toNodeId: row.toNodeId,
+    status: TransferStatus.fromWire(row.status),
+    notes: row.notes,
+    dispatchedAt: row.dispatchedAt,
+    receivedAt: row.receivedAt,
+    syncSeq: row.syncSeq,
+  );
 
   StockTransferLine _mapTransferLine(StockTransferLineRow row) =>
       StockTransferLine(

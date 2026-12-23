@@ -1,3 +1,6 @@
+// Gene - Dec, 23, 2026: import PlatformDispatcher for global uncaught error logging
+import 'dart:ui';
+
 // Gene - Dec, 8, 2026: boot GenexyncApp with genexync package entrypoint
 import 'package:genexync/app/genexync_app.dart';
 // import 'package:gx_sync/app/gx_sync_app.dart';
@@ -5,6 +8,15 @@ import 'package:material_ui/material_ui.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Gene - Dec, 23, 2026: log uncaught framework and async errors
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+    debugPrint('FlutterError: ${details.exceptionAsString()}');
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    debugPrint('Uncaught error: $error\n$stack');
+    return true;
+  };
   await initializeGenexyncBackend();
   runApp(const GenexyncApp());
   // await initializeGxSyncBackend();

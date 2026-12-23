@@ -46,6 +46,18 @@ declare
   v_new_term jsonb;
   v_ledger_rows jsonb;
   v_sales_rows jsonb;
+  -- Gene - Dec, 23, 2026: variables for production hardening assertions 17-22
+  v_user_admin uuid := '55555555-5555-4555-8555-555555555555';
+  v_org_b jsonb;
+  v_org_b_id uuid;
+  v_wh_b uuid;
+  v_wh_pos_id uuid;
+  v_wh_transfer_id uuid;
+  v_prod_snack uuid;
+  v_uom_snack uuid;
+  v_sale_return_id uuid := 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+  v_failed_guard boolean;
+  v_updated_rows int;
 begin
   -- Act as authenticated User A
   perform set_config('request.jwt.claim.sub', v_user_a::text, true);
@@ -296,18 +308,26 @@ begin
   end;
   assert v_failed_cross_tenant, 'User B should not be allowed to push into Org A';
 
-  -- Gene - Dec, 20, 2026: add assertions 12-16 for role checks, system nodes, line_id, notes, and atomic RPCs
+  -- Gene - Dec, 23, 2026: switch back to User A before reading supplier node so RLS returns the row
+  perform set_config('request.jwt.claim.sub', v_user_a::text, true);
+
   select id into v_supplier_node
   from public.stock_nodes
   where org_id = v_org_a_id and node_type = 'supplier' and is_system = true
   limit 1;
+  assert v_supplier_node is not null, 'Expected supplier system node for Org A';
 
-  -- Add cashier and scoped location_manager back as User A
-  perform set_config('request.jwt.claim.sub', v_user_a::text, true);
+  -- Add cashier and scoped location_manager as User A
   insert into public.org_members (org_id, user_id, role, scoped_node_id)
   values
     (v_org_a_id, v_user_cashier, 'cashier', v_dept_retail),
     (v_org_a_id, v_user_loc_mgr, 'location_manager', v_loc_1);
+  -- -- Gene - Dec, 20, 2026: add assertions 12-16 for role checks, system nodes, line_id, notes, and atomic RPCs
+  -- select id into v_supplier_node
+  -- from public.stock_nodes
+  -- where org_id = v_org_a_id and node_type = 'supplier' and is_system = true
+  -- limit 1;
+  -- perform set_config('request.jwt.claim.sub', v_user_a::text, true);
 
   -- 12. System node rejected on direct_transfer and stock_adjustment persists ledger note
   v_res := public.sync_push_batch(
@@ -476,7 +496,269 @@ begin
   v_sales_rows := public.list_pos_sales(v_org_a_id, null, 20);
   assert jsonb_array_length(v_sales_rows) >= 2, 'Expected at least 2 POS sales';
 
-  raise notice 'ALL 16 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
+  -- Gene - Dec, 23, 2026: assertions 17-22 for RLS scoping, member protection, cycles, and sync validation
+  -- Create a second org for cross-tenant scope check and an admin user in Org A
+  perform set_config('request.jwt.claim.sub', v_user_b::text, true);
+  v_org_b := public.create_organization_with_defaults('Beta Retail', 'beta-retail', 'Beta WH');
+  v_org_b_id := (v_org_b ->> 'org_id')::uuid;
+  v_wh_b := (v_org_b ->> 'main_warehouse_id')::uuid;
+
+  perform set_config('request.jwt.claim.sub', v_user_a::text, true);
+  insert into public.org_members (org_id, user_id, role)
+  values (v_org_a_id, v_user_admin, 'admin');
+
+  -- Add a POS terminal and transfer on main/south nodes outside cashier/loc_mgr scope
+  insert into public.pos_terminals (org_id, location_node_id, stock_node_id, code, name)
+  values (v_org_a_id, v_wh_main, v_wh_main, 'POS-WH', 'Warehouse Counter')
+  returning id into v_wh_pos_id;
+
+  -- Gene - Dec, 23, 2026: create transfer through sync_push_batch since direct insert is blocked by RLS
+  v_wh_transfer_id := '12345678-1234-4234-8234-123456789012';
+  v_res := public.sync_push_batch(
+    v_org_a_id,
+    'dev-admin',
+    jsonb_build_array(
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000019',
+        'event_type', 'transfer_request',
+        'payload', jsonb_build_object(
+          'transfer_id', v_wh_transfer_id,
+          'transfer_no', 'TRF-WH-ONLY',
+          'from_node_id', v_wh_main,
+          'to_node_id', v_sub_wh,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_water, 'qty_base', 1)
+          )
+        )
+      )
+    )
+  );
+  assert (v_res -> 0 ->> 'status') = 'applied', format('WH transfer request failed: %s', v_res);
+
+  -- Inactive product and UOM for inactive sale + barcode mismatch tests
+  insert into public.products (org_id, sku, name, base_uom, cost_minor, price_minor, is_active)
+  values (v_org_a_id, 'SNACK-OLD', 'Discontinued Snack', 'pcs', 50, 100, false)
+  returning id into v_prod_snack;
+
+  insert into public.product_uoms (org_id, product_id, uom_code, name, multiplier_to_base, sell_price_minor)
+  values (v_org_a_id, v_prod_snack, 'pcs', 'Single', 1, 100)
+  returning id into v_uom_snack;
+
+  -- 17. Direct PostgREST SELECT RLS scoping for cashier and pos_terminals filtering in sync_pull_changes
+  perform set_config('request.jwt.claim.sub', v_user_cashier::text, true);
+  select count(*) into v_rls_count from public.stock_balances where org_id = v_org_a_id and node_id = v_wh_main;
+  assert v_rls_count = 0, format('RLS leaked wh_main stock_balances to cashier: %s', v_rls_count);
+
+  select count(*) into v_rls_count from public.stock_ledger where org_id = v_org_a_id and node_id = v_wh_main;
+  assert v_rls_count = 0, format('RLS leaked wh_main stock_ledger to cashier: %s', v_rls_count);
+
+  select count(*) into v_rls_count from public.stock_transfers where org_id = v_org_a_id and id = v_wh_transfer_id;
+  assert v_rls_count = 0, format('RLS leaked wh_main transfer to cashier: %s', v_rls_count);
+
+  select count(*) into v_rls_count from public.stock_discrepancies where org_id = v_org_a_id and node_id = v_wh_main;
+  assert v_rls_count = 0, format('RLS leaked wh_main discrepancy to cashier: %s', v_rls_count);
+
+  v_pull := public.sync_pull_changes(v_org_a_id, 0, null, 500);
+  assert not exists (
+    select 1
+    from jsonb_array_elements(v_pull -> 'changes' -> 'pos_terminals') elem
+    where (elem ->> 'id')::uuid = v_wh_pos_id
+  ), 'Cashier scoped to dept_retail must not pull POS-WH terminal';
+
+  -- 18. Scoped location_manager cannot update pos_terminals outside their subtree
+  perform set_config('request.jwt.claim.sub', v_user_loc_mgr::text, true);
+  update public.pos_terminals
+  set name = 'Hijacked Name'
+  where id = v_wh_pos_id;
+  get diagnostics v_updated_rows = row_count;
+  assert v_updated_rows = 0, 'Scoped location_manager must not update POS outside subtree';
+
+  -- 19. Admin cannot escalate to owner or demote owner; last owner protected; cross-org scoped_node rejected
+  perform set_config('request.jwt.claim.sub', v_user_admin::text, true);
+  v_failed_guard := false;
+  begin
+    update public.org_members
+    set role = 'owner'
+    where org_id = v_org_a_id and user_id = v_user_admin;
+  exception when others then
+    v_failed_guard := true;
+  end;
+  assert v_failed_guard, 'Admin must not promote self to owner';
+
+  v_failed_guard := false;
+  begin
+    update public.org_members
+    set role = 'admin'
+    where org_id = v_org_a_id and user_id = v_user_a;
+  exception when others then
+    v_failed_guard := true;
+  end;
+  assert v_failed_guard, 'Admin must not demote owner';
+
+  perform set_config('request.jwt.claim.sub', v_user_a::text, true);
+  v_failed_guard := false;
+  begin
+    update public.org_members
+    set role = 'admin'
+    where org_id = v_org_a_id and user_id = v_user_a;
+  exception when others then
+    v_failed_guard := true;
+  end;
+  assert v_failed_guard, 'Last owner must not be demoted';
+
+  v_failed_guard := false;
+  begin
+    update public.org_members
+    set scoped_node_id = v_wh_b
+    where org_id = v_org_a_id and user_id = v_user_cashier;
+  exception when others then
+    v_failed_guard := true;
+  end;
+  assert v_failed_guard, 'Cross-org scoped_node_id must be rejected';
+
+  -- 20. Node cycles, system node parents, and mismatched product_barcodes rejected
+  v_failed_guard := false;
+  begin
+    update public.stock_nodes
+    set parent_id = v_dept_retail
+    where id = v_wh_main;
+  exception when others then
+    v_failed_guard := true;
+  end;
+  assert v_failed_guard, 'stock_nodes cycle must be rejected';
+
+  v_failed_guard := false;
+  begin
+    insert into public.stock_nodes (org_id, parent_id, node_type, code, name)
+    values (v_org_a_id, v_supplier_node, 'location', 'BAD_SYS_CHILD', 'Bad Child');
+  exception when others then
+    v_failed_guard := true;
+  end;
+  assert v_failed_guard, 'System node parent must be rejected';
+
+  v_failed_guard := false;
+  begin
+    insert into public.product_barcodes (org_id, product_id, product_uom_id, barcode)
+    values (v_org_a_id, v_prod_water, v_uom_snack, '480000999999');
+  exception when others then
+    v_failed_guard := true;
+  end;
+  assert v_failed_guard, 'Mismatched product_uom_id on barcode must be rejected';
+
+  -- 21. sync_push_batch isolates bad idempotency_key, rejects forged reason, bad total_minor, and inactive product
+  v_res := public.sync_push_batch(
+    v_org_a_id,
+    'dev-qa',
+    jsonb_build_array(
+      jsonb_build_object(
+        'idempotency_key', 'not-a-uuid',
+        'event_type', 'stock_adjustment',
+        'payload', jsonb_build_object(
+          'target_node_id', v_wh_main,
+          'product_id', v_prod_water,
+          'delta_base', 1
+        )
+      ),
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000020',
+        'event_type', 'stock_adjustment',
+        'payload', jsonb_build_object(
+          'target_node_id', v_wh_main,
+          'product_id', v_prod_water,
+          'delta_base', 1,
+          'reason', 'pos_sale'
+        )
+      ),
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000021',
+        'event_type', 'pos_sale',
+        'payload', jsonb_build_object(
+          'pos_terminal_id', v_pos1_id,
+          'total_minor', 999,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 1, 'unit_price_minor', 150, 'line_total_minor', 150)
+          )
+        )
+      ),
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000022',
+        'event_type', 'pos_sale',
+        'payload', jsonb_build_object(
+          'pos_terminal_id', v_pos1_id,
+          'total_minor', 100,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_snack, 'product_uom_id', v_uom_snack, 'input_qty', 1, 'unit_price_minor', 100, 'line_total_minor', 100)
+          )
+        )
+      ),
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000023',
+        'event_type', 'pos_sale',
+        'payload', jsonb_build_object(
+          'sale_id', v_sale_return_id,
+          'pos_terminal_id', v_pos1_id,
+          'total_minor', 300,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 2, 'unit_price_minor', 150, 'line_total_minor', 300)
+          )
+        )
+      )
+    )
+  );
+  assert (v_res -> 0 ->> 'status') = 'rejected', format('Bad uuid must reject: %s', v_res -> 0);
+  assert (v_res -> 1 ->> 'status') = 'rejected' and (v_res -> 1 ->> 'error_message') like '%INVALID_REASON%', format('Forged reason must reject: %s', v_res -> 1);
+  assert (v_res -> 2 ->> 'status') = 'rejected' and (v_res -> 2 ->> 'error_message') like '%TOTAL_MISMATCH%', format('Mismatched total must reject: %s', v_res -> 2);
+  assert (v_res -> 3 ->> 'status') = 'rejected' and (v_res -> 3 ->> 'error_message') like '%PRODUCT_INACTIVE%', format('Inactive product sale must reject: %s', v_res -> 3);
+  assert (v_res -> 4 ->> 'status') = 'applied', format('Valid peer after malformed event must apply: %s', v_res -> 4);
+
+  -- 22. pos_return rejects over-return and already-refunded sale
+  v_res := public.sync_push_batch(
+    v_org_a_id,
+    'dev-qa',
+    jsonb_build_array(
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000024',
+        'event_type', 'pos_return',
+        'payload', jsonb_build_object(
+          'pos_terminal_id', v_pos1_id,
+          'original_sale_id', v_sale_return_id,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 3, 'is_damaged', false)
+          )
+        )
+      ),
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000025',
+        'event_type', 'pos_return',
+        'payload', jsonb_build_object(
+          'pos_terminal_id', v_pos1_id,
+          'original_sale_id', v_sale_return_id,
+          'mark_refunded', true,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 2, 'is_damaged', false)
+          )
+        )
+      ),
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000026',
+        'event_type', 'pos_return',
+        'payload', jsonb_build_object(
+          'pos_terminal_id', v_pos1_id,
+          'original_sale_id', v_sale_return_id,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 1, 'is_damaged', false)
+          )
+        )
+      )
+    )
+  );
+  assert (v_res -> 0 ->> 'status') = 'rejected' and (v_res -> 0 ->> 'error_message') like '%RETURN_EXCEEDS_SOLD%', format('Over-return must reject: %s', v_res -> 0);
+  assert (v_res -> 1 ->> 'status') = 'applied', format('Valid refund return failed: %s', v_res -> 1);
+  assert (v_res -> 2 ->> 'status') = 'rejected' and (v_res -> 2 ->> 'error_message') like '%SALE_ALREADY_REFUNDED%', format('Second return on refunded sale must reject: %s', v_res -> 2);
+
+  raise notice 'ALL 22 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
+  -- -- Gene - Dec, 20, 2026: previous pass notice
+  -- raise notice 'ALL 16 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
   -- -- Gene - Dec, 8, 2026: update pass notice to GENEXYNC
   -- raise notice 'ALL 11 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
   -- raise notice 'ALL 11 GX_SYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';

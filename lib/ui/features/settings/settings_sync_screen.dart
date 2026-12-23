@@ -2,9 +2,11 @@
 import 'package:genexync/core/state/settings_store.dart';
 import 'package:genexync/core/state/workspace_session_store.dart';
 import 'package:genexync/ui/theme/app_theme.dart';
+import 'package:genexync/ui/widgets/formatters.dart';
 import 'package:genexync/ui/widgets/neumorphic_surface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+
 // import 'package:gx_sync/core/state/settings_store.dart';
 // import 'package:gx_sync/core/state/workspace_session_store.dart';
 // import 'package:gx_sync/ui/theme/app_theme.dart';
@@ -30,9 +32,9 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
       await widget.workspace.settingsStore.setOfflineModeEnabled(enabled);
     } on PendingSyncEventsException catch (err) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(err.toString())),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(GxFormatters.friendlyError(err))));
     }
   }
 
@@ -70,64 +72,55 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
+                        // Gene - Dec, 23, 2026: wrap header so large text scale doesn't squeeze Sync Now button
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 12,
+                          runSpacing: 8,
                           children: [
-                            Expanded(
-                              child: Text(
-                                'Sync Engine & Outbox',
-                                style: theme.textTheme.titleMedium,
-                              ),
+                            Text(
+                              'Sync Engine & Outbox',
+                              style: theme.textTheme.titleMedium,
                             ),
                             FilledButton.icon(
                               onPressed: isSyncing
                                   ? null
                                   : () => ws.syncStatusStore.syncNow(),
                               icon: const Icon(Icons.sync_rounded, size: 16),
-                              label: Text(isSyncing ? 'Syncing...' : 'Sync Now'),
+                              label: Text(
+                                isSyncing ? 'Syncing...' : 'Sync Now',
+                              ),
                             ),
                           ],
                         ),
                         const SizedBox(height: 12),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
-                            GenexyncStatusBadge(
-                              label: isOnline ? 'Online' : 'Offline',
-                              color: isOnline
-                                  ? statusColors.synced
-                                  : statusColors.critical,
-                            ),
-                            GenexyncStatusBadge(
-                              label: '$pending pending outbox',
-                              color: pending > 0
-                                  ? statusColors.warning
-                                  : statusColors.synced,
-                            ),
-                            if (failed.isNotEmpty)
+                        Semantics(
+                          container: true,
+                          liveRegion: true,
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
                               GenexyncStatusBadge(
-                                label: '${failed.length} failed',
-                                color: statusColors.critical,
+                                label: isOnline ? 'Online' : 'Offline',
+                                color: isOnline
+                                    ? statusColors.synced
+                                    : statusColors.critical,
                               ),
-                            // GxStatusBadge(
-                            //   label: isOnline ? 'Online' : 'Offline',
-                            //   color: isOnline
-                            //       ? statusColors.synced
-                            //       : statusColors.critical,
-                            // ),
-                            // GxStatusBadge(
-                            //   label: '$pending pending outbox',
-                            //   color: pending > 0
-                            //       ? statusColors.warning
-                            //       : statusColors.synced,
-                            // ),
-                            // if (failed.isNotEmpty)
-                            //   GxStatusBadge(
-                            //     label: '${failed.length} failed',
-                            //     color: statusColors.critical,
-                            //   ),
-                          ],
+                              GenexyncStatusBadge(
+                                label: '$pending pending outbox',
+                                color: pending > 0
+                                    ? statusColors.warning
+                                    : statusColors.synced,
+                              ),
+                              if (failed.isNotEmpty)
+                                GenexyncStatusBadge(
+                                  label: '${failed.length} failed',
+                                  color: statusColors.critical,
+                                ),
+                            ],
+                          ),
                         ),
                         const SizedBox(height: 10),
                         Text(
@@ -140,10 +133,14 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                         ),
                         if (lastError != null) ...[
                           const SizedBox(height: 8),
-                          Text(
-                            'Last error: $lastError',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: statusColors.critical,
+                          Semantics(
+                            container: true,
+                            liveRegion: true,
+                            child: Text(
+                              'Last error: ${GxFormatters.friendlyError(lastError)}',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: statusColors.critical,
+                              ),
                             ),
                           ),
                         ],
@@ -151,13 +148,15 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                           const Divider(height: 22),
                           SwitchListTile(
                             contentPadding: EdgeInsets.zero,
-                            title: const Text('Simulate Network Offline (Demo)'),
+                            title: const Text(
+                              'Simulate Network Offline (Demo)',
+                            ),
                             subtitle: const Text(
                               'Test Online-Only blocking vs Offline Mode queueing without disconnecting Wi-Fi.',
                             ),
                             value: !isOnline,
-                            onChanged: (simulateOffline) =>
-                                ws.demoConnectivity!.setOnline(!simulateOffline),
+                            onChanged: (simulateOffline) => ws.demoConnectivity!
+                                .setOnline(!simulateOffline),
                           ),
                         ],
                         if (failed.isNotEmpty) ...[
@@ -194,8 +193,8 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                                           onPressed: () async {
                                             await ws.db.syncOutboxDao
                                                 .retryFailedEvent(
-                                              row.idempotencyKey,
-                                            );
+                                                  row.idempotencyKey,
+                                                );
                                             await ws.syncStatusStore.syncNow();
                                           },
                                           icon: const Icon(
@@ -207,8 +206,8 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                                         TextButton(
                                           onPressed: () => ws.db.syncOutboxDao
                                               .dismissFailedEvent(
-                                            row.idempotencyKey,
-                                          ),
+                                                row.idempotencyKey,
+                                              ),
                                           child: const Text('Dismiss'),
                                         ),
                                       ],
@@ -285,18 +284,29 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                           ),
                         ),
                         const SizedBox(height: 10),
+                        // Gene - Dec, 23, 2026: give currency chips descriptive labels for screen readers
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
                           children: [
-                            for (final symbol in [r'$', '₱', '€', '£', '¥'])
-                              ChoiceChip(
-                                label: Text(symbol),
-                                selected:
-                                    ws.settingsStore.currencySymbol.value ==
-                                        symbol,
-                                onSelected: (_) => ws.settingsStore
-                                    .setCurrencySymbol(symbol),
+                            for (final entry in const <(String, String)>[
+                              (r'$', r'US Dollar ($)'),
+                              ('₱', 'Philippine Peso (₱)'),
+                              ('€', 'Euro (€)'),
+                              ('£', 'British Pound (£)'),
+                              ('¥', 'Japanese Yen (¥)'),
+                            ])
+                              Semantics(
+                                label: entry.$2,
+                                child: ChoiceChip(
+                                  label: Text(entry.$1),
+                                  tooltip: entry.$2,
+                                  selected:
+                                      ws.settingsStore.currencySymbol.value ==
+                                      entry.$1,
+                                  onSelected: (_) => ws.settingsStore
+                                      .setCurrencySymbol(entry.$1),
+                                ),
                               ),
                           ],
                         ),
@@ -317,24 +327,26 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Row(
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 12,
+                          runSpacing: 8,
                           children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    ws.org.name,
-                                    style: theme.textTheme.titleMedium,
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  ws.org.name,
+                                  style: theme.textTheme.titleMedium,
+                                ),
+                                Text(
+                                  '${ws.isDemoMode ? 'Local Demo Workspace' : 'Supabase Cloud'} · Role: ${ws.org.role}',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
                                   ),
-                                  Text(
-                                    '${ws.isDemoMode ? 'Local Demo Workspace' : 'Supabase Cloud'} · Role: ${ws.org.role}',
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: scheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                             OutlinedButton.icon(
                               onPressed: widget.sessionStore.signOut,
@@ -358,6 +370,7 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                               in widget.sessionStore.availableOrgs.value)
                             ListTile(
                               dense: true,
+                              selected: org.id == ws.org.id,
                               contentPadding: EdgeInsets.zero,
                               leading: Icon(
                                 org.id == ws.org.id
@@ -372,8 +385,9 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                               subtitle: Text('${org.slug} · ${org.role}'),
                               onTap: org.id == ws.org.id
                                   ? null
-                                  : () => widget.sessionStore
-                                      .switchSupabaseOrg(org),
+                                  : () => widget.sessionStore.switchSupabaseOrg(
+                                      org,
+                                    ),
                             ),
                         ],
                       ],

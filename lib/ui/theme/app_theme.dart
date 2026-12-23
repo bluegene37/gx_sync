@@ -16,8 +16,12 @@ abstract class AppColors {
   static const Color inkMuted = Color(0xFF64748B);
   static const Color hairline = Color(0x1F94A3B8);
 
-  static const Color accentLight = Color(0xFF2563EB);
-  static const Color accentLightDeep = Color(0xFF1D4ED8);
+  // Gene - Dec, 23, 2026: darken light accent and semantic tokens for WCAG AA on slate surfaces
+  static const Color accentLight = Color(0xFF1D4ED8);
+  static const Color accentLightDeep = Color(0xFF1E40AF);
+  static const Color controlBorderLight = Color(0xFF64748B);
+  // static const Color accentLight = Color(0xFF2563EB);
+  // static const Color accentLightDeep = Color(0xFF1D4ED8);
 
   // Dark Neumorphism (Dark Slate & Electric Blue)
   static const Color neumorphicDarkBase = Color(0xFF1E222A);
@@ -32,14 +36,20 @@ abstract class AppColors {
   static const Color textDarkSoft = Color(0xFFCBD5E1);
   static const Color textDarkMuted = Color(0xFF94A3B8);
   static const Color hairlineDark = Color(0x2694A3B8);
+  static const Color controlBorderDark = Color(0xFF64748B);
 
-  static const Color accentDark = Color(0xFF3B82F6);
+  static const Color accentDark = Color(0xFF60A5FA);
   static const Color accentDarkDeep = Color(0xFF1D4ED8);
+  // static const Color accentDark = Color(0xFF3B82F6);
+  // static const Color accentDarkDeep = Color(0xFF1D4ED8);
 
   // Semantic inventory & sync states (WCAG AA tuned)
-  static const Color synced = Color(0xFF059669);
-  static const Color warning = Color(0xFFD97706);
-  static const Color critical = Color(0xFFDC2626);
+  static const Color synced = Color(0xFF046C4E);
+  static const Color warning = Color(0xFF92400E);
+  static const Color critical = Color(0xFFB91C1C);
+  // static const Color synced = Color(0xFF059669);
+  // static const Color warning = Color(0xFFD97706);
+  // static const Color critical = Color(0xFFDC2626);
 
   static const Color syncedDark = Color(0xFF34D399);
   static const Color warningDark = Color(0xFFFBBF24);
@@ -175,7 +185,8 @@ class AppTheme {
   static const TextTheme _textTheme = TextTheme(
     displayLarge: TextStyle(
       fontWeight: FontWeight.w900,
-      height: 1.0,
+      // Gene - Dec, 23, 2026: give display text room so scaled lines don't clip
+      height: 1.15,
       fontFeatures: [FontFeature.tabularFigures()],
     ),
     headlineSmall: TextStyle(
@@ -193,17 +204,23 @@ class AppTheme {
   static ThemeData buildTheme({required Brightness brightness}) {
     final isDark = brightness == Brightness.dark;
 
-    final bg =
-        isDark ? AppColors.neumorphicDarkBase : AppColors.neumorphicLightBase;
+    final bg = isDark
+        ? AppColors.neumorphicDarkBase
+        : AppColors.neumorphicLightBase;
     final surface = isDark
         ? AppColors.neumorphicDarkRaised
         : AppColors.neumorphicLightRaised;
-    final surfaceHigh =
-        isDark ? AppColors.neumorphicDarkDeep : AppColors.neumorphicLightDeep;
+    final surfaceHigh = isDark
+        ? AppColors.neumorphicDarkDeep
+        : AppColors.neumorphicLightDeep;
     final recess = isDark
         ? AppColors.neumorphicDarkRecess
         : AppColors.neumorphicLightRecess;
     final border = isDark ? AppColors.hairlineDark : AppColors.hairline;
+    // Gene - Dec, 23, 2026: higher-contrast border for inputs, switches, and segmented controls
+    final controlBorder = isDark
+        ? AppColors.controlBorderDark
+        : AppColors.controlBorderLight;
     final accent = isDark ? AppColors.accentDark : AppColors.accentLight;
     final onAccent = isDark ? const Color(0xFF0F172A) : Colors.white;
     final textPrimary = isDark ? AppColors.textDark : AppColors.ink;
@@ -228,7 +245,9 @@ class AppTheme {
       outlineVariant: border,
       error: isDark ? AppColors.criticalDark : AppColors.critical,
       errorContainer: AppColors.alertDeep,
-      onError: Colors.white,
+      // Gene - Dec, 23, 2026: dark ink on light red error surface in dark mode for WCAG AA
+      onError: isDark ? const Color(0xFF0F172A) : Colors.white,
+      // onError: Colors.white,
       onErrorContainer: Colors.white,
     );
 
@@ -239,6 +258,8 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
+      // Gene - Dec, 23, 2026: keep padded 48dp hit targets across desktop and web too
+      materialTapTargetSize: MaterialTapTargetSize.padded,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: bg,
       canvasColor: bg,
@@ -278,7 +299,7 @@ class AppTheme {
         }),
         trackOutlineColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) return Colors.transparent;
-          return border;
+          return controlBorder;
         }),
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
@@ -291,7 +312,14 @@ class AppTheme {
             if (states.contains(WidgetState.selected)) return onAccent;
             return textSecondary;
           }),
-          side: WidgetStatePropertyAll(BorderSide(color: border, width: 1.0)),
+          minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
+          // Gene - Dec, 23, 2026: tighten horizontal segment padding so 2-3 labels fit 375px at 1.5x scale
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          ),
+          side: WidgetStatePropertyAll(
+            BorderSide(color: controlBorder, width: 1.0),
+          ),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(controlRadius),
@@ -304,6 +332,7 @@ class AppTheme {
           backgroundColor: accent,
           foregroundColor: onAccent,
           elevation: 0,
+          minimumSize: const Size(48, 48),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(controlRadius),
           ),
@@ -311,29 +340,44 @@ class AppTheme {
           textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
         ),
       ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          side: BorderSide(color: controlBorder, width: 1.0),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(controlRadius),
+          ),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(controlRadius),
+          ),
+        ),
+      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: recess,
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 10,
+        ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(controlRadius),
-          borderSide: BorderSide(color: border, width: 1.0),
+          borderSide: BorderSide(color: controlBorder, width: 1.0),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(controlRadius),
-          borderSide: BorderSide(color: border, width: 1.0),
+          borderSide: BorderSide(color: controlBorder, width: 1.0),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(controlRadius),
           borderSide: BorderSide(color: accent, width: 1.5),
         ),
       ),
-      dividerTheme: DividerThemeData(
-        color: border,
-        thickness: 1.0,
-        space: 1,
-      ),
+      dividerTheme: DividerThemeData(color: border, thickness: 1.0, space: 1),
     );
   }
 }

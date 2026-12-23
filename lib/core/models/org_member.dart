@@ -29,7 +29,8 @@ class OrgMember {
       userId: userId,
       role: json['role'] as String? ?? 'cashier',
       scopedNodeId: json['scoped_node_id'] as String?,
-      displayLabel: json['display_label'] as String? ??
+      displayLabel:
+          json['display_label'] as String? ??
           'User ${userId.length > 8 ? userId.substring(0, 8) : userId}',
     );
   }

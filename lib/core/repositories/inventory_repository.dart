@@ -8,6 +8,7 @@ import 'package:genexync/core/models/sync_event.dart';
 import 'package:genexync/core/services/connectivity_service.dart';
 import 'package:genexync/core/services/supabase_sync_service.dart';
 import 'package:uuid/uuid.dart';
+
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/models/pos_sale.dart';
 // import 'package:gx_sync/core/models/stock_node.dart';
@@ -133,8 +134,9 @@ class InventoryRepository {
     SyncEvent event, {
     Future<void> Function()? extraLocalWrites,
   }) async {
-    final offlineEnabled = await (_isOfflineModeEnabled?.call() ??
-        _db.settingsDao.getOfflineModeEnabled());
+    final offlineEnabled =
+        await (_isOfflineModeEnabled?.call() ??
+            _db.settingsDao.getOfflineModeEnabled());
 
     if (offlineEnabled) {
       await _db.syncOutboxDao.enqueueEvent(
@@ -187,17 +189,17 @@ class InventoryRepository {
     }
   }
 
-// /// Offline-first write layer for inventory movements, transfers, and POS checkouts.
-// class InventoryRepository {
-//   InventoryRepository(
-//     this._db, {
-//     Uuid? uuid,
-//     this.onLocalMutation,
-//   }) : _uuid = uuid ?? const Uuid();
-//
-//   final AppDatabase _db;
-//   final Uuid _uuid;
-//   final void Function()? onLocalMutation;
+  // /// Offline-first write layer for inventory movements, transfers, and POS checkouts.
+  // class InventoryRepository {
+  //   InventoryRepository(
+  //     this._db, {
+  //     Uuid? uuid,
+  //     this.onLocalMutation,
+  //   }) : _uuid = uuid ?? const Uuid();
+  //
+  //   final AppDatabase _db;
+  //   final Uuid _uuid;
+  //   final void Function()? onLocalMutation;
 
   Future<String> receiveStock({
     required String orgId,
@@ -454,7 +456,11 @@ class InventoryRepository {
     DateTime? occurredAt,
   }) async {
     if (lines.isEmpty) {
-      throw ArgumentError.value(lines, 'lines', 'At least one line is required');
+      throw ArgumentError.value(
+        lines,
+        'lines',
+        'At least one line is required',
+      );
     }
     for (final line in lines) {
       if (line.receivedBase < 0 || line.damagedBase < 0) {
@@ -462,13 +468,17 @@ class InventoryRepository {
       }
     }
 
-    final existingLines = await _db.transferDao.getTransferLines(orgId, transferId);
+    final existingLines = await _db.transferDao.getTransferLines(
+      orgId,
+      transferId,
+    );
     final byProduct = {for (final l in existingLines) l.productId: l};
     var hasVariance = false;
     for (final input in lines) {
       final orig = byProduct[input.productId];
       if (orig != null) {
-        final shortage = orig.dispatchedBase - input.receivedBase - input.damagedBase;
+        final shortage =
+            orig.dispatchedBase - input.receivedBase - input.damagedBase;
         if (input.damagedBase > 0 || shortage > 0) {
           hasVariance = true;
         }
@@ -592,7 +602,11 @@ class InventoryRepository {
     DateTime? soldAt,
   }) async {
     if (lines.isEmpty) {
-      throw ArgumentError.value(lines, 'lines', 'Sale must have at least one line');
+      throw ArgumentError.value(
+        lines,
+        'lines',
+        'Sale must have at least one line',
+      );
     }
 
     final resolvedLines = <PosSaleLine>[];
@@ -603,17 +617,20 @@ class InventoryRepository {
         throw ArgumentError.value(input.inputQty, 'inputQty', 'Must be > 0');
       }
 
-      final product =
-          await _db.catalogDao.getProductById(orgId, input.productId);
+      final product = await _db.catalogDao.getProductById(
+        orgId,
+        input.productId,
+      );
       if (product == null) {
-        throw StateError('Product ${input.productId} not found in local catalog');
+        throw StateError(
+          'Product ${input.productId} not found in local catalog',
+        );
       }
 
       var multiplier = 1;
       int? uomPriceMinor;
       if (input.productUomId != null) {
-        final uom =
-            await _db.catalogDao.getUomById(orgId, input.productUomId!);
+        final uom = await _db.catalogDao.getUomById(orgId, input.productUomId!);
         if (uom == null || uom.productId != input.productId) {
           throw StateError(
             'UOM ${input.productUomId} is invalid for product ${input.productId}',
@@ -624,7 +641,8 @@ class InventoryRepository {
       }
 
       final qtyBase = input.inputQty * multiplier;
-      final unitPriceMinor = input.unitPriceMinorOverride ??
+      final unitPriceMinor =
+          input.unitPriceMinorOverride ??
           uomPriceMinor ??
           (product.priceMinor * multiplier);
       final lineTotalMinor = unitPriceMinor * input.inputQty;
@@ -709,7 +727,11 @@ class InventoryRepository {
     DateTime? occurredAt,
   }) async {
     if (lines.isEmpty) {
-      throw ArgumentError.value(lines, 'lines', 'Return must have at least one line');
+      throw ArgumentError.value(
+        lines,
+        'lines',
+        'Return must have at least one line',
+      );
     }
 
     final payloads = <PosReturnLinePayload>[];
@@ -817,7 +839,11 @@ class InventoryRepository {
     List<MovementLineInput> inputs,
   ) async {
     if (inputs.isEmpty) {
-      throw ArgumentError.value(inputs, 'lines', 'At least one line is required');
+      throw ArgumentError.value(
+        inputs,
+        'lines',
+        'At least one line is required',
+      );
     }
 
     final result = <MovementLinePayload>[];
@@ -825,8 +851,11 @@ class InventoryRepository {
       if (input.inputQty <= 0) {
         throw ArgumentError.value(input.inputQty, 'inputQty', 'Must be > 0');
       }
-      final multiplier =
-          await _resolveMultiplier(orgId, input.productId, input.uomId);
+      final multiplier = await _resolveMultiplier(
+        orgId,
+        input.productId,
+        input.uomId,
+      );
       result.add(
         MovementLinePayload(
           productId: input.productId,

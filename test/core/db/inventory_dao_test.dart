@@ -7,6 +7,7 @@ import 'package:genexync/core/models/pos_sale.dart';
 import 'package:genexync/core/models/product_catalog.dart';
 import 'package:genexync/core/models/stock_node.dart';
 import 'package:genexync/core/models/sync_event.dart';
+
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/models/inventory_balance.dart';
 // import 'package:gx_sync/core/models/pos_sale.dart';
@@ -154,7 +155,11 @@ void main() {
 
     final now = DateTime.utc(2026, 12, 6, 9, 0);
     // Initial server balance on deptRetail is 50
-    var bal = await db.inventoryDao.getEffectiveBalance(orgId, deptRetail, prodWater);
+    var bal = await db.inventoryDao.getEffectiveBalance(
+      orgId,
+      deptRetail,
+      prodWater,
+    );
     expect(bal.effectiveOnHandBase, 50);
 
     // Enqueue offline POS sale (-3 pcs)
@@ -184,7 +189,11 @@ void main() {
       createdAt: now,
     );
 
-    bal = await db.inventoryDao.getEffectiveBalance(orgId, deptRetail, prodWater);
+    bal = await db.inventoryDao.getEffectiveBalance(
+      orgId,
+      deptRetail,
+      prodWater,
+    );
     expect(bal.serverOnHandBase, 50);
     expect(bal.pendingDeltaBase, -3);
     expect(bal.effectiveOnHandBase, 47);
@@ -209,7 +218,9 @@ void main() {
       createdAt: now.add(const Duration(seconds: 1)),
     );
 
-    final whList = await db.inventoryDao.watchEffectiveBalances(orgId, whMain).first;
+    final whList = await db.inventoryDao
+        .watchEffectiveBalances(orgId, whMain)
+        .first;
     expect(whList, [
       const EffectiveBalance(
         orgId: orgId,
@@ -253,13 +264,21 @@ void main() {
       ),
     );
 
-    bal = await db.inventoryDao.getEffectiveBalance(orgId, deptRetail, prodWater);
+    bal = await db.inventoryDao.getEffectiveBalance(
+      orgId,
+      deptRetail,
+      prodWater,
+    );
     expect(bal.serverOnHandBase, 47);
     expect(bal.pendingDeltaBase, 0);
     expect(bal.effectiveOnHandBase, 47);
 
     // Rejected receive rolled back cleanly (whMain back to 0)
-    final whBal = await db.inventoryDao.getEffectiveBalance(orgId, whMain, prodWater);
+    final whBal = await db.inventoryDao.getEffectiveBalance(
+      orgId,
+      whMain,
+      prodWater,
+    );
     expect(whBal.effectiveOnHandBase, 0);
 
     final failed = await db.syncOutboxDao.watchFailedEvents(orgId).first;
@@ -268,40 +287,43 @@ void main() {
     expect(await db.syncOutboxDao.getCursor(orgId, 'all'), 11);
   });
 
-  test('SyncOutboxDao applies exponential backoff on transient failures', () async {
-    final t0 = DateTime.utc(2026, 12, 6, 10, 0, 0);
-    await db.syncOutboxDao.enqueueEvent(
-      StockAdjustmentEvent(
-        idempotencyKey: 'idem-adj-1',
-        orgId: orgId,
-        deviceId: 'dev-1',
-        occurredAt: t0,
-        targetNodeId: whMain,
-        productId: prodWater,
-        deltaBase: 5,
-      ),
-      createdAt: t0,
-    );
+  test(
+    'SyncOutboxDao applies exponential backoff on transient failures',
+    () async {
+      final t0 = DateTime.utc(2026, 12, 6, 10, 0, 0);
+      await db.syncOutboxDao.enqueueEvent(
+        StockAdjustmentEvent(
+          idempotencyKey: 'idem-adj-1',
+          orgId: orgId,
+          deviceId: 'dev-1',
+          occurredAt: t0,
+          targetNodeId: whMain,
+          productId: prodWater,
+          deltaBase: 5,
+        ),
+        createdAt: t0,
+      );
 
-    await db.syncOutboxDao.markBatchRetry(
-      ['idem-adj-1'],
-      errorMessage: 'SocketException',
-      now: t0,
-    );
+      await db.syncOutboxDao.markBatchRetry(
+        ['idem-adj-1'],
+        errorMessage: 'SocketException',
+        now: t0,
+      );
 
-    // Not eligible 1s later (backoff is 2s on retry 1)
-    var due = await db.syncOutboxDao.fetchPendingBatch(
-      orgId,
-      now: t0.add(const Duration(seconds: 1)),
-    );
-    expect(due, isEmpty);
+      // Not eligible 1s later (backoff is 2s on retry 1)
+      var due = await db.syncOutboxDao.fetchPendingBatch(
+        orgId,
+        now: t0.add(const Duration(seconds: 1)),
+      );
+      expect(due, isEmpty);
 
-    // Eligible 2s later
-    due = await db.syncOutboxDao.fetchPendingBatch(
-      orgId,
-      now: t0.add(const Duration(seconds: 2)),
-    );
-    expect(due, hasLength(1));
-    expect(due.first.retryCount, 1);
-  });
+      // Eligible 2s later
+      due = await db.syncOutboxDao.fetchPendingBatch(
+        orgId,
+        now: t0.add(const Duration(seconds: 2)),
+      );
+      expect(due, hasLength(1));
+      expect(due.first.retryCount, 1);
+    },
+  );
 }

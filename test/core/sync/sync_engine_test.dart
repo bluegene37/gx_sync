@@ -11,6 +11,7 @@ import 'package:genexync/core/repositories/inventory_repository.dart';
 import 'package:genexync/core/services/connectivity_service.dart';
 import 'package:genexync/core/services/supabase_sync_service.dart';
 import 'package:genexync/core/sync/sync_engine.dart';
+
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/models/product_catalog.dart';
 // import 'package:gx_sync/core/models/stock_node.dart';
@@ -22,7 +23,7 @@ import 'package:genexync/core/sync/sync_engine.dart';
 
 class FakeConnectivityMonitor implements ConnectivityMonitor {
   FakeConnectivityMonitor({bool initialOnline = true})
-      : _online = initialOnline;
+    : _online = initialOnline;
 
   bool _online;
   final _controller = StreamController<bool>.broadcast();
@@ -46,14 +47,16 @@ class FakeSyncRemoteService implements SyncRemoteService {
     String orgId,
     String deviceId,
     List<Map<String, dynamic>> events,
-  )? onPush;
+  )?
+  onPush;
 
   Future<SyncPullResponse> Function(
     String orgId,
     int cursor,
     String? nodeId,
     int limit,
-  )? onPull;
+  )?
+  onPull;
 
   int pushCalls = 0;
   int pullCalls = 0;
@@ -240,15 +243,19 @@ void main() {
     expect(offlineResult.skippedOffline, isTrue);
     expect(remote.pushCalls, 0);
 
-    var bal = await db.inventoryDao.getEffectiveBalance(orgId, branch1, prodWater);
+    var bal = await db.inventoryDao.getEffectiveBalance(
+      orgId,
+      branch1,
+      prodWater,
+    );
     expect(bal.effectiveOnHandBase, 46);
     expect(bal.pendingDeltaBase, -4);
 
     // Track every emitted balance during reconnect sync -> must NEVER flicker away from 46
     final seenEffective = <int>[];
-    final sub = db.inventoryDao
-        .watchEffectiveBalances(orgId, branch1)
-        .listen((list) {
+    final sub = db.inventoryDao.watchEffectiveBalances(orgId, branch1).listen((
+      list,
+    ) {
       if (list.isNotEmpty) {
         seenEffective.add(list.first.effectiveOnHandBase);
       }
@@ -288,30 +295,30 @@ void main() {
     );
 
     remote.onPush = (_, _, events) async => [
-          SyncEventAck(
-            idempotencyKey: key1,
-            status: SyncAckStatus.applied,
-            serverSyncSeq: 6,
-          ),
-          SyncEventAck(
-            idempotencyKey: key2,
-            status: SyncAckStatus.rejected,
-            errorMessage: 'INSUFFICIENT_STOCK',
-          ),
-        ];
+      SyncEventAck(
+        idempotencyKey: key1,
+        status: SyncAckStatus.applied,
+        serverSyncSeq: 6,
+      ),
+      SyncEventAck(
+        idempotencyKey: key2,
+        status: SyncAckStatus.rejected,
+        errorMessage: 'INSUFFICIENT_STOCK',
+      ),
+    ];
     remote.onPull = (_, _, _, _) async => const SyncPullResponse(
-          nextCursor: 6,
-          hasMore: false,
-          stockBalances: [
-            ServerStockBalance(
-              orgId: orgId,
-              nodeId: branch1,
-              productId: prodWater,
-              onHandBase: 60,
-              syncSeq: 6,
-            ),
-          ],
-        );
+      nextCursor: 6,
+      hasMore: false,
+      stockBalances: [
+        ServerStockBalance(
+          orgId: orgId,
+          nodeId: branch1,
+          productId: prodWater,
+          onHandBase: 60,
+          syncSeq: 6,
+        ),
+      ],
+    );
 
     final engine = SyncEngine(
       db: db,
@@ -325,7 +332,11 @@ void main() {
     expect(result.appliedCount, 1);
     expect(result.rejectedCount, 1);
 
-    final bal = await db.inventoryDao.getEffectiveBalance(orgId, branch1, prodWater);
+    final bal = await db.inventoryDao.getEffectiveBalance(
+      orgId,
+      branch1,
+      prodWater,
+    );
     expect(bal.effectiveOnHandBase, 60);
     expect(bal.pendingDeltaBase, 0);
 
@@ -375,55 +386,62 @@ void main() {
     await engine.dispose();
   });
 
-  test('multi-page pull loops until hasMore is false and saves final cursor', () async {
-    connectivity.setOnline(true);
+  test(
+    'multi-page pull loops until hasMore is false and saves final cursor',
+    () async {
+      connectivity.setOnline(true);
 
-    remote.onPull = (_, cursor, _, _) async {
-      if (cursor == 5) {
+      remote.onPull = (_, cursor, _, _) async {
+        if (cursor == 5) {
+          return const SyncPullResponse(
+            nextCursor: 8,
+            hasMore: true,
+            stockBalances: [
+              ServerStockBalance(
+                orgId: orgId,
+                nodeId: branch1,
+                productId: prodWater,
+                onHandBase: 55,
+                syncSeq: 8,
+              ),
+            ],
+          );
+        }
         return const SyncPullResponse(
-          nextCursor: 8,
-          hasMore: true,
+          nextCursor: 12,
+          hasMore: false,
           stockBalances: [
             ServerStockBalance(
               orgId: orgId,
               nodeId: branch1,
               productId: prodWater,
-              onHandBase: 55,
-              syncSeq: 8,
+              onHandBase: 62,
+              syncSeq: 12,
             ),
           ],
         );
-      }
-      return const SyncPullResponse(
-        nextCursor: 12,
-        hasMore: false,
-        stockBalances: [
-          ServerStockBalance(
-            orgId: orgId,
-            nodeId: branch1,
-            productId: prodWater,
-            onHandBase: 62,
-            syncSeq: 12,
-          ),
-        ],
+      };
+
+      final engine = SyncEngine(
+        db: db,
+        remote: remote,
+        connectivity: connectivity,
+        orgId: orgId,
+        deviceId: deviceId,
       );
-    };
 
-    final engine = SyncEngine(
-      db: db,
-      remote: remote,
-      connectivity: connectivity,
-      orgId: orgId,
-      deviceId: deviceId,
-    );
+      final res = await engine.syncNow();
+      expect(res.pulledPages, 2);
+      expect(remote.pullCalls, 2);
+      expect(await db.syncOutboxDao.getCursor(orgId, 'all'), 12);
 
-    final res = await engine.syncNow();
-    expect(res.pulledPages, 2);
-    expect(remote.pullCalls, 2);
-    expect(await db.syncOutboxDao.getCursor(orgId, 'all'), 12);
-
-    final bal = await db.inventoryDao.getEffectiveBalance(orgId, branch1, prodWater);
-    expect(bal.serverOnHandBase, 62);
-    await engine.dispose();
-  });
+      final bal = await db.inventoryDao.getEffectiveBalance(
+        orgId,
+        branch1,
+        prodWater,
+      );
+      expect(bal.serverOnHandBase, 62);
+      await engine.dispose();
+    },
+  );
 }

@@ -33,10 +33,11 @@ class CatalogDao extends DatabaseAccessor<AppDatabase> with _$CatalogDaoMixin {
   }
 
   Future<List<StockNode>> getNodes(String orgId) async {
-    final rows = await (select(stockNodesTable)
-          ..where((t) => t.orgId.equals(orgId) & t.isActive.equals(true))
-          ..orderBy([(t) => OrderingTerm.asc(t.name)]))
-        .get();
+    final rows =
+        await (select(stockNodesTable)
+              ..where((t) => t.orgId.equals(orgId) & t.isActive.equals(true))
+              ..orderBy([(t) => OrderingTerm.asc(t.name)]))
+            .get();
     return rows.map(_mapNode).toList();
   }
 
@@ -48,9 +49,10 @@ class CatalogDao extends DatabaseAccessor<AppDatabase> with _$CatalogDaoMixin {
   }
 
   Future<PosTerminal?> getTerminalById(String orgId, String terminalId) async {
-    final row = await (select(posTerminalsTable)
-          ..where((t) => t.orgId.equals(orgId) & t.id.equals(terminalId)))
-        .getSingleOrNull();
+    final row =
+        await (select(posTerminalsTable)
+              ..where((t) => t.orgId.equals(orgId) & t.id.equals(terminalId)))
+            .getSingleOrNull();
     return row == null ? null : _mapTerminal(row);
   }
 
@@ -62,9 +64,10 @@ class CatalogDao extends DatabaseAccessor<AppDatabase> with _$CatalogDaoMixin {
   }
 
   Future<Product?> getProductById(String orgId, String productId) async {
-    final row = await (select(productsTable)
-          ..where((t) => t.orgId.equals(orgId) & t.id.equals(productId)))
-        .getSingleOrNull();
+    final row =
+        await (select(productsTable)
+              ..where((t) => t.orgId.equals(orgId) & t.id.equals(productId)))
+            .getSingleOrNull();
     return row == null ? null : _mapProduct(row);
   }
 
@@ -91,18 +94,19 @@ class CatalogDao extends DatabaseAccessor<AppDatabase> with _$CatalogDaoMixin {
   }
 
   ProductBarcode _mapBarcode(ProductBarcodeRow row) => ProductBarcode(
-        id: row.id,
-        orgId: row.orgId,
-        productId: row.productId,
-        productUomId: row.productUomId,
-        barcode: row.barcode,
-        syncSeq: row.syncSeq,
-      );
+    id: row.id,
+    orgId: row.orgId,
+    productId: row.productId,
+    productUomId: row.productUomId,
+    barcode: row.barcode,
+    syncSeq: row.syncSeq,
+  );
 
   Future<ProductUom?> getUomById(String orgId, String uomId) async {
-    final row = await (select(productUomsTable)
-          ..where((t) => t.orgId.equals(orgId) & t.id.equals(uomId)))
-        .getSingleOrNull();
+    final row =
+        await (select(productUomsTable)
+              ..where((t) => t.orgId.equals(orgId) & t.id.equals(uomId)))
+            .getSingleOrNull();
     return row == null ? null : _mapUom(row);
   }
 
@@ -110,21 +114,21 @@ class CatalogDao extends DatabaseAccessor<AppDatabase> with _$CatalogDaoMixin {
     String orgId,
     String barcode,
   ) async {
-    final query = select(productBarcodesTable).join([
-      innerJoin(
-        productsTable,
-        productsTable.id.equalsExp(productBarcodesTable.productId),
-      ),
-      innerJoin(
-        productUomsTable,
-        productUomsTable.id.equalsExp(productBarcodesTable.productUomId),
-      ),
-    ])
-      ..where(
-        productBarcodesTable.orgId.equals(orgId) &
-            productBarcodesTable.barcode.equals(barcode) &
-            productsTable.isActive.equals(true),
-      );
+    final query =
+        select(productBarcodesTable).join([
+          innerJoin(
+            productsTable,
+            productsTable.id.equalsExp(productBarcodesTable.productId),
+          ),
+          innerJoin(
+            productUomsTable,
+            productUomsTable.id.equalsExp(productBarcodesTable.productUomId),
+          ),
+        ])..where(
+          productBarcodesTable.orgId.equals(orgId) &
+              productBarcodesTable.barcode.equals(barcode) &
+              productsTable.isActive.equals(true),
+        );
 
     final row = await query.getSingleOrNull();
     if (row == null) return null;
@@ -137,51 +141,51 @@ class CatalogDao extends DatabaseAccessor<AppDatabase> with _$CatalogDaoMixin {
   }
 
   StockNode _mapNode(StockNodeRow row) => StockNode(
-        id: row.id,
-        orgId: row.orgId,
-        parentId: row.parentId,
-        nodeType: StockNodeType.fromWire(row.nodeType),
-        code: row.code,
-        name: row.name,
-        isSystem: row.isSystem,
-        allowNegativeStock: row.allowNegativeStock,
-        isActive: row.isActive,
-        syncSeq: row.syncSeq,
-      );
+    id: row.id,
+    orgId: row.orgId,
+    parentId: row.parentId,
+    nodeType: StockNodeType.fromWire(row.nodeType),
+    code: row.code,
+    name: row.name,
+    isSystem: row.isSystem,
+    allowNegativeStock: row.allowNegativeStock,
+    isActive: row.isActive,
+    syncSeq: row.syncSeq,
+  );
 
   PosTerminal _mapTerminal(PosTerminalRow row) => PosTerminal(
-        id: row.id,
-        orgId: row.orgId,
-        locationNodeId: row.locationNodeId,
-        stockNodeId: row.stockNodeId,
-        code: row.code,
-        name: row.name,
-        isActive: row.isActive,
-        syncSeq: row.syncSeq,
-      );
+    id: row.id,
+    orgId: row.orgId,
+    locationNodeId: row.locationNodeId,
+    stockNodeId: row.stockNodeId,
+    code: row.code,
+    name: row.name,
+    isActive: row.isActive,
+    syncSeq: row.syncSeq,
+  );
 
   Product _mapProduct(ProductRow row) => Product(
-        id: row.id,
-        orgId: row.orgId,
-        sku: row.sku,
-        name: row.name,
-        baseUom: row.baseUom,
-        costMinor: row.costMinor,
-        priceMinor: row.priceMinor,
-        isActive: row.isActive,
-        syncSeq: row.syncSeq,
-      );
+    id: row.id,
+    orgId: row.orgId,
+    sku: row.sku,
+    name: row.name,
+    baseUom: row.baseUom,
+    costMinor: row.costMinor,
+    priceMinor: row.priceMinor,
+    isActive: row.isActive,
+    syncSeq: row.syncSeq,
+  );
 
   ProductUom _mapUom(ProductUomRow row) => ProductUom(
-        id: row.id,
-        orgId: row.orgId,
-        productId: row.productId,
-        uomCode: row.uomCode,
-        name: row.name,
-        multiplierToBase: row.multiplierToBase,
-        sellPriceMinor: row.sellPriceMinor,
-        isDefaultReceive: row.isDefaultReceive,
-        isDefaultSell: row.isDefaultSell,
-        syncSeq: row.syncSeq,
-      );
+    id: row.id,
+    orgId: row.orgId,
+    productId: row.productId,
+    uomCode: row.uomCode,
+    name: row.name,
+    multiplierToBase: row.multiplierToBase,
+    sellPriceMinor: row.sellPriceMinor,
+    isDefaultReceive: row.isDefaultReceive,
+    isDefaultSell: row.isDefaultSell,
+    syncSeq: row.syncSeq,
+  );
 }

@@ -4,6 +4,7 @@ import 'package:genexync/core/models/pos_sale.dart';
 import 'package:genexync/core/models/product_catalog.dart';
 import 'package:genexync/core/models/stock_node.dart';
 import 'package:genexync/core/models/stock_transfer.dart';
+
 // import 'package:gx_sync/core/models/inventory_balance.dart';
 // import 'package:gx_sync/core/models/pos_sale.dart';
 // import 'package:gx_sync/core/models/product_catalog.dart';
@@ -57,13 +58,13 @@ class MovementLinePayload {
   final int? requestedBase;
 
   Map<String, dynamic> toRpcJson() => {
-        if (lineId != null) 'line_id': lineId,
-        'product_id': productId,
-        if (inputUomId != null) 'input_uom_id': inputUomId,
-        if (inputQty != null) 'input_qty': inputQty,
-        'qty_base': qtyBase,
-        if (requestedBase != null) 'requested_base': requestedBase,
-      };
+    if (lineId != null) 'line_id': lineId,
+    'product_id': productId,
+    if (inputUomId != null) 'input_uom_id': inputUomId,
+    if (inputQty != null) 'input_qty': inputQty,
+    'qty_base': qtyBase,
+    if (requestedBase != null) 'requested_base': requestedBase,
+  };
 }
 // class MovementLinePayload {
 //   const MovementLinePayload({
@@ -101,10 +102,10 @@ class TransferReceiveLinePayload {
   final int damagedBase;
 
   Map<String, dynamic> toRpcJson() => {
-        'product_id': productId,
-        'received_base': receivedBase,
-        'damaged_base': damagedBase,
-      };
+    'product_id': productId,
+    'received_base': receivedBase,
+    'damaged_base': damagedBase,
+  };
 }
 
 class PosReturnLinePayload {
@@ -123,12 +124,12 @@ class PosReturnLinePayload {
   final bool isDamaged;
 
   Map<String, dynamic> toRpcJson() => {
-        'product_id': productId,
-        if (productUomId != null) 'product_uom_id': productUomId,
-        if (inputQty != null) 'input_qty': inputQty,
-        'qty_base': qtyBase,
-        'is_damaged': isDamaged,
-      };
+    'product_id': productId,
+    if (productUomId != null) 'product_uom_id': productUomId,
+    if (inputQty != null) 'input_qty': inputQty,
+    'qty_base': qtyBase,
+    'is_damaged': isDamaged,
+  };
 }
 
 /// Sealed command union sent to Supabase `sync_push_batch` and queued in Drift.
@@ -150,11 +151,11 @@ sealed class SyncEvent {
   List<LocalStockDelta> toLocalDeltas();
 
   Map<String, dynamic> toRpcJson() => {
-        'idempotency_key': idempotencyKey,
-        'event_type': eventType,
-        'occurred_at': occurredAt.toUtc().toIso8601String(),
-        'payload': toPayloadJson(),
-      };
+    'idempotency_key': idempotencyKey,
+    'event_type': eventType,
+    'occurred_at': occurredAt.toUtc().toIso8601String(),
+    'payload': toPayloadJson(),
+  };
 }
 
 class ReceiveStockEvent extends SyncEvent {
@@ -177,20 +178,20 @@ class ReceiveStockEvent extends SyncEvent {
 
   @override
   Map<String, dynamic> toPayloadJson() => {
-        'target_node_id': targetNodeId,
-        if (referenceId != null) 'reference_id': referenceId,
-        'lines': lines.map((l) => l.toRpcJson()).toList(),
-      };
+    'target_node_id': targetNodeId,
+    if (referenceId != null) 'reference_id': referenceId,
+    'lines': lines.map((l) => l.toRpcJson()).toList(),
+  };
 
   @override
   List<LocalStockDelta> toLocalDeltas() => [
-        for (final line in lines)
-          LocalStockDelta(
-            nodeId: targetNodeId,
-            productId: line.productId,
-            deltaBase: line.qtyBase,
-          ),
-      ];
+    for (final line in lines)
+      LocalStockDelta(
+        nodeId: targetNodeId,
+        productId: line.productId,
+        deltaBase: line.qtyBase,
+      ),
+  ];
 }
 
 // Gene - Dec, 20, 2026: add transfer request and cancel sync events
@@ -220,13 +221,13 @@ class TransferRequestEvent extends SyncEvent {
 
   @override
   Map<String, dynamic> toPayloadJson() => {
-        'transfer_id': transferId,
-        'transfer_no': transferNo,
-        'from_node_id': fromNodeId,
-        'to_node_id': toNodeId,
-        if (notes != null) 'notes': notes,
-        'lines': lines.map((l) => l.toRpcJson()).toList(),
-      };
+    'transfer_id': transferId,
+    'transfer_no': transferNo,
+    'from_node_id': fromNodeId,
+    'to_node_id': toNodeId,
+    if (notes != null) 'notes': notes,
+    'lines': lines.map((l) => l.toRpcJson()).toList(),
+  };
 
   @override
   List<LocalStockDelta> toLocalDeltas() => const [];
@@ -250,9 +251,9 @@ class TransferCancelEvent extends SyncEvent {
 
   @override
   Map<String, dynamic> toPayloadJson() => {
-        'transfer_id': transferId,
-        if (reason != null) 'reason': reason,
-      };
+    'transfer_id': transferId,
+    if (reason != null) 'reason': reason,
+  };
 
   @override
   List<LocalStockDelta> toLocalDeltas() => const [];
@@ -284,23 +285,23 @@ class TransferDispatchEvent extends SyncEvent {
 
   @override
   Map<String, dynamic> toPayloadJson() => {
-        'transfer_id': transferId,
-        'transfer_no': transferNo,
-        'from_node_id': fromNodeId,
-        'to_node_id': toNodeId,
-        if (notes != null) 'notes': notes,
-        'lines': lines.map((l) => l.toRpcJson()).toList(),
-      };
+    'transfer_id': transferId,
+    'transfer_no': transferNo,
+    'from_node_id': fromNodeId,
+    'to_node_id': toNodeId,
+    if (notes != null) 'notes': notes,
+    'lines': lines.map((l) => l.toRpcJson()).toList(),
+  };
 
   @override
   List<LocalStockDelta> toLocalDeltas() => [
-        for (final line in lines)
-          LocalStockDelta(
-            nodeId: fromNodeId,
-            productId: line.productId,
-            deltaBase: -line.qtyBase,
-          ),
-      ];
+    for (final line in lines)
+      LocalStockDelta(
+        nodeId: fromNodeId,
+        productId: line.productId,
+        deltaBase: -line.qtyBase,
+      ),
+  ];
 }
 
 class TransferReceiveEvent extends SyncEvent {
@@ -323,20 +324,20 @@ class TransferReceiveEvent extends SyncEvent {
 
   @override
   Map<String, dynamic> toPayloadJson() => {
-        'transfer_id': transferId,
-        'lines': lines.map((l) => l.toRpcJson()).toList(),
-      };
+    'transfer_id': transferId,
+    'lines': lines.map((l) => l.toRpcJson()).toList(),
+  };
 
   @override
   List<LocalStockDelta> toLocalDeltas() => [
-        for (final line in lines)
-          if (line.receivedBase > 0)
-            LocalStockDelta(
-              nodeId: toNodeId,
-              productId: line.productId,
-              deltaBase: line.receivedBase,
-            ),
-      ];
+    for (final line in lines)
+      if (line.receivedBase > 0)
+        LocalStockDelta(
+          nodeId: toNodeId,
+          productId: line.productId,
+          deltaBase: line.receivedBase,
+        ),
+  ];
 }
 
 class DirectTransferEvent extends SyncEvent {
@@ -361,27 +362,27 @@ class DirectTransferEvent extends SyncEvent {
 
   @override
   Map<String, dynamic> toPayloadJson() => {
-        'transfer_id': transferId,
-        'from_node_id': fromNodeId,
-        'to_node_id': toNodeId,
-        'lines': lines.map((l) => l.toRpcJson()).toList(),
-      };
+    'transfer_id': transferId,
+    'from_node_id': fromNodeId,
+    'to_node_id': toNodeId,
+    'lines': lines.map((l) => l.toRpcJson()).toList(),
+  };
 
   @override
   List<LocalStockDelta> toLocalDeltas() => [
-        for (final line in lines) ...[
-          LocalStockDelta(
-            nodeId: fromNodeId,
-            productId: line.productId,
-            deltaBase: -line.qtyBase,
-          ),
-          LocalStockDelta(
-            nodeId: toNodeId,
-            productId: line.productId,
-            deltaBase: line.qtyBase,
-          ),
-        ],
-      ];
+    for (final line in lines) ...[
+      LocalStockDelta(
+        nodeId: fromNodeId,
+        productId: line.productId,
+        deltaBase: -line.qtyBase,
+      ),
+      LocalStockDelta(
+        nodeId: toNodeId,
+        productId: line.productId,
+        deltaBase: line.qtyBase,
+      ),
+    ],
+  ];
 }
 
 class PosSaleEvent extends SyncEvent {
@@ -412,22 +413,22 @@ class PosSaleEvent extends SyncEvent {
 
   @override
   Map<String, dynamic> toPayloadJson() => {
-        'sale_id': saleId,
-        'pos_terminal_id': posTerminalId,
-        'receipt_no': receiptNo,
-        'total_minor': totalMinor,
-        'lines': lines.map((l) => l.toRpcJson()).toList(),
-      };
+    'sale_id': saleId,
+    'pos_terminal_id': posTerminalId,
+    'receipt_no': receiptNo,
+    'total_minor': totalMinor,
+    'lines': lines.map((l) => l.toRpcJson()).toList(),
+  };
 
   @override
   List<LocalStockDelta> toLocalDeltas() => [
-        for (final line in lines)
-          LocalStockDelta(
-            nodeId: stockNodeId,
-            productId: line.productId,
-            deltaBase: -line.qtyBase,
-          ),
-      ];
+    for (final line in lines)
+      LocalStockDelta(
+        nodeId: stockNodeId,
+        productId: line.productId,
+        deltaBase: -line.qtyBase,
+      ),
+  ];
 }
 
 class PosReturnEvent extends SyncEvent {
@@ -455,22 +456,22 @@ class PosReturnEvent extends SyncEvent {
 
   @override
   Map<String, dynamic> toPayloadJson() => {
-        'pos_terminal_id': posTerminalId,
-        if (originalSaleId != null) 'original_sale_id': originalSaleId,
-        'mark_refunded': markRefunded,
-        'lines': lines.map((l) => l.toRpcJson()).toList(),
-      };
+    'pos_terminal_id': posTerminalId,
+    if (originalSaleId != null) 'original_sale_id': originalSaleId,
+    'mark_refunded': markRefunded,
+    'lines': lines.map((l) => l.toRpcJson()).toList(),
+  };
 
   @override
   List<LocalStockDelta> toLocalDeltas() => [
-        for (final line in lines)
-          if (!line.isDamaged)
-            LocalStockDelta(
-              nodeId: stockNodeId,
-              productId: line.productId,
-              deltaBase: line.qtyBase,
-            ),
-      ];
+    for (final line in lines)
+      if (!line.isDamaged)
+        LocalStockDelta(
+          nodeId: stockNodeId,
+          productId: line.productId,
+          deltaBase: line.qtyBase,
+        ),
+  ];
 }
 // class PosReturnEvent extends SyncEvent {
 //   const PosReturnEvent({
@@ -535,21 +536,21 @@ class StockAdjustmentEvent extends SyncEvent {
 
   @override
   Map<String, dynamic> toPayloadJson() => {
-        'target_node_id': targetNodeId,
-        'product_id': productId,
-        'delta_base': deltaBase,
-        'reason': reason,
-        if (note != null) 'note': note,
-      };
+    'target_node_id': targetNodeId,
+    'product_id': productId,
+    'delta_base': deltaBase,
+    'reason': reason,
+    if (note != null) 'note': note,
+  };
 
   @override
   List<LocalStockDelta> toLocalDeltas() => [
-        LocalStockDelta(
-          nodeId: targetNodeId,
-          productId: productId,
-          deltaBase: deltaBase,
-        ),
-      ];
+    LocalStockDelta(
+      nodeId: targetNodeId,
+      productId: productId,
+      deltaBase: deltaBase,
+    ),
+  ];
 }
 
 enum SyncAckStatus {
@@ -654,7 +655,10 @@ class SyncPullResponse {
 
   factory SyncPullResponse.fromJson(Map<String, dynamic> json) {
     final changes = (json['changes'] as Map<String, dynamic>?) ?? const {};
-    List<T> parseList<T>(String key, T Function(Map<String, dynamic>) fromJson) {
+    List<T> parseList<T>(
+      String key,
+      T Function(Map<String, dynamic>) fromJson,
+    ) {
       final raw = changes[key] as List<dynamic>? ?? const [];
       return raw
           .map((e) => fromJson(Map<String, dynamic>.from(e as Map)))
@@ -671,10 +675,14 @@ class SyncPullResponse {
       productBarcodes: parseList('product_barcodes', ProductBarcode.fromJson),
       stockBalances: parseList('stock_balances', ServerStockBalance.fromJson),
       stockTransfers: parseList('stock_transfers', StockTransfer.fromJson),
-      stockTransferLines:
-          parseList('stock_transfer_lines', StockTransferLine.fromJson),
-      stockDiscrepancies:
-          parseList('stock_discrepancies', StockDiscrepancy.fromJson),
+      stockTransferLines: parseList(
+        'stock_transfer_lines',
+        StockTransferLine.fromJson,
+      ),
+      stockDiscrepancies: parseList(
+        'stock_discrepancies',
+        StockDiscrepancy.fromJson,
+      ),
     );
   }
 }

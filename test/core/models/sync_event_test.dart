@@ -5,6 +5,7 @@ import 'package:genexync/core/models/pos_sale.dart';
 import 'package:genexync/core/models/product_catalog.dart';
 import 'package:genexync/core/models/stock_node.dart';
 import 'package:genexync/core/models/sync_event.dart';
+
 // import 'package:gx_sync/core/models/inventory_balance.dart';
 // import 'package:gx_sync/core/models/pos_sale.dart';
 // import 'package:gx_sync/core/models/product_catalog.dart';
@@ -73,55 +74,64 @@ void main() {
 
       final deltas = event.toLocalDeltas();
       expect(deltas, hasLength(2));
-      expect(deltas[0], const LocalStockDelta(
-        nodeId: 'dept-retail',
-        productId: 'prod-water',
-        deltaBase: -20,
-      ));
-      expect(deltas[1], const LocalStockDelta(
-        nodeId: 'pos-station-2',
-        productId: 'prod-water',
-        deltaBase: 20,
-      ));
-    });
-
-    test('PosSaleEvent deducts from terminal stockNodeId and preserves snapshot', () {
-      final event = PosSaleEvent(
-        idempotencyKey: 'idem-3',
-        orgId: 'org-1',
-        deviceId: 'dev-pos-2',
-        occurredAt: now,
-        saleId: 'sale-1',
-        posTerminalId: 'pos-2',
-        locationNodeId: 'dept-retail',
-        stockNodeId: 'pos-station-2',
-        receiptNo: 'RCP-001',
-        totalMinor: 450,
-        lines: const [
-          PosSaleLine(
-            productId: 'prod-water',
-            productUomId: 'uom-pcs',
-            inputQty: 3,
-            qtyBase: 3,
-            unitPriceMinor: 150,
-            lineTotalMinor: 450,
-          ),
-        ],
+      expect(
+        deltas[0],
+        const LocalStockDelta(
+          nodeId: 'dept-retail',
+          productId: 'prod-water',
+          deltaBase: -20,
+        ),
       );
-
-      final deltas = event.toLocalDeltas();
-      expect(deltas, [
+      expect(
+        deltas[1],
         const LocalStockDelta(
           nodeId: 'pos-station-2',
           productId: 'prod-water',
-          deltaBase: -3,
+          deltaBase: 20,
         ),
-      ]);
-      final payload = event.toRpcJson()['payload'] as Map<String, dynamic>;
-      expect(payload['pos_terminal_id'], 'pos-2');
-      expect(payload['receipt_no'], 'RCP-001');
-      expect(payload['total_minor'], 450);
+      );
     });
+
+    test(
+      'PosSaleEvent deducts from terminal stockNodeId and preserves snapshot',
+      () {
+        final event = PosSaleEvent(
+          idempotencyKey: 'idem-3',
+          orgId: 'org-1',
+          deviceId: 'dev-pos-2',
+          occurredAt: now,
+          saleId: 'sale-1',
+          posTerminalId: 'pos-2',
+          locationNodeId: 'dept-retail',
+          stockNodeId: 'pos-station-2',
+          receiptNo: 'RCP-001',
+          totalMinor: 450,
+          lines: const [
+            PosSaleLine(
+              productId: 'prod-water',
+              productUomId: 'uom-pcs',
+              inputQty: 3,
+              qtyBase: 3,
+              unitPriceMinor: 150,
+              lineTotalMinor: 450,
+            ),
+          ],
+        );
+
+        final deltas = event.toLocalDeltas();
+        expect(deltas, [
+          const LocalStockDelta(
+            nodeId: 'pos-station-2',
+            productId: 'prod-water',
+            deltaBase: -3,
+          ),
+        ]);
+        final payload = event.toRpcJson()['payload'] as Map<String, dynamic>;
+        expect(payload['pos_terminal_id'], 'pos-2');
+        expect(payload['receipt_no'], 'RCP-001');
+        expect(payload['total_minor'], 450);
+      },
+    );
 
     test('PosReturnEvent adds back sellable stock but skips damaged stock on POS node', () {
       final event = PosReturnEvent(
@@ -156,31 +166,34 @@ void main() {
       ]);
     });
 
-    test('TransferReceiveEvent credits only good received qty to destination node', () {
-      final event = TransferReceiveEvent(
-        idempotencyKey: 'idem-5',
-        orgId: 'org-1',
-        deviceId: 'dev-loc-1',
-        occurredAt: now,
-        transferId: 'trf-1',
-        toNodeId: 'dept-retail',
-        lines: const [
-          TransferReceiveLinePayload(
-            productId: 'prod-water',
-            receivedBase: 110,
-            damagedBase: 4,
-          ),
-        ],
-      );
+    test(
+      'TransferReceiveEvent credits only good received qty to destination node',
+      () {
+        final event = TransferReceiveEvent(
+          idempotencyKey: 'idem-5',
+          orgId: 'org-1',
+          deviceId: 'dev-loc-1',
+          occurredAt: now,
+          transferId: 'trf-1',
+          toNodeId: 'dept-retail',
+          lines: const [
+            TransferReceiveLinePayload(
+              productId: 'prod-water',
+              receivedBase: 110,
+              damagedBase: 4,
+            ),
+          ],
+        );
 
-      expect(event.toLocalDeltas(), [
-        const LocalStockDelta(
-          nodeId: 'dept-retail',
-          productId: 'prod-water',
-          deltaBase: 110,
-        ),
-      ]);
-    });
+        expect(event.toLocalDeltas(), [
+          const LocalStockDelta(
+            nodeId: 'dept-retail',
+            productId: 'prod-water',
+            deltaBase: 110,
+          ),
+        ]);
+      },
+    );
 
     test('EffectiveBalance computes server + pending delta cleanly', () {
       const bal = EffectiveBalance(
@@ -193,37 +206,40 @@ void main() {
       expect(bal.effectiveOnHandBase, 82);
     });
 
-    test('ResolvedBarcodeItem prefers UOM sell price over base product price', () {
-      const product = Product(
-        id: 'p1',
-        orgId: 'org-1',
-        sku: 'WATER-500',
-        name: 'Bottled Water',
-        baseUom: 'pcs',
-        costMinor: 80,
-        priceMinor: 150,
-        isActive: true,
-        syncSeq: 1,
-      );
-      const caseUom = ProductUom(
-        id: 'u2',
-        orgId: 'org-1',
-        productId: 'p1',
-        uomCode: 'case24',
-        name: 'Case of 24',
-        multiplierToBase: 24,
-        sellPriceMinor: 3200,
-        isDefaultReceive: true,
-        isDefaultSell: false,
-        syncSeq: 2,
-      );
-      const resolved = ResolvedBarcodeItem(
-        barcode: '480000100024',
-        product: product,
-        uom: caseUom,
-      );
-      expect(resolved.effectiveUnitPriceMinor, 3200);
-      expect(resolved.toBaseQty(2), 48);
-    });
+    test(
+      'ResolvedBarcodeItem prefers UOM sell price over base product price',
+      () {
+        const product = Product(
+          id: 'p1',
+          orgId: 'org-1',
+          sku: 'WATER-500',
+          name: 'Bottled Water',
+          baseUom: 'pcs',
+          costMinor: 80,
+          priceMinor: 150,
+          isActive: true,
+          syncSeq: 1,
+        );
+        const caseUom = ProductUom(
+          id: 'u2',
+          orgId: 'org-1',
+          productId: 'p1',
+          uomCode: 'case24',
+          name: 'Case of 24',
+          multiplierToBase: 24,
+          sellPriceMinor: 3200,
+          isDefaultReceive: true,
+          isDefaultSell: false,
+          syncSeq: 2,
+        );
+        const resolved = ResolvedBarcodeItem(
+          barcode: '480000100024',
+          product: product,
+          uom: caseUom,
+        );
+        expect(resolved.effectiveUnitPriceMinor, 3200);
+        expect(resolved.toBaseQty(2), 48);
+      },
+    );
   });
 }

@@ -13,6 +13,7 @@ import 'package:genexync/core/services/supabase_sync_service.dart';
 import 'package:genexync/core/state/settings_store.dart';
 import 'package:genexync/core/sync/sync_engine.dart';
 import 'package:material_ui/material_ui.dart';
+
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/models/product_catalog.dart';
 // import 'package:gx_sync/core/models/stock_node.dart';
@@ -148,11 +149,7 @@ void main() {
       connectivity: connectivity,
       onOnlineWriteCommitted: () => engine.pullNow(),
     );
-    settingsStore = SettingsStore(
-      db: db,
-      orgId: orgId,
-      syncEngine: engine,
-    );
+    settingsStore = SettingsStore(db: db, orgId: orgId, syncEngine: engine);
 
     await db.syncOutboxDao.applyPullPage(
       orgId,
@@ -208,35 +205,45 @@ void main() {
     await db.close();
   });
 
-  test('Offline Mode defaults to false (Online-Only) on a fresh device', () async {
-    expect(settingsStore.offlineModeEnabled.value, isFalse);
-    expect(await db.settingsDao.getOfflineModeEnabled(), isFalse);
-  });
+  test(
+    'Offline Mode defaults to false (Online-Only) on a fresh device',
+    () async {
+      expect(settingsStore.offlineModeEnabled.value, isFalse);
+      expect(await db.settingsDao.getOfflineModeEnabled(), isFalse);
+    },
+  );
 
-  test('Online-Only mode blocks writes when offline without queueing locally', () async {
-    connectivity.setOnline(false);
+  test(
+    'Online-Only mode blocks writes when offline without queueing locally',
+    () async {
+      connectivity.setOnline(false);
 
-    await expectLater(
-      repo.recordPosSale(
-        orgId: orgId,
-        terminal: pos1,
-        deviceId: 'dev-1',
-        lines: const [
-          PosSaleLineInput(
-            productId: prodWater,
-            productUomId: uomPcs,
-            inputQty: 2,
-          ),
-        ],
-      ),
-      throwsA(isA<OfflineModeDisabledException>()),
-    );
+      await expectLater(
+        repo.recordPosSale(
+          orgId: orgId,
+          terminal: pos1,
+          deviceId: 'dev-1',
+          lines: const [
+            PosSaleLineInput(
+              productId: prodWater,
+              productUomId: uomPcs,
+              inputQty: 2,
+            ),
+          ],
+        ),
+        throwsA(isA<OfflineModeDisabledException>()),
+      );
 
-    expect(remote.pushCalls, 0);
-    expect(await db.syncOutboxDao.countPending(orgId: orgId), 0);
-    final bal = await db.inventoryDao.getEffectiveBalance(orgId, branch1, prodWater);
-    expect(bal.effectiveOnHandBase, 100);
-  });
+      expect(remote.pushCalls, 0);
+      expect(await db.syncOutboxDao.countPending(orgId: orgId), 0);
+      final bal = await db.inventoryDao.getEffectiveBalance(
+        orgId,
+        branch1,
+        prodWater,
+      );
+      expect(bal.effectiveOnHandBase, 100);
+    },
+  );
 
   test('Online-Only mode pushes directly to Supabase when online and pulls updated balance', () async {
     connectivity.setOnline(true);
@@ -258,7 +265,11 @@ void main() {
     expect(remote.pullCalls, 1);
     expect(await db.syncOutboxDao.countPending(orgId: orgId), 0);
 
-    final bal = await db.inventoryDao.getEffectiveBalance(orgId, branch1, prodWater);
+    final bal = await db.inventoryDao.getEffectiveBalance(
+      orgId,
+      branch1,
+      prodWater,
+    );
     expect(bal.serverOnHandBase, 98);
     expect(bal.pendingDeltaBase, 0);
     expect(bal.effectiveOnHandBase, 98);
@@ -319,16 +330,19 @@ void main() {
   });
 
   // Gene - Dec, 6, 2026: verify ThemeMode persists cleanly across SettingsDao and SettingsStore
-  test('themeMode defaults to system and persists light/dark changes', () async {
-    expect(settingsStore.themeMode.value, ThemeMode.system);
-    expect(await db.settingsDao.getThemeModeName(), 'system');
+  test(
+    'themeMode defaults to system and persists light/dark changes',
+    () async {
+      expect(settingsStore.themeMode.value, ThemeMode.system);
+      expect(await db.settingsDao.getThemeModeName(), 'system');
 
-    await settingsStore.setThemeMode(ThemeMode.dark);
-    expect(settingsStore.themeMode.value, ThemeMode.dark);
-    expect(await db.settingsDao.getThemeModeName(), 'dark');
+      await settingsStore.setThemeMode(ThemeMode.dark);
+      expect(settingsStore.themeMode.value, ThemeMode.dark);
+      expect(await db.settingsDao.getThemeModeName(), 'dark');
 
-    await settingsStore.setThemeMode(ThemeMode.light);
-    expect(settingsStore.themeMode.value, ThemeMode.light);
-    expect(await db.settingsDao.getThemeModeName(), 'light');
-  });
+      await settingsStore.setThemeMode(ThemeMode.light);
+      expect(settingsStore.themeMode.value, ThemeMode.light);
+      expect(await db.settingsDao.getThemeModeName(), 'light');
+    },
+  );
 }

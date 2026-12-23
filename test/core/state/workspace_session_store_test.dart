@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:genexync/core/db/app_database.dart';
 import 'package:genexync/core/services/local_demo_backend.dart';
 import 'package:genexync/core/state/workspace_session_store.dart';
+
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/services/local_demo_backend.dart';
 // import 'package:gx_sync/core/state/workspace_session_store.dart';
@@ -13,10 +14,7 @@ void main() {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
 
-    final session = WorkspaceSessionStore(
-      db: db,
-      isSupabaseConfigured: false,
-    );
+    final session = WorkspaceSessionStore(db: db, isSupabaseConfigured: false);
     addTearDown(session.dispose);
 
     expect(session.activeWorkspace.value, isNull);
@@ -37,8 +35,8 @@ void main() {
     // Main Warehouse is auto-selected; subtree rollup includes all 7 nodes
     expect(ws.nodeTreeStore.selectedNodeId.value, LocalDemoBackend.whMainId);
     expect(
-      ws.inventoryStore.subtreeTotalsByProduct
-          .value[LocalDemoBackend.prodWaterId],
+      ws.inventoryStore.subtreeTotalsByProduct.value[LocalDemoBackend
+          .prodWaterId],
       480 + 144 + 72 + 24 + 96 + 48,
     );
 

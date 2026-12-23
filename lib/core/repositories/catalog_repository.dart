@@ -4,6 +4,7 @@ import 'dart:collection';
 import 'package:genexync/core/db/app_database.dart';
 import 'package:genexync/core/models/product_catalog.dart';
 import 'package:genexync/core/models/stock_node.dart';
+
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/models/product_catalog.dart';
 // import 'package:gx_sync/core/models/stock_node.dart';
@@ -25,8 +26,7 @@ class CatalogRepository {
   Stream<List<ProductUom>> watchUomsForProduct(
     String orgId,
     String productId,
-  ) =>
-      _db.catalogDao.watchUomsForProduct(orgId, productId);
+  ) => _db.catalogDao.watchUomsForProduct(orgId, productId);
 
   // Gene - Dec, 20, 2026: expose org-wide UOM and barcode streams for CatalogStore
   Stream<List<ProductUom>> watchAllUoms(String orgId) =>

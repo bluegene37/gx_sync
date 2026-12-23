@@ -7,7 +7,7 @@ abstract interface class ConnectivityMonitor {
 
 class DeviceConnectivityMonitor implements ConnectivityMonitor {
   DeviceConnectivityMonitor({Connectivity? connectivity})
-      : _connectivity = connectivity ?? Connectivity();
+    : _connectivity = connectivity ?? Connectivity();
 
   final Connectivity _connectivity;
 

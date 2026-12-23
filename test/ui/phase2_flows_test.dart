@@ -8,6 +8,7 @@ import 'package:genexync/core/services/local_demo_backend.dart';
 import 'package:genexync/core/state/workspace_session_store.dart';
 import 'package:genexync/ui/widgets/genexync_logo.dart';
 import 'package:material_ui/material_ui.dart';
+
 // import 'package:gx_sync/app/gx_sync_app.dart';
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/services/local_demo_backend.dart';
@@ -128,43 +129,53 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
   });
 
-  testWidgets('Phase 2 Mobile (390x844) navigates all 5 bottom tabs without layout overflow', (
-    WidgetTester tester,
-  ) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
+  testWidgets(
+    'Phase 2 Mobile (390x844) navigates all 5 bottom tabs without layout overflow',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
 
-    final db = AppDatabase.forTesting(NativeDatabase.memory());
-    final session = WorkspaceSessionStore(db: db, isSupabaseConfigured: false);
-
-    // Gene - Dec, 8, 2026: boot GenexyncApp in mobile flow
-    await tester.pumpWidget(GenexyncApp(database: db, sessionStore: session));
-    // await tester.pumpWidget(GxSyncApp(database: db, sessionStore: session));
-    await tester.pump(const Duration(milliseconds: 100));
-
-    await tester.tap(find.text('Open Local Demo Workspace'));
-    await tester.pump(const Duration(milliseconds: 300));
-
-    // Bottom NavigationBar renders on compact widths
-    expect(find.byType(NavigationBar), findsOneWidget);
-
-    for (final tabLabel in ['Receive', 'Transfers', 'Catalog', 'Settings', 'Overview']) {
-      await tester.tap(
-        find.descendant(
-          of: find.byType(NavigationBar),
-          matching: find.text(tabLabel),
-        ),
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      final session = WorkspaceSessionStore(
+        db: db,
+        isSupabaseConfigured: false,
       );
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(tester.takeException(), isNull);
-    }
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.runAsync(() async {
-      await session.dispose();
-      await db.close();
-    });
-    await tester.pump(const Duration(milliseconds: 100));
-  });
+      // Gene - Dec, 8, 2026: boot GenexyncApp in mobile flow
+      await tester.pumpWidget(GenexyncApp(database: db, sessionStore: session));
+      // await tester.pumpWidget(GxSyncApp(database: db, sessionStore: session));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('Open Local Demo Workspace'));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Bottom NavigationBar renders on compact widths
+      expect(find.byType(NavigationBar), findsOneWidget);
+
+      for (final tabLabel in [
+        'Receive',
+        'Transfers',
+        'Catalog',
+        'Settings',
+        'Overview',
+      ]) {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(NavigationBar),
+            matching: find.text(tabLabel),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(tester.takeException(), isNull);
+      }
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async {
+        await session.dispose();
+        await db.close();
+      });
+      await tester.pump(const Duration(milliseconds: 100));
+    },
+  );
 }

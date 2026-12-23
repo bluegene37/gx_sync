@@ -4,14 +4,12 @@ import 'dart:async';
 import 'package:genexync/core/db/app_database.dart';
 import 'package:genexync/core/models/stock_transfer.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/models/stock_transfer.dart';
 
 class TransferStore {
-  TransferStore({
-    required this._db,
-    required this._orgId,
-  }) {
+  TransferStore({required this._db, required this._orgId}) {
     transfers = signal<List<StockTransfer>>(const []);
     // Gene - Dec, 20, 2026: watch all transfer lines once to display lines directly on transfer cards
     allLines = signal<List<StockTransferLine>>(const []);

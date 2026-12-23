@@ -9,6 +9,7 @@ import 'package:genexync/ui/widgets/formatters.dart';
 import 'package:genexync/ui/widgets/neumorphic_surface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+
 // import 'package:gx_sync/core/models/product_catalog.dart';
 // import 'package:gx_sync/core/models/stock_node.dart';
 // import 'package:gx_sync/core/state/workspace_session_store.dart';
@@ -33,9 +34,8 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
   bool _loadingMembers = false;
   String? _membersError;
 
-  bool get _canManageRoles =>
-      widget.workspace.org.role == 'owner' ||
-      widget.workspace.org.role == 'admin';
+  // Gene - Dec, 23, 2026: reuse ActiveWorkspace role check for Team & Roles edits
+  bool get _canManageRoles => widget.workspace.canManageRoles;
 
   Future<void> _loadMembers() async {
     setState(() {
@@ -74,6 +74,8 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
     // Gene - Dec, 6, 2026: use TextFormField + strings in modal dialogs so closing animations never touch disposed controllers
     var codeText = '';
     var nameText = '';
+    String? codeError;
+    String? nameError;
 
     final physicalTypes = const [
       StockNodeType.warehouse,
@@ -142,18 +144,30 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
-                    onChanged: (v) => codeText = v,
-                    decoration: const InputDecoration(
+                    onChanged: (v) {
+                      codeText = v;
+                      if (codeError != null) {
+                        setDialogState(() => codeError = null);
+                      }
+                    },
+                    decoration: InputDecoration(
                       labelText: 'Code',
                       hintText: 'e.g. SUB_WEST or BR_DOWNTOWN',
+                      errorText: codeError,
                     ),
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
-                    onChanged: (v) => nameText = v,
-                    decoration: const InputDecoration(
+                    onChanged: (v) {
+                      nameText = v;
+                      if (nameError != null) {
+                        setDialogState(() => nameError = null);
+                      }
+                    },
+                    decoration: InputDecoration(
                       labelText: 'Display Name',
                       hintText: 'e.g. West Sub-Warehouse',
+                      errorText: nameError,
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -173,7 +187,22 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
+              onPressed: () {
+                final cErr = codeText.trim().isEmpty
+                    ? 'Code is required.'
+                    : null;
+                final nErr = nameText.trim().isEmpty
+                    ? 'Name is required.'
+                    : null;
+                if (cErr != null || nErr != null) {
+                  setDialogState(() {
+                    codeError = cErr;
+                    nameError = nErr;
+                  });
+                  return;
+                }
+                Navigator.of(context).pop(true);
+              },
               child: const Text('Create Node'),
             ),
           ],
@@ -203,7 +232,7 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
       );
       _showSnack('Created node "$name".');
     } catch (err) {
-      _showSnack('Failed to create node: $err');
+      _showSnack('Failed to create node: ${GxFormatters.friendlyError(err)}');
     }
   }
 
@@ -216,6 +245,8 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
     var dedicatedStock = false;
     var codeText = '';
     var nameText = '';
+    String? codeError;
+    String? nameError;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -252,19 +283,31 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                   const SizedBox(height: 12),
                   TextFormField(
                     key: const ValueKey('pos-code-field'),
-                    onChanged: (v) => codeText = v,
-                    decoration: const InputDecoration(
+                    onChanged: (v) {
+                      codeText = v;
+                      if (codeError != null) {
+                        setDialogState(() => codeError = null);
+                      }
+                    },
+                    decoration: InputDecoration(
                       labelText: 'POS Code',
                       hintText: 'e.g. POS-04',
+                      errorText: codeError,
                     ),
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
                     key: const ValueKey('pos-name-field'),
-                    onChanged: (v) => nameText = v,
-                    decoration: const InputDecoration(
+                    onChanged: (v) {
+                      nameText = v;
+                      if (nameError != null) {
+                        setDialogState(() => nameError = null);
+                      }
+                    },
+                    decoration: InputDecoration(
                       labelText: 'POS Name',
                       hintText: 'e.g. Coffee Bar Kiosk',
+                      errorText: nameError,
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -290,7 +333,22 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
+              onPressed: () {
+                final cErr = codeText.trim().isEmpty
+                    ? 'POS code is required.'
+                    : null;
+                final nErr = nameText.trim().isEmpty
+                    ? 'POS name is required.'
+                    : null;
+                if (cErr != null || nErr != null) {
+                  setDialogState(() {
+                    codeError = cErr;
+                    nameError = nErr;
+                  });
+                  return;
+                }
+                Navigator.of(context).pop(true);
+              },
               child: const Text('Create POS'),
             ),
           ],
@@ -321,7 +379,7 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
         'Created POS "$name" (${dedicatedStock ? 'Dedicated Stock' : 'Shared Pool'}).',
       );
     } catch (err) {
-      _showSnack('Failed to create POS: $err');
+      _showSnack('Failed to create POS: ${GxFormatters.friendlyError(err)}');
     }
   }
 
@@ -332,89 +390,148 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
     var costText = '1.00';
     var priceText = '2.00';
     var barcodeText = '';
+    String? skuError;
+    String? nameError;
+    String? costError;
+    String? priceError;
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Add Product SKU'),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextFormField(
-                  onChanged: (v) => skuText = v,
-                  decoration: const InputDecoration(
-                    labelText: 'SKU',
-                    hintText: 'e.g. JUICE-330',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  onChanged: (v) => nameText = v,
-                  decoration: const InputDecoration(
-                    labelText: 'Product Name',
-                    hintText: 'Orange Juice 330ml',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  initialValue: baseUomText,
-                  onChanged: (v) => baseUomText = v,
-                  decoration: const InputDecoration(
-                    labelText: 'Base Unit (smallest unit)',
-                    hintText: 'pcs, g, mL',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextFormField(
-                        initialValue: costText,
-                        onChanged: (v) => costText = v,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(labelText: 'Cost'),
-                      ),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Add Product SKU'),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    onChanged: (v) {
+                      skuText = v;
+                      if (skuError != null) {
+                        setDialogState(() => skuError = null);
+                      }
+                    },
+                    decoration: InputDecoration(
+                      labelText: 'SKU',
+                      hintText: 'e.g. JUICE-330',
+                      errorText: skuError,
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextFormField(
-                        initialValue: priceText,
-                        onChanged: (v) => priceText = v,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration:
-                            const InputDecoration(labelText: 'Sell Price'),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  onChanged: (v) => barcodeText = v,
-                  decoration: const InputDecoration(
-                    labelText: 'Base Unit Barcode (optional)',
                   ),
-                ),
-              ],
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    onChanged: (v) {
+                      nameText = v;
+                      if (nameError != null) {
+                        setDialogState(() => nameError = null);
+                      }
+                    },
+                    decoration: InputDecoration(
+                      labelText: 'Product Name',
+                      hintText: 'Orange Juice 330ml',
+                      errorText: nameError,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    initialValue: baseUomText,
+                    onChanged: (v) => baseUomText = v,
+                    decoration: const InputDecoration(
+                      labelText: 'Base Unit (smallest unit)',
+                      hintText: 'pcs, g, mL',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          initialValue: costText,
+                          onChanged: (v) {
+                            costText = v;
+                            if (costError != null) {
+                              setDialogState(() => costError = null);
+                            }
+                          },
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: 'Cost',
+                            errorText: costError,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextFormField(
+                          initialValue: priceText,
+                          onChanged: (v) {
+                            priceText = v;
+                            if (priceError != null) {
+                              setDialogState(() => priceError = null);
+                            }
+                          },
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: 'Sell Price',
+                            errorText: priceError,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    onChanged: (v) => barcodeText = v,
+                    decoration: const InputDecoration(
+                      labelText: 'Base Unit Barcode (optional)',
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final cVal = GxFormatters.parseMinor(costText);
+                final pVal = GxFormatters.parseMinor(priceText);
+                final sErr = skuText.trim().isEmpty ? 'SKU is required.' : null;
+                final nErr = nameText.trim().isEmpty
+                    ? 'Name is required.'
+                    : null;
+                final cErr = (cVal == null || cVal < 0)
+                    ? 'Enter valid cost'
+                    : null;
+                final pErr = (pVal == null || pVal < 0)
+                    ? 'Enter valid price'
+                    : null;
+                if (sErr != null ||
+                    nErr != null ||
+                    cErr != null ||
+                    pErr != null) {
+                  setDialogState(() {
+                    skuError = sErr;
+                    nameError = nErr;
+                    costError = cErr;
+                    priceError = pErr;
+                  });
+                  return;
+                }
+                Navigator.of(context).pop(true);
+              },
+              child: const Text('Create Product'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Create Product'),
-          ),
-        ],
       ),
     );
 
@@ -431,7 +548,10 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
       _showSnack('SKU and Name are required.');
       return;
     }
-    if (costMinor == null || costMinor < 0 || priceMinor == null || priceMinor < 0) {
+    if (costMinor == null ||
+        costMinor < 0 ||
+        priceMinor == null ||
+        priceMinor < 0) {
       _showSnack('Enter valid non-negative cost and sell price.');
       return;
     }
@@ -450,7 +570,9 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
       );
       _showSnack('Created product "$name".');
     } catch (err) {
-      _showSnack('Failed to create product: $err');
+      _showSnack(
+        'Failed to create product: ${GxFormatters.friendlyError(err)}',
+      );
     }
   }
 
@@ -461,6 +583,10 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
     var priceText = '';
     var barcodeText = '';
     var defaultReceive = true;
+    String? codeError;
+    String? nameError;
+    String? multError;
+    String? priceError;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -474,37 +600,61 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   TextFormField(
-                    onChanged: (v) => codeText = v,
-                    decoration: const InputDecoration(
+                    onChanged: (v) {
+                      codeText = v;
+                      if (codeError != null) {
+                        setDialogState(() => codeError = null);
+                      }
+                    },
+                    decoration: InputDecoration(
                       labelText: 'UOM Code',
                       hintText: 'e.g. case24, pack6',
+                      errorText: codeError,
                     ),
                   ),
                   const SizedBox(height: 10),
                   TextFormField(
-                    onChanged: (v) => nameText = v,
-                    decoration: const InputDecoration(
+                    onChanged: (v) {
+                      nameText = v;
+                      if (nameError != null) {
+                        setDialogState(() => nameError = null);
+                      }
+                    },
+                    decoration: InputDecoration(
                       labelText: 'Display Name',
                       hintText: 'Case of 24',
+                      errorText: nameError,
                     ),
                   ),
                   const SizedBox(height: 10),
                   TextFormField(
                     initialValue: multText,
-                    onChanged: (v) => multText = v,
+                    onChanged: (v) {
+                      multText = v;
+                      if (multError != null) {
+                        setDialogState(() => multError = null);
+                      }
+                    },
                     keyboardType: TextInputType.number,
                     decoration: InputDecoration(
                       labelText: 'Base Units per Pack (${product.baseUom})',
+                      errorText: multError,
                     ),
                   ),
                   const SizedBox(height: 10),
                   TextFormField(
-                    onChanged: (v) => priceText = v,
+                    onChanged: (v) {
+                      priceText = v;
+                      if (priceError != null) {
+                        setDialogState(() => priceError = null);
+                      }
+                    },
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: 'Pack Sell Price (optional)',
+                      errorText: priceError,
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -519,8 +669,7 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Default receiving UOM'),
                     value: defaultReceive,
-                    onChanged: (v) =>
-                        setDialogState(() => defaultReceive = v),
+                    onChanged: (v) => setDialogState(() => defaultReceive = v),
                   ),
                 ],
               ),
@@ -532,7 +681,38 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
+              onPressed: () {
+                final mVal = int.tryParse(multText.trim()) ?? 0;
+                final sVal = priceText.trim().isEmpty
+                    ? null
+                    : GxFormatters.parseMinor(priceText);
+                final cErr = codeText.trim().isEmpty
+                    ? 'UOM code is required.'
+                    : null;
+                final nErr = nameText.trim().isEmpty
+                    ? 'Name is required.'
+                    : null;
+                final mErr = mVal <= 0
+                    ? 'Enter a whole number greater than 0.'
+                    : null;
+                final pErr =
+                    (priceText.trim().isNotEmpty && (sVal == null || sVal < 0))
+                    ? 'Enter a valid non-negative price.'
+                    : null;
+                if (cErr != null ||
+                    nErr != null ||
+                    mErr != null ||
+                    pErr != null) {
+                  setDialogState(() {
+                    codeError = cErr;
+                    nameError = nErr;
+                    multError = mErr;
+                    priceError = pErr;
+                  });
+                  return;
+                }
+                Navigator.of(context).pop(true);
+              },
               child: const Text('Add Pack UOM'),
             ),
           ],
@@ -543,8 +723,9 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
     final code = codeText.trim();
     final name = nameText.trim();
     final mult = int.tryParse(multText.trim()) ?? 0;
-    final sellPrice =
-        priceText.trim().isEmpty ? null : GxFormatters.parseMinor(priceText);
+    final sellPrice = priceText.trim().isEmpty
+        ? null
+        : GxFormatters.parseMinor(priceText);
     final barcode = barcodeText.trim();
 
     if (confirmed != true) return;
@@ -572,7 +753,7 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
       );
       _showSnack('Added $code (x$mult) to ${product.name}.');
     } catch (err) {
-      _showSnack('Failed to add UOM: $err');
+      _showSnack('Failed to add UOM: ${GxFormatters.friendlyError(err)}');
     }
   }
 
@@ -581,6 +762,7 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
     var nameText = node.name;
     var allowNegative = node.allowNegativeStock;
     var isActive = node.isActive;
+    String? nameError;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -593,8 +775,16 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
               children: [
                 TextFormField(
                   initialValue: nameText,
-                  onChanged: (v) => nameText = v,
-                  decoration: const InputDecoration(labelText: 'Display Name'),
+                  onChanged: (v) {
+                    nameText = v;
+                    if (nameError != null) {
+                      setDialogState(() => nameError = null);
+                    }
+                  },
+                  decoration: InputDecoration(
+                    labelText: 'Display Name',
+                    errorText: nameError,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 SwitchListTile(
@@ -618,7 +808,13 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
+              onPressed: () {
+                if (nameText.trim().isEmpty) {
+                  setDialogState(() => nameError = 'Display name is required.');
+                  return;
+                }
+                Navigator.of(context).pop(true);
+              },
               child: const Text('Save'),
             ),
           ],
@@ -638,13 +834,14 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
       );
       _showSnack('Updated node "${nameText.trim()}".');
     } catch (err) {
-      _showSnack('Failed to update node: $err');
+      _showSnack('Failed to update node: ${GxFormatters.friendlyError(err)}');
     }
   }
 
   Future<void> _openEditPosDialog(PosTerminal pos) async {
     var nameText = pos.name;
     var isActive = pos.isActive;
+    String? nameError;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -657,8 +854,16 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
               children: [
                 TextFormField(
                   initialValue: nameText,
-                  onChanged: (v) => nameText = v,
-                  decoration: const InputDecoration(labelText: 'POS Name'),
+                  onChanged: (v) {
+                    nameText = v;
+                    if (nameError != null) {
+                      setDialogState(() => nameError = null);
+                    }
+                  },
+                  decoration: InputDecoration(
+                    labelText: 'POS Name',
+                    errorText: nameError,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 SwitchListTile(
@@ -676,7 +881,13 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
+              onPressed: () {
+                if (nameText.trim().isEmpty) {
+                  setDialogState(() => nameError = 'POS name is required.');
+                  return;
+                }
+                Navigator.of(context).pop(true);
+              },
               child: const Text('Save'),
             ),
           ],
@@ -695,7 +906,7 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
       );
       _showSnack('Updated POS "${nameText.trim()}".');
     } catch (err) {
-      _showSnack('Failed to update POS: $err');
+      _showSnack('Failed to update POS: ${GxFormatters.friendlyError(err)}');
     }
   }
 
@@ -704,6 +915,9 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
     var costText = (prod.costMinor / 100).toStringAsFixed(2);
     var priceText = (prod.priceMinor / 100).toStringAsFixed(2);
     var isActive = prod.isActive;
+    String? nameError;
+    String? costError;
+    String? priceError;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -716,8 +930,16 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
               children: [
                 TextFormField(
                   initialValue: nameText,
-                  onChanged: (v) => nameText = v,
-                  decoration: const InputDecoration(labelText: 'Product Name'),
+                  onChanged: (v) {
+                    nameText = v;
+                    if (nameError != null) {
+                      setDialogState(() => nameError = null);
+                    }
+                  },
+                  decoration: InputDecoration(
+                    labelText: 'Product Name',
+                    errorText: nameError,
+                  ),
                 ),
                 const SizedBox(height: 10),
                 Row(
@@ -725,23 +947,38 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                     Expanded(
                       child: TextFormField(
                         initialValue: costText,
-                        onChanged: (v) => costText = v,
+                        onChanged: (v) {
+                          costText = v;
+                          if (costError != null) {
+                            setDialogState(() => costError = null);
+                          }
+                        },
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
                         ),
-                        decoration: const InputDecoration(labelText: 'Cost'),
+                        decoration: InputDecoration(
+                          labelText: 'Cost',
+                          errorText: costError,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: TextFormField(
                         initialValue: priceText,
-                        onChanged: (v) => priceText = v,
+                        onChanged: (v) {
+                          priceText = v;
+                          if (priceError != null) {
+                            setDialogState(() => priceError = null);
+                          }
+                        },
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
                         ),
-                        decoration:
-                            const InputDecoration(labelText: 'Sell Price'),
+                        decoration: InputDecoration(
+                          labelText: 'Sell Price',
+                          errorText: priceError,
+                        ),
                       ),
                     ),
                   ],
@@ -762,7 +999,28 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
+              onPressed: () {
+                final cVal = GxFormatters.parseMinor(costText);
+                final pVal = GxFormatters.parseMinor(priceText);
+                final nErr = nameText.trim().isEmpty
+                    ? 'Name is required.'
+                    : null;
+                final cErr = (cVal == null || cVal < 0)
+                    ? 'Enter valid cost'
+                    : null;
+                final pErr = (pVal == null || pVal < 0)
+                    ? 'Enter valid price'
+                    : null;
+                if (nErr != null || cErr != null || pErr != null) {
+                  setDialogState(() {
+                    nameError = nErr;
+                    costError = cErr;
+                    priceError = pErr;
+                  });
+                  return;
+                }
+                Navigator.of(context).pop(true);
+              },
               child: const Text('Save'),
             ),
           ],
@@ -793,7 +1051,9 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
       );
       _showSnack('Updated "${nameText.trim()}".');
     } catch (err) {
-      _showSnack('Failed to update product: $err');
+      _showSnack(
+        'Failed to update product: ${GxFormatters.friendlyError(err)}',
+      );
     }
   }
 
@@ -807,6 +1067,7 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
     }
     var uomId = uoms.first.id;
     var barcodeText = '';
+    String? barcodeError;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -837,10 +1098,16 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
-                  onChanged: (v) => barcodeText = v,
-                  decoration: const InputDecoration(
+                  onChanged: (v) {
+                    barcodeText = v;
+                    if (barcodeError != null) {
+                      setDialogState(() => barcodeError = null);
+                    }
+                  },
+                  decoration: InputDecoration(
                     labelText: 'Barcode',
                     hintText: 'e.g. 480000100099',
+                    errorText: barcodeError,
                   ),
                 ),
               ],
@@ -852,7 +1119,13 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
+              onPressed: () {
+                if (barcodeText.trim().isEmpty) {
+                  setDialogState(() => barcodeError = 'Barcode is required.');
+                  return;
+                }
+                Navigator.of(context).pop(true);
+              },
               child: const Text('Attach Barcode'),
             ),
           ],
@@ -871,7 +1144,7 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
       );
       _showSnack('Attached barcode "${barcodeText.trim()}".');
     } catch (err) {
-      _showSnack('Failed to add barcode: $err');
+      _showSnack('Failed to add barcode: ${GxFormatters.friendlyError(err)}');
     }
   }
 
@@ -953,7 +1226,7 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
       _showSnack('Updated member role.');
       await _loadMembers();
     } catch (err) {
-      _showSnack('Failed to update member: $err');
+      _showSnack('Failed to update member: ${GxFormatters.friendlyError(err)}');
     }
   }
 
@@ -1020,8 +1293,9 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                           spacing: 10,
                           runSpacing: 8,
                           children: [
+                            // Gene - Dec, 23, 2026: match button gating to Postgres role policies
                             OutlinedButton.icon(
-                              onPressed: ws.canManageInventory
+                              onPressed: ws.canManageCatalog
                                   ? () => _openAddNodeDialog(nodes)
                                   : null,
                               icon: const Icon(
@@ -1031,7 +1305,7 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                               label: const Text('Add Node'),
                             ),
                             FilledButton.icon(
-                              onPressed: ws.canManageInventory
+                              onPressed: ws.canManagePosTerminals
                                   ? () => _openAddPosDialog(nodes)
                                   : null,
                               icon: const Icon(
@@ -1044,7 +1318,7 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                         )
                       else if (_tab == 1)
                         FilledButton.icon(
-                          onPressed: ws.canManageInventory
+                          onPressed: ws.canManageCatalog
                               ? _openAddProductDialog
                               : null,
                           icon: const Icon(Icons.add_rounded, size: 18),
@@ -1080,10 +1354,17 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                   horizontal: 14,
                                   vertical: 10,
                                 ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Column(
+                                // Gene - Dec, 23, 2026: wrap node row so badges and edit button don't overflow on narrow screens
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  child: Wrap(
+                                    alignment: WrapAlignment.spaceBetween,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    children: [
+                                      Column(
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
                                         children: [
@@ -1091,8 +1372,8 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                             '${n.name} (${n.code})',
                                             style: theme.textTheme.bodyMedium
                                                 ?.copyWith(
-                                              fontWeight: FontWeight.w600,
-                                            ),
+                                                  fontWeight: FontWeight.w600,
+                                                ),
                                           ),
                                           Text(
                                             n.parentId == null
@@ -1100,29 +1381,82 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                                 : 'Parent: ${nodeById[n.parentId]?.name ?? n.parentId}',
                                             style: theme.textTheme.bodySmall
                                                 ?.copyWith(
-                                              color: scheme.onSurfaceVariant,
-                                            ),
+                                                  color:
+                                                      scheme.onSurfaceVariant,
+                                                ),
                                           ),
                                         ],
                                       ),
-                                    ),
-                                    GenexyncStatusBadge(
-                                      label: GxFormatters.nodeTypeLabel(
-                                        n.nodeType,
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Flexible(
+                                            child: GenexyncStatusBadge(
+                                              label: GxFormatters.nodeTypeLabel(
+                                                n.nodeType,
+                                              ),
+                                              color: scheme.primary,
+                                            ),
+                                          ),
+                                          if (ws.canManageCatalog)
+                                            IconButton(
+                                              tooltip: 'Edit ${n.name}',
+                                              icon: const Icon(
+                                                Icons.edit_outlined,
+                                                size: 18,
+                                              ),
+                                              onPressed: () =>
+                                                  _openEditNodeDialog(n),
+                                            ),
+                                        ],
                                       ),
-                                      color: scheme.primary,
-                                    ),
-                                    if (ws.canManageInventory)
-                                      IconButton(
-                                        tooltip: 'Edit node',
-                                        icon: const Icon(
-                                          Icons.edit_outlined,
-                                          size: 18,
-                                        ),
-                                        onPressed: () => _openEditNodeDialog(n),
-                                      ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
+                                // child: Row(
+                                //   children: [
+                                //     Expanded(
+                                //       child: Column(
+                                //         crossAxisAlignment:
+                                //             CrossAxisAlignment.start,
+                                //         children: [
+                                //           Text(
+                                //             '${n.name} (${n.code})',
+                                //             style: theme.textTheme.bodyMedium
+                                //                 ?.copyWith(
+                                //                   fontWeight: FontWeight.w600,
+                                //                 ),
+                                //           ),
+                                //           Text(
+                                //             n.parentId == null
+                                //                 ? 'Root node'
+                                //                 : 'Parent: ${nodeById[n.parentId]?.name ?? n.parentId}',
+                                //             style: theme.textTheme.bodySmall
+                                //                 ?.copyWith(
+                                //                   color:
+                                //                       scheme.onSurfaceVariant,
+                                //                 ),
+                                //           ),
+                                //         ],
+                                //       ),
+                                //     ),
+                                //     GenexyncStatusBadge(
+                                //       label: GxFormatters.nodeTypeLabel(
+                                //         n.nodeType,
+                                //       ),
+                                //       color: scheme.primary,
+                                //     ),
+                                //     if (ws.canManageCatalog)
+                                //       IconButton(
+                                //         tooltip: 'Edit ${n.name}',
+                                //         icon: const Icon(
+                                //           Icons.edit_outlined,
+                                //           size: 18,
+                                //         ),
+                                //         onPressed: () => _openEditNodeDialog(n),
+                                //       ),
+                                //   ],
+                                // ),
                               ),
                             ),
                         ],
@@ -1149,10 +1483,17 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                   horizontal: 14,
                                   vertical: 10,
                                 ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Column(
+                                // Gene - Dec, 23, 2026: wrap POS terminal row so badges and edit button don't overflow on narrow screens
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  child: Wrap(
+                                    alignment: WrapAlignment.spaceBetween,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    children: [
+                                      Column(
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
                                         children: [
@@ -1160,39 +1501,92 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                             '${pos.code} · ${pos.name}',
                                             style: theme.textTheme.bodyMedium
                                                 ?.copyWith(
-                                              fontWeight: FontWeight.w600,
-                                            ),
+                                                  fontWeight: FontWeight.w600,
+                                                ),
                                           ),
                                           Text(
                                             'Location: ${nodeById[pos.locationNodeId]?.name ?? pos.locationNodeId} · Deducts from: ${nodeById[pos.stockNodeId]?.name ?? pos.stockNodeId}',
                                             style: theme.textTheme.bodySmall
                                                 ?.copyWith(
-                                              color: scheme.onSurfaceVariant,
-                                            ),
+                                                  color:
+                                                      scheme.onSurfaceVariant,
+                                                ),
                                           ),
                                         ],
                                       ),
-                                    ),
-                                    GenexyncStatusBadge(
-                                      label: pos.usesSharedPool
-                                          ? 'Shared Pool'
-                                          : 'Dedicated Stock',
-                                      color: pos.usesSharedPool
-                                          ? scheme.primary
-                                          : statusColors.warning,
-                                    ),
-                                    if (ws.canManageInventory)
-                                      IconButton(
-                                        tooltip: 'Edit POS terminal',
-                                        icon: const Icon(
-                                          Icons.edit_outlined,
-                                          size: 18,
-                                        ),
-                                        onPressed: () =>
-                                            _openEditPosDialog(pos),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Flexible(
+                                            child: GenexyncStatusBadge(
+                                              label: pos.usesSharedPool
+                                                  ? 'Shared Pool'
+                                                  : 'Dedicated Stock',
+                                              color: pos.usesSharedPool
+                                                  ? scheme.primary
+                                                  : statusColors.warning,
+                                            ),
+                                          ),
+                                          if (ws.canManagePosTerminals)
+                                            IconButton(
+                                              tooltip: 'Edit ${pos.name}',
+                                              icon: const Icon(
+                                                Icons.edit_outlined,
+                                                size: 18,
+                                              ),
+                                              onPressed: () =>
+                                                  _openEditPosDialog(pos),
+                                            ),
+                                        ],
                                       ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
+                                // child: Row(
+                                //   children: [
+                                //     Expanded(
+                                //       child: Column(
+                                //         crossAxisAlignment:
+                                //             CrossAxisAlignment.start,
+                                //         children: [
+                                //           Text(
+                                //             '${pos.code} · ${pos.name}',
+                                //             style: theme.textTheme.bodyMedium
+                                //                 ?.copyWith(
+                                //                   fontWeight: FontWeight.w600,
+                                //                 ),
+                                //           ),
+                                //           Text(
+                                //             'Location: ${nodeById[pos.locationNodeId]?.name ?? pos.locationNodeId} · Deducts from: ${nodeById[pos.stockNodeId]?.name ?? pos.stockNodeId}',
+                                //             style: theme.textTheme.bodySmall
+                                //                 ?.copyWith(
+                                //                   color:
+                                //                       scheme.onSurfaceVariant,
+                                //                 ),
+                                //           ),
+                                //         ],
+                                //       ),
+                                //     ),
+                                //     GenexyncStatusBadge(
+                                //       label: pos.usesSharedPool
+                                //           ? 'Shared Pool'
+                                //           : 'Dedicated Stock',
+                                //       color: pos.usesSharedPool
+                                //           ? scheme.primary
+                                //           : statusColors.warning,
+                                //     ),
+                                //     if (ws.canManagePosTerminals)
+                                //       IconButton(
+                                //         tooltip: 'Edit ${pos.name}',
+                                //         icon: const Icon(
+                                //           Icons.edit_outlined,
+                                //           size: 18,
+                                //         ),
+                                //         onPressed: () =>
+                                //             _openEditPosDialog(pos),
+                                //       ),
+                                //   ],
+                                // ),
                               ),
                             ),
                         ],
@@ -1213,7 +1607,8 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                         builder: (context) {
                           final uoms =
                               uomsByProduct[prod.id] ?? const <ProductUom>[];
-                          final barcodes = barcodesByProduct[prod.id] ??
+                          final barcodes =
+                              barcodesByProduct[prod.id] ??
                               const <ProductBarcode>[];
                           final uomCodeById = {
                             for (final u in uoms) u.id: u.uomCode,
@@ -1244,8 +1639,9 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                             '${prod.sku} · Base: ${prod.baseUom} · Cost ${GxFormatters.formatMinor(prod.costMinor, symbol: currency)} · Sell ${GxFormatters.formatMinor(prod.priceMinor, symbol: currency)}',
                                             style: theme.textTheme.bodySmall
                                                 ?.copyWith(
-                                              color: scheme.onSurfaceVariant,
-                                            ),
+                                                  color:
+                                                      scheme.onSurfaceVariant,
+                                                ),
                                           ),
                                         ],
                                       ),
@@ -1253,9 +1649,9 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                         spacing: 8,
                                         runSpacing: 6,
                                         children: [
-                                          if (ws.canManageInventory)
+                                          if (ws.canManageCatalog)
                                             IconButton(
-                                              tooltip: 'Edit product',
+                                              tooltip: 'Edit ${prod.name}',
                                               icon: const Icon(
                                                 Icons.edit_outlined,
                                                 size: 18,
@@ -1263,20 +1659,29 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                               onPressed: () =>
                                                   _openEditProductDialog(prod),
                                             ),
-                                          OutlinedButton(
-                                            onPressed: ws.canManageInventory
-                                                ? () => _openAddUomDialog(prod)
-                                                : null,
-                                            child: const Text('+ Pack UOM'),
+                                          Semantics(
+                                            label:
+                                                'Add pack UOM for ${prod.name}',
+                                            child: OutlinedButton(
+                                              onPressed: ws.canManageCatalog
+                                                  ? () =>
+                                                        _openAddUomDialog(prod)
+                                                  : null,
+                                              child: const Text('+ Pack UOM'),
+                                            ),
                                           ),
-                                          OutlinedButton(
-                                            onPressed: ws.canManageInventory
-                                                ? () => _openAddBarcodeDialog(
+                                          Semantics(
+                                            label:
+                                                'Add barcode for ${prod.name}',
+                                            child: OutlinedButton(
+                                              onPressed: ws.canManageCatalog
+                                                  ? () => _openAddBarcodeDialog(
                                                       prod,
                                                       uoms,
                                                     )
-                                                : null,
-                                            child: const Text('+ Barcode'),
+                                                  : null,
+                                              child: const Text('+ Barcode'),
+                                            ),
                                           ),
                                         ],
                                       ),
@@ -1349,16 +1754,24 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                           ),
                           const SizedBox(height: 12),
                           if (_membersError != null)
-                            Text(
-                              'Failed to load team: $_membersError',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: statusColors.critical,
+                            Semantics(
+                              container: true,
+                              liveRegion: true,
+                              child: Text(
+                                'Failed to load team: ${GxFormatters.friendlyError(_membersError!)}',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: statusColors.critical,
+                                ),
                               ),
                             )
                           else if (_loadingMembers && _members.isEmpty)
                             const Padding(
                               padding: EdgeInsets.all(12),
-                              child: Center(child: CircularProgressIndicator()),
+                              child: Center(
+                                child: CircularProgressIndicator(
+                                  semanticsLabel: 'Loading team members',
+                                ),
+                              ),
                             )
                           else if (_members.isEmpty)
                             Text(
@@ -1376,10 +1789,17 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                     horizontal: 14,
                                     vertical: 10,
                                   ),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Column(
+                                  // Gene - Dec, 23, 2026: wrap member row so role badge and edit button don't overflow on narrow screens
+                                  child: SizedBox(
+                                    width: double.infinity,
+                                    child: Wrap(
+                                      alignment: WrapAlignment.spaceBetween,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      spacing: 8,
+                                      runSpacing: 6,
+                                      children: [
+                                        Column(
                                           crossAxisAlignment:
                                               CrossAxisAlignment.start,
                                           children: [
@@ -1387,8 +1807,8 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                               m.displayLabel ?? m.userId,
                                               style: theme.textTheme.bodyMedium
                                                   ?.copyWith(
-                                                fontWeight: FontWeight.w600,
-                                              ),
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
                                             ),
                                             Text(
                                               m.scopedNodeId == null
@@ -1396,31 +1816,92 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                                   : 'Scope: ${nodeById[m.scopedNodeId]?.name ?? m.scopedNodeId}',
                                               style: theme.textTheme.bodySmall
                                                   ?.copyWith(
-                                                color: scheme.onSurfaceVariant,
-                                              ),
+                                                    color:
+                                                        scheme.onSurfaceVariant,
+                                                  ),
                                             ),
                                           ],
                                         ),
-                                      ),
-                                      GenexyncStatusBadge(
-                                        label: m.role,
-                                        color: m.role == 'owner' ||
-                                                m.role == 'admin'
-                                            ? statusColors.synced
-                                            : scheme.primary,
-                                      ),
-                                      if (_canManageRoles)
-                                        IconButton(
-                                          tooltip: 'Edit role',
-                                          icon: const Icon(
-                                            Icons.edit_outlined,
-                                            size: 18,
-                                          ),
-                                          onPressed: () =>
-                                              _openEditMemberDialog(m, nodes),
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Flexible(
+                                              child: GenexyncStatusBadge(
+                                                label: m.role,
+                                                color:
+                                                    m.role == 'owner' ||
+                                                        m.role == 'admin'
+                                                    ? statusColors.synced
+                                                    : scheme.primary,
+                                              ),
+                                            ),
+                                            if (_canManageRoles)
+                                              IconButton(
+                                                tooltip:
+                                                    'Edit role for ${m.displayLabel ?? m.userId}',
+                                                icon: const Icon(
+                                                  Icons.edit_outlined,
+                                                  size: 18,
+                                                ),
+                                                onPressed: () =>
+                                                    _openEditMemberDialog(
+                                                      m,
+                                                      nodes,
+                                                    ),
+                                              ),
+                                          ],
                                         ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
+                                  // child: Row(
+                                  //   children: [
+                                  //     Expanded(
+                                  //       child: Column(
+                                  //         crossAxisAlignment:
+                                  //             CrossAxisAlignment.start,
+                                  //         children: [
+                                  //           Text(
+                                  //             m.displayLabel ?? m.userId,
+                                  //             style: theme.textTheme.bodyMedium
+                                  //                 ?.copyWith(
+                                  //                   fontWeight: FontWeight.w600,
+                                  //                 ),
+                                  //           ),
+                                  //           Text(
+                                  //             m.scopedNodeId == null
+                                  //                 ? 'Scope: All nodes'
+                                  //                 : 'Scope: ${nodeById[m.scopedNodeId]?.name ?? m.scopedNodeId}',
+                                  //             style: theme.textTheme.bodySmall
+                                  //                 ?.copyWith(
+                                  //                   color:
+                                  //                       scheme.onSurfaceVariant,
+                                  //                 ),
+                                  //           ),
+                                  //         ],
+                                  //       ),
+                                  //     ),
+                                  //     GenexyncStatusBadge(
+                                  //       label: m.role,
+                                  //       color:
+                                  //           m.role == 'owner' ||
+                                  //               m.role == 'admin'
+                                  //           ? statusColors.synced
+                                  //           : scheme.primary,
+                                  //     ),
+                                  //     if (_canManageRoles)
+                                  //       IconButton(
+                                  //         tooltip:
+                                  //             'Edit role for ${m.displayLabel ?? m.userId}',
+                                  //         icon: const Icon(
+                                  //           Icons.edit_outlined,
+                                  //           size: 18,
+                                  //         ),
+                                  //         onPressed: () =>
+                                  //             _openEditMemberDialog(m, nodes),
+                                  //       ),
+                                  //   ],
+                                  // ),
                                 ),
                               ),
                         ],
