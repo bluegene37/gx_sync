@@ -58,6 +58,13 @@ declare
   v_sale_return_id uuid := 'ffffffff-ffff-4fff-8fff-ffffffffffff';
   v_failed_guard boolean;
   v_updated_rows int;
+  -- Gene - Dec, 24, 2026: variables for security hardening assertions 23-30
+  v_user_temp uuid := '66666666-6666-4666-8666-666666666666';
+  v_temp_leaf uuid;
+  v_sale_dept_id uuid := '99999999-9999-4999-8999-999999999999';
+  v_sale_wh_id uuid := '88888888-8888-4888-8888-888888888888';
+  v_policy_overlap_count int;
+  v_rls_off_count int;
 begin
   -- Act as authenticated User A
   perform set_config('request.jwt.claim.sub', v_user_a::text, true);
@@ -756,7 +763,306 @@ begin
   assert (v_res -> 1 ->> 'status') = 'applied', format('Valid refund return failed: %s', v_res -> 1);
   assert (v_res -> 2 ->> 'status') = 'rejected' and (v_res -> 2 ->> 'error_message') like '%SALE_ALREADY_REFUNDED%', format('Second return on refunded sale must reject: %s', v_res -> 2);
 
-  raise notice 'ALL 22 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
+  -- Gene - Dec, 24, 2026: assertions 23-30 for grants, RLS scopes, immutability, hijack guards, and split returns
+  -- 23. anon role has no table reads or RPC execute access
+  perform set_config('role', 'anon', true);
+
+  v_failed_guard := false;
+  begin
+    perform count(*) from public.stock_nodes;
+  exception when insufficient_privilege then
+    v_failed_guard := true;
+  end;
+  assert v_failed_guard, 'anon must not read public.stock_nodes';
+
+  v_failed_guard := false;
+  begin
+    perform count(*) from public.organizations;
+  exception when insufficient_privilege then
+    v_failed_guard := true;
+  end;
+  assert v_failed_guard, 'anon must not read public.organizations';
+
+  v_failed_guard := false;
+  begin
+    perform public.sync_push_batch(v_org_a_id, 'dev-anon', '[]'::jsonb);
+  exception when insufficient_privilege then
+    v_failed_guard := true;
+  end;
+  assert v_failed_guard, 'anon must not execute sync_push_batch';
+
+  v_failed_guard := false;
+  begin
+    perform public.sync_pull_changes(v_org_a_id, 0, null, 10);
+  exception when insufficient_privilege then
+    v_failed_guard := true;
+  end;
+  assert v_failed_guard, 'anon must not execute sync_pull_changes';
+
+  v_failed_guard := false;
+  begin
+    perform public.create_organization_with_defaults('Anon Org', 'anon-org', 'Anon WH');
+  exception when insufficient_privilege then
+    v_failed_guard := true;
+  end;
+  assert v_failed_guard, 'anon must not execute create_organization_with_defaults';
+
+  -- 24. authenticated cannot truncate stock_ledger or insert into read-only tables
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claim.sub', v_user_a::text, true);
+
+  v_failed_guard := false;
+  begin
+    truncate public.stock_ledger;
+  exception when insufficient_privilege then
+    v_failed_guard := true;
+  end;
+  assert v_failed_guard, 'authenticated must not truncate stock_ledger';
+
+  v_failed_guard := false;
+  begin
+    insert into public.stock_balances (org_id, node_id, product_id, on_hand_base)
+    values (v_org_a_id, v_wh_main, v_prod_water, 999);
+  exception when insufficient_privilege then
+    v_failed_guard := true;
+  end;
+  assert v_failed_guard, 'authenticated must not insert into stock_balances';
+
+  v_failed_guard := false;
+  begin
+    insert into public.processed_events (org_id, idempotency_key, device_id, event_type, result_status)
+    values (v_org_a_id, gen_random_uuid(), 'dev-evil', 'receive_stock', 'applied');
+  exception when insufficient_privilege then
+    v_failed_guard := true;
+  end;
+  assert v_failed_guard, 'authenticated must not insert into processed_events';
+
+  -- 25. RLS scoping on pos_terminals, org_members, and processed_events
+  perform set_config('request.jwt.claim.sub', v_user_cashier::text, true);
+  select count(*) into v_rls_count from public.pos_terminals where id = v_wh_pos_id;
+  assert v_rls_count = 0, format('Cashier must not see POS-WH terminal, got %s', v_rls_count);
+
+  select count(*) into v_rls_count from public.org_members where org_id = v_org_a_id;
+  assert v_rls_count = 1, format('Cashier should only see own org_members row, got %s', v_rls_count);
+
+  select count(*) into v_rls_count from public.processed_events where org_id = v_org_a_id;
+  assert v_rls_count = 0, format('Cashier must not read processed_events, got %s', v_rls_count);
+
+  perform set_config('request.jwt.claim.sub', v_user_a::text, true);
+  select count(*) into v_rls_count from public.org_members where org_id = v_org_a_id;
+  assert v_rls_count >= 4, format('Owner should see all org members, got %s', v_rls_count);
+
+  select count(*) into v_rls_count from public.processed_events where org_id = v_org_a_id;
+  assert v_rls_count > 0, 'Owner should see processed_events';
+
+  -- 26. Immutability guards, system-type spoof check, and ON DELETE RESTRICT on scoped_node_id
+  perform set_config('request.jwt.claim.sub', v_user_b::text, true);
+  insert into public.org_members (org_id, user_id, role)
+  values (v_org_b_id, v_user_a, 'owner');
+
+  perform set_config('request.jwt.claim.sub', v_user_a::text, true);
+  v_failed_guard := false;
+  begin
+    update public.products set org_id = v_org_b_id where id = v_prod_water;
+  exception when others then
+    v_failed_guard := sqlerrm like '%IMMUTABLE_ORG_ID%';
+  end;
+  assert v_failed_guard, 'Updating products.org_id must fail with IMMUTABLE_ORG_ID';
+
+  v_failed_guard := false;
+  begin
+    update public.stock_nodes set org_id = v_org_b_id where id = v_sub_wh;
+  exception when others then
+    v_failed_guard := sqlerrm like '%IMMUTABLE_ORG_ID%';
+  end;
+  assert v_failed_guard, 'Updating stock_nodes.org_id must fail with IMMUTABLE_ORG_ID';
+
+  v_failed_guard := false;
+  begin
+    update public.org_members set org_id = v_org_b_id where org_id = v_org_a_id and user_id = v_user_cashier;
+  exception when others then
+    v_failed_guard := sqlerrm like '%IMMUTABLE_MEMBER_KEY%';
+  end;
+  assert v_failed_guard, 'Updating org_members.org_id must fail with IMMUTABLE_MEMBER_KEY';
+
+  v_failed_guard := false;
+  begin
+    update public.product_uoms set product_id = v_prod_snack where id = v_uom_pcs;
+  exception when others then
+    v_failed_guard := sqlerrm like '%IMMUTABLE_PRODUCT_ID%';
+  end;
+  assert v_failed_guard, 'Updating product_uoms.product_id must fail with IMMUTABLE_PRODUCT_ID';
+
+  v_failed_guard := false;
+  begin
+    insert into public.stock_nodes (org_id, node_type, code, name, is_system)
+    values (v_org_a_id, 'supplier', 'FAKE_SUPP', 'Fake Supplier', false);
+  exception when check_violation then
+    v_failed_guard := true;
+  end;
+  assert v_failed_guard, 'Non-system stock_nodes row with supplier type must fail check_violation';
+
+  insert into public.stock_nodes (org_id, parent_id, node_type, code, name)
+  values (v_org_a_id, v_dept_retail, 'pos_station', 'TEMP_LEAF', 'Temp Leaf')
+  returning id into v_temp_leaf;
+
+  insert into public.org_members (org_id, user_id, role, scoped_node_id)
+  values (v_org_a_id, v_user_temp, 'cashier', v_temp_leaf);
+
+  v_failed_guard := false;
+  begin
+    delete from public.stock_nodes where id = v_temp_leaf;
+  exception when foreign_key_violation then
+    v_failed_guard := true;
+  end;
+  assert v_failed_guard, 'Deleting scoped_node_id target must fail with foreign_key_violation';
+
+  -- 27. transfer_dispatch cannot hijack nodes on an existing requested transfer
+  perform set_config('request.jwt.claim.sub', v_user_loc_mgr::text, true);
+  v_res := public.sync_push_batch(
+    v_org_a_id,
+    'dev-loc-mgr',
+    jsonb_build_array(
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000027',
+        'event_type', 'transfer_dispatch',
+        'payload', jsonb_build_object(
+          'transfer_id', v_wh_transfer_id,
+          'from_node_id', v_loc_1,
+          'to_node_id', v_dept_retail,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_water, 'qty_base', 1)
+          )
+        )
+      )
+    )
+  );
+  assert (v_res -> 0 ->> 'status') = 'rejected' and (v_res -> 0 ->> 'error_message') like '%TRANSFER_NODE_MISMATCH%',
+    format('transfer_dispatch node hijack must reject: %s', v_res -> 0);
+
+  -- 28. pos_return blocks unlinked/cross-scope returns for cashiers and fixes split-line double-counting
+  perform set_config('request.jwt.claim.sub', v_user_a::text, true);
+  v_res := public.sync_push_batch(
+    v_org_a_id,
+    'dev-admin',
+    jsonb_build_array(
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000028',
+        'event_type', 'pos_sale',
+        'payload', jsonb_build_object(
+          'sale_id', v_sale_dept_id,
+          'pos_terminal_id', v_pos1_id,
+          'total_minor', 300,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 2, 'unit_price_minor', 150, 'line_total_minor', 300)
+          )
+        )
+      ),
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000029',
+        'event_type', 'pos_sale',
+        'payload', jsonb_build_object(
+          'sale_id', v_sale_wh_id,
+          'pos_terminal_id', v_wh_pos_id,
+          'total_minor', 150,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 1, 'unit_price_minor', 150, 'line_total_minor', 150)
+          )
+        )
+      )
+    )
+  );
+  assert (v_res -> 0 ->> 'status') = 'applied' and (v_res -> 1 ->> 'status') = 'applied',
+    format('Setup sales for assertion 28 failed: %s', v_res);
+
+  perform set_config('request.jwt.claim.sub', v_user_cashier::text, true);
+  v_res := public.sync_push_batch(
+    v_org_a_id,
+    'dev-cashier',
+    jsonb_build_array(
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000030',
+        'event_type', 'pos_return',
+        'payload', jsonb_build_object(
+          'pos_terminal_id', v_pos1_id,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 1, 'is_damaged', false)
+          )
+        )
+      ),
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000031',
+        'event_type', 'pos_return',
+        'payload', jsonb_build_object(
+          'pos_terminal_id', v_pos1_id,
+          'original_sale_id', v_sale_wh_id,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 1, 'is_damaged', false)
+          )
+        )
+      ),
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000032',
+        'event_type', 'pos_return',
+        'payload', jsonb_build_object(
+          'pos_terminal_id', v_pos1_id,
+          'original_sale_id', v_sale_dept_id,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 1, 'is_damaged', false),
+            jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 1, 'is_damaged', true)
+          )
+        )
+      )
+    )
+  );
+  assert (v_res -> 0 ->> 'status') = 'rejected' and (v_res -> 0 ->> 'error_message') like '%FORBIDDEN%',
+    format('Unlinked cashier return must reject: %s', v_res -> 0);
+  assert (v_res -> 1 ->> 'status') = 'rejected' and (v_res -> 1 ->> 'error_message') like '%FORBIDDEN%',
+    format('Cross-scope cashier return must reject: %s', v_res -> 1);
+  assert (v_res -> 2 ->> 'status') = 'applied',
+    format('Split return (1 good + 1 damaged) must apply: %s', v_res -> 2);
+
+  -- 29. create_organization_with_defaults rejects blank name and invalid slug
+  perform set_config('request.jwt.claim.sub', v_user_a::text, true);
+  v_failed_guard := false;
+  begin
+    perform public.create_organization_with_defaults('   ', 'valid-slug', 'WH');
+  exception when others then
+    v_failed_guard := sqlerrm like '%INVALID_INPUT%';
+  end;
+  assert v_failed_guard, 'Blank org name must fail with INVALID_INPUT';
+
+  v_failed_guard := false;
+  begin
+    perform public.create_organization_with_defaults('Valid Org', 'Invalid Slug!', 'WH');
+  exception when others then
+    v_failed_guard := sqlerrm like '%INVALID_SLUG%';
+  end;
+  assert v_failed_guard, 'Invalid org slug must fail with INVALID_SLUG';
+
+  -- 30. Catalog audit: RLS enabled on all public tables and no overlapping permissive SELECT policies
+  select count(*) into v_rls_off_count
+  from pg_tables
+  where schemaname = 'public'
+    and rowsecurity = false;
+  assert v_rls_off_count = 0, format('Found %s public tables without RLS enabled', v_rls_off_count);
+
+  select count(*) into v_policy_overlap_count
+  from (
+    select tablename
+    from pg_policies
+    where schemaname = 'public'
+      and permissive = 'PERMISSIVE'
+      and cmd in ('SELECT', 'ALL')
+      and 'authenticated' = any(roles)
+    group by tablename
+    having count(*) > 1
+  ) policy_overlaps;
+  assert v_policy_overlap_count = 0, format('Found %s public tables with overlapping SELECT policies', v_policy_overlap_count);
+
+  raise notice 'ALL 30 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
+  -- -- Gene - Dec, 23, 2026: previous pass notice
+  -- raise notice 'ALL 22 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
   -- -- Gene - Dec, 20, 2026: previous pass notice
   -- raise notice 'ALL 16 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
   -- -- Gene - Dec, 8, 2026: update pass notice to GENEXYNC

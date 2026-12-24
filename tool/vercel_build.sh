@@ -19,6 +19,60 @@ RESOLVED_SUPABASE_URL="${SUPABASE_URL:-${NEXT_PUBLIC_SUPABASE_URL:-}}"
 RESOLVED_SUPABASE_PUBLISHABLE_KEY="${SUPABASE_PUBLISHABLE_KEY:-${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:-}}"
 RESOLVED_SUPABASE_ANON_KEY="${SUPABASE_ANON_KEY:-${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}}"
 
+# Gene - Dec, 24, 2026: reject non-HTTPS URLs and secret/service_role keys before web build
+check_supabase_url() {
+  local raw_url="$1"
+  if [ -z "$raw_url" ]; then
+    return 0
+  fi
+  case "$raw_url" in
+    https://*|http://localhost|http://localhost/*|http://localhost:*|http://127.0.0.1|http://127.0.0.1/*|http://127.0.0.1:*)
+      return 0
+      ;;
+    *)
+      echo "Error: SUPABASE_URL must use https:// (http:// is only allowed for localhost or 127.0.0.1)." >&2
+      exit 1
+      ;;
+  esac
+}
+
+check_supabase_client_key() {
+  local key_name="$1"
+  local raw_key="$2"
+  if [ -z "$raw_key" ]; then
+    return 0
+  fi
+  case "$raw_key" in
+    sb_secret_*)
+      echo "Error: $key_name looks like a Supabase secret key; never bundle it in client builds." >&2
+      exit 1
+      ;;
+  esac
+  if command -v python3 >/dev/null 2>&1; then
+    if ! SUPABASE_KEY_TO_CHECK="$raw_key" python3 - <<'PY'
+import base64, json, os, sys
+key = os.environ.get("SUPABASE_KEY_TO_CHECK", "").strip()
+parts = key.split(".")
+if len(parts) == 3:
+    try:
+        padded = parts[1] + "=" * (-len(parts[1]) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+        if isinstance(payload, dict) and payload.get("role") in ("service_role", "supabase_admin"):
+            sys.exit(1)
+    except Exception:
+        pass
+PY
+    then
+      echo "Error: $key_name is a service_role or supabase_admin JWT; never bundle it in client builds." >&2
+      exit 1
+    fi
+  fi
+}
+
+check_supabase_url "$RESOLVED_SUPABASE_URL"
+check_supabase_client_key "SUPABASE_PUBLISHABLE_KEY" "$RESOLVED_SUPABASE_PUBLISHABLE_KEY"
+check_supabase_client_key "SUPABASE_ANON_KEY" "$RESOLVED_SUPABASE_ANON_KEY"
+
 DART_DEFINES=()
 if [ -n "$RESOLVED_SUPABASE_URL" ]; then
   DART_DEFINES+=("--dart-define=SUPABASE_URL=$RESOLVED_SUPABASE_URL")

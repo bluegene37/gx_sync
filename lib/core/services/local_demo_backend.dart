@@ -1206,6 +1206,14 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
             'INVALID_TRANSFER_STATE: transfer cannot be dispatched',
           );
         }
+        // Gene - Dec, 24, 2026: match Postgres guard against changing nodes on dispatch
+        if (existingTransfer != null &&
+            (existingTransfer.fromNodeId != fromNodeId ||
+                existingTransfer.toNodeId != toNodeId)) {
+          throw StateError(
+            'TRANSFER_NODE_MISMATCH: dispatch nodes must match requested transfer',
+          );
+        }
         final fromNode = _nodes[fromNodeId];
         final lines = _requireLines(payload);
         final seen = <String>{};

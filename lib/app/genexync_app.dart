@@ -1,3 +1,6 @@
+// Gene - Dec, 24, 2026: import dart:convert for JWT role check on client keys
+import 'dart:convert';
+
 // Gene - Dec, 8, 2026: update package imports to genexync
 import 'package:genexync/core/db/app_database.dart';
 import 'package:genexync/core/state/settings_store.dart';
@@ -29,14 +32,65 @@ class GenexyncEnv {
 
   static bool get isSupabaseConfigured =>
       supabaseUrl.isNotEmpty && supabasePublishableKey.isNotEmpty;
+
+  // Gene - Dec, 24, 2026: block secret or service_role keys from shipping in client builds
+  static bool isForbiddenSecretKey(String key) {
+    final trimmed = key.trim();
+    if (trimmed.isEmpty) return false;
+    if (trimmed.startsWith('sb_secret_')) return true;
+    final parts = trimmed.split('.');
+    if (parts.length != 3) return false;
+    try {
+      final normalized = base64Url.normalize(parts[1]);
+      final decoded = utf8.decode(base64Url.decode(normalized));
+      final payload = jsonDecode(decoded);
+      if (payload is Map<String, dynamic>) {
+        final role = payload['role'];
+        return role == 'service_role' || role == 'supabase_admin';
+      }
+    } catch (_) {
+      return false;
+    }
+    return false;
+  }
+
+  // Gene - Dec, 24, 2026: only allow HTTPS URLs, plus HTTP on local dev hosts
+  static bool isAllowedSupabaseUrl(String rawUrl) {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null || uri.host.isEmpty) return false;
+    if (uri.scheme == 'https') return true;
+    if (uri.scheme == 'http') {
+      const localHosts = {'localhost', '127.0.0.1', '::1', '10.0.2.2'};
+      return localHosts.contains(uri.host.toLowerCase());
+    }
+    return false;
+  }
 }
 
 Future<void> initializeGenexyncBackend() async {
   if (GenexyncEnv.isSupabaseConfigured) {
+    // Gene - Dec, 24, 2026: fail fast on bad URL or secret key and use PKCE auth flow
+    if (GenexyncEnv.isForbiddenSecretKey(GenexyncEnv.supabasePublishableKey)) {
+      throw StateError(
+        'Refusing to initialize client with a Supabase secret or service_role key.',
+      );
+    }
+    if (!GenexyncEnv.isAllowedSupabaseUrl(GenexyncEnv.supabaseUrl)) {
+      throw StateError(
+        'SUPABASE_URL must use HTTPS (HTTP is only allowed for localhost).',
+      );
+    }
     await Supabase.initialize(
       url: GenexyncEnv.supabaseUrl,
       publishableKey: GenexyncEnv.supabasePublishableKey,
+      authOptions: const FlutterAuthClientOptions(
+        authFlowType: AuthFlowType.pkce,
+      ),
     );
+    // await Supabase.initialize(
+    //   url: GenexyncEnv.supabaseUrl,
+    //   publishableKey: GenexyncEnv.supabasePublishableKey,
+    // );
   }
 }
 

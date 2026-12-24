@@ -51,9 +51,18 @@ class _WorkspaceEntryScreenState extends State<WorkspaceEntryScreen> {
   String? _validatePassword(String? raw) {
     final value = raw ?? '';
     if (value.isEmpty) return 'Enter your password.';
-    if (_isSignUp && value.length < 6) {
-      return 'Password must be at least 6 characters.';
+    // Gene - Dec, 24, 2026: match supabase/config.toml signup password policy
+    if (_isSignUp) {
+      final hasLower = RegExp(r'[a-z]').hasMatch(value);
+      final hasUpper = RegExp(r'[A-Z]').hasMatch(value);
+      final hasDigit = RegExp(r'\d').hasMatch(value);
+      if (value.length < 8 || !hasLower || !hasUpper || !hasDigit) {
+        return 'Use 8+ chars with upper, lower, and a number.';
+      }
     }
+    // if (_isSignUp && value.length < 6) {
+    //   return 'Password must be at least 6 characters.';
+    // }
     return null;
   }
 

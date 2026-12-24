@@ -243,9 +243,11 @@ class WorkspaceSessionStore {
     } catch (err) {
       final offlineEnabled = await _db.settingsDao.getOfflineModeEnabled();
       final cached = await _db.settingsDao.getCachedOrg();
-      if (offlineEnabled &&
-          cached != null &&
-          (cached.userId == null || cached.userId == user.id)) {
+      // Gene - Dec, 24, 2026: require exact userId match before restoring cached org offline
+      if (offlineEnabled && cached != null && cached.userId == user.id) {
+        // if (offlineEnabled &&
+        //     cached != null &&
+        //     (cached.userId == null || cached.userId == user.id)) {
         availableOrgs.value = [cached.org];
         await enterSupabaseOrg(cached.org, persistCache: false);
       } else {
@@ -352,15 +354,41 @@ class WorkspaceSessionStore {
     bool persistCache = true,
   }) async {
     await _disposeActiveWorkspace();
-    // Gene - Dec, 20, 2026: cache active cloud org for offline restart
-    if (persistCache && isSupabaseConfigured) {
+    // Gene - Dec, 24, 2026: wipe stale cached Drift rows when user, org scope, or role changes
+    if (isSupabaseConfigured) {
       final user = _client.auth.currentUser;
-      await _db.settingsDao.saveCachedOrg(
-        org,
-        userId: user?.id,
-        userEmail: user?.email,
-      );
+      final cached = await _db.settingsDao.getCachedOrg();
+      if (cached != null) {
+        if (cached.userId != user?.id) {
+          await _db.syncOutboxDao.clearOrgData(cached.org.id);
+          await _db.syncOutboxDao.clearOrgData(org.id);
+          await _db.settingsDao.setBoundPosTerminalId(null);
+        } else if (cached.org.id == org.id &&
+            (cached.org.role != org.role ||
+                cached.org.scopedNodeId != org.scopedNodeId)) {
+          await _db.syncOutboxDao.clearOrgData(org.id);
+          await _db.settingsDao.setBoundPosTerminalId(null);
+        } else if (cached.org.id != org.id) {
+          await _db.settingsDao.setBoundPosTerminalId(null);
+        }
+      }
+      if (persistCache) {
+        await _db.settingsDao.saveCachedOrg(
+          org,
+          userId: user?.id,
+          userEmail: user?.email,
+        );
+      }
     }
+    // // Gene - Dec, 20, 2026: cache active cloud org for offline restart
+    // if (persistCache && isSupabaseConfigured) {
+    //   final user = _client.auth.currentUser;
+    //   await _db.settingsDao.saveCachedOrg(
+    //     org,
+    //     userId: user?.id,
+    //     userEmail: user?.email,
+    //   );
+    // }
     final admin = SupabaseAdminService(_client);
     final remote = SupabaseSyncService(_client);
     final connectivity = DeviceConnectivityMonitor();
@@ -521,12 +549,27 @@ class WorkspaceSessionStore {
 
   // Gene - Dec, 23, 2026: clear local cloud state if Supabase revokes or signs out the session
   Future<void> _handleRemoteSignOut() async {
-    final wasCloud = activeWorkspace.value?.isDemoMode == false;
+    final active = activeWorkspace.value;
+    final wasCloud = active != null && !active.isDemoMode;
     if (!wasCloud && !isAuthenticated.value) return;
+    // Gene - Dec, 24, 2026: clear cached cloud data and bound terminal on remote sign-out
     if (wasCloud) {
       await _disposeActiveWorkspace();
+      await _db.syncOutboxDao.clearOrgData(active.org.id);
+      await _db.settingsDao.setBoundPosTerminalId(null);
+      await _db.settingsDao.clearCachedOrg();
+    } else {
+      final cached = await _db.settingsDao.getCachedOrg();
+      if (cached != null) {
+        await _db.syncOutboxDao.clearOrgData(cached.org.id);
+      }
+      await _db.settingsDao.setBoundPosTerminalId(null);
       await _db.settingsDao.clearCachedOrg();
     }
+    // if (wasCloud) {
+    //   await _disposeActiveWorkspace();
+    //   await _db.settingsDao.clearCachedOrg();
+    // }
     batch(() {
       isAuthenticated.value = false;
       userEmail.value = null;
@@ -535,14 +578,37 @@ class WorkspaceSessionStore {
   }
 
   Future<void> signOut() async {
-    final wasCloud = activeWorkspace.value?.isDemoMode == false;
+    // Gene - Dec, 24, 2026: sign out of Supabase from org picker too and wipe cached org rows
+    final active = activeWorkspace.value;
+    final isDemo = active?.isDemoMode == true;
+    final wasCloud = active != null && !isDemo;
+    final shouldSignOutCloud =
+        isSupabaseConfigured &&
+        (wasCloud || (!isDemo && isAuthenticated.value));
     await _disposeActiveWorkspace();
     if (wasCloud) {
+      await _db.syncOutboxDao.clearOrgData(active.org.id);
+      await _db.settingsDao.setBoundPosTerminalId(null);
+      await _db.settingsDao.clearCachedOrg();
+    } else if (shouldSignOutCloud) {
+      final cached = await _db.settingsDao.getCachedOrg();
+      if (cached != null) {
+        await _db.syncOutboxDao.clearOrgData(cached.org.id);
+      }
+      await _db.settingsDao.setBoundPosTerminalId(null);
       await _db.settingsDao.clearCachedOrg();
     }
-    if (wasCloud && isSupabaseConfigured) {
+    if (shouldSignOutCloud) {
       await _client.auth.signOut();
     }
+    // final wasCloud = activeWorkspace.value?.isDemoMode == false;
+    // await _disposeActiveWorkspace();
+    // if (wasCloud) {
+    //   await _db.settingsDao.clearCachedOrg();
+    // }
+    // if (wasCloud && isSupabaseConfigured) {
+    //   await _client.auth.signOut();
+    // }
     batch(() {
       isAuthenticated.value = false;
       userEmail.value = null;

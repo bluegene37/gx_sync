@@ -48,8 +48,9 @@ Migrations live under `supabase/migrations/` and run in chronological order:
 3. `20261206160200_inventory_and_sync_rpcs.sql`
 4. `20261220174000_hardening_phase2_phase3.sql`
 5. `20261223180000_production_hardening.sql`
+6. `20261224160000_supabase_security_hardening.sql`
 
-Push pending migrations to a linked Supabase project with `supabase db push`. Verify all 22 SQL integration assertions by running `supabase/tests/inventory_sync_test.sql` against a test Postgres 17 database with Supabase `anon`/`authenticated` roles and `auth.uid()` configured.
+Push pending migrations to a linked Supabase project with `supabase db push`. Verify all 30 SQL integration assertions by running `supabase/tests/inventory_sync_test.sql` against a test Postgres 17 database with Supabase `anon`/`authenticated` roles and `auth.uid()` configured.
 
 ## Checks and CI
 
@@ -89,7 +90,8 @@ Never add `SUPABASE_SERVICE_ROLE_KEY` to client environment variables. If `SUPAB
 ### 3. Supabase Auth URL configuration
 In Supabase Dashboard (Authentication -> URL Configuration):
 - Set Site URL to your production Vercel domain (`https://<your-project>.vercel.app`).
-- Add `https://*.vercel.app/**` (and any custom domain) to Redirect URLs so preview and production sign-in redirects work.
+- Add project-scoped Redirect URLs: `https://<your-project>.vercel.app/**` and `https://<your-project>-*-<your-vercel-team>.vercel.app/**` (plus any custom domain). Do not add `https://*.vercel.app/**`, because that lets any Vercel app act as an open redirect target.
+- Under Authentication -> Providers -> Email and Authentication -> MFA: keep Email Confirmations, Secure Password Change, and TOTP MFA enabled, and turn on Leaked Password Protection (HIBP) in the dashboard.
 
 ### 4. Local web build check
 ```bash
