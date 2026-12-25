@@ -1,12 +1,17 @@
 // Gene - Dec, 8, 2026: switch package imports to genexync
 // Gene - Dec, 20, 2026: import OrgMember for Team & Roles sub-tab
+// Gene - Dec, 25, 2026: import invitations, categories/UOM dialogs, CSV import/export, and pagination controls
+import 'package:genexync/core/models/org_invitation.dart';
 import 'package:genexync/core/models/org_member.dart';
 import 'package:genexync/core/models/product_catalog.dart';
 import 'package:genexync/core/models/stock_node.dart';
 import 'package:genexync/core/state/workspace_session_store.dart';
+import 'package:genexync/ui/features/catalog/widgets/categories_and_invites_dialogs.dart';
+import 'package:genexync/ui/features/catalog/widgets/csv_import_export_dialog.dart';
 import 'package:genexync/ui/theme/app_theme.dart';
 import 'package:genexync/ui/widgets/formatters.dart';
 import 'package:genexync/ui/widgets/neumorphic_surface.dart';
+import 'package:genexync/ui/widgets/paginated_table_controls.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
@@ -33,6 +38,11 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
   final _searchCtrl = TextEditingController();
   // Gene - Dec, 20, 2026: track org member list for Team & Roles tab
   List<OrgMember> _members = const [];
+  // Gene - Dec, 25, 2026: track invitations, category filter, and catalog pagination
+  List<OrgInvitation> _invitations = const [];
+  String? _selectedCategoryId;
+  int _productPage = 0;
+  int _productPageSize = 25;
   bool _loadingMembers = false;
   String? _membersError;
 
@@ -48,13 +58,40 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
       final rows = await widget.workspace.adminService.listOrgMembers(
         orgId: widget.workspace.org.id,
       );
+      List<OrgInvitation> invites = const [];
+      if (_canManageRoles) {
+        try {
+          invites = await widget.workspace.adminService.listOrgInvitations(
+            orgId: widget.workspace.org.id,
+          );
+        } catch (_) {
+          invites = const [];
+        }
+      }
       if (!mounted) return;
-      setState(() => _members = rows);
+      setState(() {
+        _members = rows;
+        _invitations = invites;
+      });
     } catch (err) {
       if (!mounted) return;
       setState(() => _membersError = err.toString());
     } finally {
       if (mounted) setState(() => _loadingMembers = false);
+    }
+  }
+
+  Future<void> _deleteBarcode(ProductBarcode bc) async {
+    try {
+      await widget.workspace.runAdminAction(
+        (admin) => admin.deleteProductBarcode(
+          orgId: widget.workspace.org.id,
+          barcodeId: bc.id,
+        ),
+      );
+      _showSnack('Deleted barcode ${bc.barcode}.');
+    } catch (err) {
+      _showSnack('Delete barcode failed: ${GxFormatters.friendlyError(err)}');
     }
   }
 
@@ -1407,6 +1444,28 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                               onSelected: (v) =>
                                   setState(() => _showInactive = v),
                             ),
+                            OutlinedButton.icon(
+                              key: const ValueKey('catalog-csv-button'),
+                              onPressed: ws.canManageCatalog
+                                  ? () => CsvCatalogDialog.show(context, ws)
+                                  : null,
+                              icon: const Icon(
+                                Icons.import_export_rounded,
+                                size: 16,
+                              ),
+                              label: const Text('CSV'),
+                            ),
+                            OutlinedButton.icon(
+                              key: const ValueKey('add-category-button'),
+                              onPressed: ws.canManageCatalog
+                                  ? () => showCreateCategoryDialog(context, ws)
+                                  : null,
+                              icon: const Icon(
+                                Icons.label_outline_rounded,
+                                size: 16,
+                              ),
+                              label: const Text('Add Category'),
+                            ),
                             FilledButton.icon(
                               onPressed: ws.canManageCatalog
                                   ? _openAddProductDialog
@@ -1417,10 +1476,36 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                           ],
                         )
                       else
-                        OutlinedButton.icon(
-                          onPressed: _loadingMembers ? null : _loadMembers,
-                          icon: const Icon(Icons.refresh_rounded, size: 16),
-                          label: const Text('Refresh Team'),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (_canManageRoles)
+                              FilledButton.icon(
+                                key: const ValueKey('invite-member-button'),
+                                onPressed: () async {
+                                  final created = await showInviteMemberDialog(
+                                    context,
+                                    ws,
+                                    activeNodes,
+                                  );
+                                  if (created != null) {
+                                    await _loadMembers();
+                                  }
+                                },
+                                icon: const Icon(
+                                  Icons.person_add_alt_1_outlined,
+                                  size: 16,
+                                ),
+                                label: const Text('Invite Member'),
+                              ),
+                            OutlinedButton.icon(
+                              onPressed: _loadingMembers ? null : _loadMembers,
+                              icon: const Icon(Icons.refresh_rounded, size: 16),
+                              label: const Text('Refresh Team'),
+                            ),
+                          ],
                         ),
                     ],
                   ),
@@ -1618,167 +1703,298 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                       ),
                     ),
                   ] else if (_tab == 1) ...[
-                    TextField(
-                      controller: _searchCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Search SKU or Product Name',
-                        prefixIcon: Icon(Icons.search, size: 18),
-                      ),
-                      onChanged: (v) => ws.catalogStore.searchQuery.value = v,
-                    ),
-                    const SizedBox(height: 14),
-                    for (final prod in products)
-                      Builder(
-                        builder: (context) {
-                          final uoms =
-                              uomsByProduct[prod.id] ?? const <ProductUom>[];
-                          final barcodes =
-                              barcodesByProduct[prod.id] ??
-                              const <ProductBarcode>[];
-                          final uomCodeById = {
-                            for (final u in uoms) u.id: u.uomCode,
-                          };
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: NeumorphicSurface(
-                              padding: const EdgeInsets.all(16),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                    Builder(
+                      builder: (context) {
+                        final categories = ws.catalogStore.categories.value;
+                        final catById = ws.catalogStore.categoryById.value;
+                        final filteredByCat = _selectedCategoryId == null
+                            ? products
+                            : products
+                                  .where(
+                                    (p) => p.categoryId == _selectedCategoryId,
+                                  )
+                                  .toList();
+                        final productSlice = filterSortAndPaginate<Product>(
+                          source: filteredByCat,
+                          pageIndex: _productPage,
+                          pageSize: _productPageSize,
+                        );
+
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            TextField(
+                              controller: _searchCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'Search SKU or Product Name',
+                                prefixIcon: Icon(Icons.search, size: 18),
+                              ),
+                              onChanged: (v) {
+                                ws.catalogStore.searchQuery.value = v;
+                                setState(() => _productPage = 0);
+                              },
+                            ),
+                            if (categories.isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
                                 children: [
-                                  Wrap(
-                                    alignment: WrapAlignment.spaceBetween,
-                                    crossAxisAlignment:
-                                        WrapCrossAlignment.center,
-                                    spacing: 10,
-                                    runSpacing: 8,
-                                    children: [
-                                      Column(
+                                  ChoiceChip(
+                                    label: const Text('All Categories'),
+                                    selected: _selectedCategoryId == null,
+                                    onSelected: (_) => setState(() {
+                                      _selectedCategoryId = null;
+                                      _productPage = 0;
+                                    }),
+                                  ),
+                                  for (final cat in categories)
+                                    ChoiceChip(
+                                      label: Text('${cat.name} (${cat.code})'),
+                                      selected: _selectedCategoryId == cat.id,
+                                      onSelected: (_) => setState(() {
+                                        _selectedCategoryId =
+                                            _selectedCategoryId == cat.id
+                                            ? null
+                                            : cat.id;
+                                        _productPage = 0;
+                                      }),
+                                    ),
+                                ],
+                              ),
+                            ],
+                            const SizedBox(height: 14),
+                            for (final prod in productSlice.items)
+                              Builder(
+                                builder: (context) {
+                                  final uoms =
+                                      uomsByProduct[prod.id] ??
+                                      const <ProductUom>[];
+                                  final barcodes =
+                                      barcodesByProduct[prod.id] ??
+                                      const <ProductBarcode>[];
+                                  final uomCodeById = {
+                                    for (final u in uoms) u.id: u.uomCode,
+                                  };
+                                  final cat = prod.categoryId == null
+                                      ? null
+                                      : catById[prod.categoryId];
+                                  return Padding(
+                                    padding: const EdgeInsets.only(bottom: 12),
+                                    child: NeumorphicSurface(
+                                      padding: const EdgeInsets.all(16),
+                                      child: Column(
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
                                         children: [
-                                          Text(
-                                            prod.name,
-                                            style: theme.textTheme.titleMedium,
+                                          Wrap(
+                                            alignment:
+                                                WrapAlignment.spaceBetween,
+                                            crossAxisAlignment:
+                                                WrapCrossAlignment.center,
+                                            spacing: 10,
+                                            runSpacing: 8,
+                                            children: [
+                                              Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Wrap(
+                                                    spacing: 8,
+                                                    runSpacing: 4,
+                                                    crossAxisAlignment:
+                                                        WrapCrossAlignment
+                                                            .center,
+                                                    children: [
+                                                      Text(
+                                                        prod.name,
+                                                        style: theme
+                                                            .textTheme
+                                                            .titleMedium,
+                                                      ),
+                                                      if (cat != null)
+                                                        GenexyncStatusBadge(
+                                                          label: cat.name,
+                                                          color: scheme.primary,
+                                                        ),
+                                                      if (prod.trackLots)
+                                                        GenexyncStatusBadge(
+                                                          label: 'Lot/FEFO',
+                                                          color: statusColors
+                                                              .warning,
+                                                        ),
+                                                    ],
+                                                  ),
+                                                  Text(
+                                                    '${prod.sku} · Base: ${prod.baseUom} · Cost ${GxFormatters.formatMinor(prod.costMinor, symbol: currency)} · Sell ${GxFormatters.formatMinor(prod.priceMinor, symbol: currency)}'
+                                                    '${prod.reorderPointBase > 0 ? ' · Par ${prod.reorderPointBase}' : ''}',
+                                                    style: theme
+                                                        .textTheme
+                                                        .bodySmall
+                                                        ?.copyWith(
+                                                          color: scheme
+                                                              .onSurfaceVariant,
+                                                        ),
+                                                  ),
+                                                ],
+                                              ),
+                                              Wrap(
+                                                spacing: 8,
+                                                runSpacing: 6,
+                                                crossAxisAlignment:
+                                                    WrapCrossAlignment.center,
+                                                children: [
+                                                  if (!prod.isActive)
+                                                    GenexyncStatusBadge(
+                                                      label: 'Inactive',
+                                                      color:
+                                                          statusColors.critical,
+                                                    ),
+                                                  if (ws.canManageCatalog)
+                                                    IconButton(
+                                                      tooltip:
+                                                          'Edit ${prod.name}',
+                                                      icon: const Icon(
+                                                        Icons.edit_outlined,
+                                                        size: 18,
+                                                      ),
+                                                      onPressed: () =>
+                                                          _openEditProductDialog(
+                                                            prod,
+                                                          ),
+                                                    ),
+                                                  // Gene - Dec, 25, 2026: replace button text semantics cleanly without double announcement
+                                                  OutlinedButton(
+                                                    onPressed:
+                                                        ws.canManageCatalog
+                                                        ? () =>
+                                                              _openAddUomDialog(
+                                                                prod,
+                                                              )
+                                                        : null,
+                                                    child: Semantics(
+                                                      label:
+                                                          'Add pack UOM for ${prod.name}',
+                                                      excludeSemantics: true,
+                                                      child: const Text(
+                                                        '+ Pack UOM',
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  OutlinedButton(
+                                                    onPressed:
+                                                        ws.canManageCatalog
+                                                        ? () =>
+                                                              _openAddBarcodeDialog(
+                                                                prod,
+                                                                uoms,
+                                                              )
+                                                        : null,
+                                                    child: Semantics(
+                                                      label:
+                                                          'Add barcode for ${prod.name}',
+                                                      excludeSemantics: true,
+                                                      child: const Text(
+                                                        '+ Barcode',
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ],
                                           ),
-                                          Text(
-                                            '${prod.sku} · Base: ${prod.baseUom} · Cost ${GxFormatters.formatMinor(prod.costMinor, symbol: currency)} · Sell ${GxFormatters.formatMinor(prod.priceMinor, symbol: currency)}',
-                                            style: theme.textTheme.bodySmall
-                                                ?.copyWith(
-                                                  color:
-                                                      scheme.onSurfaceVariant,
-                                                ),
-                                          ),
+                                          if (uoms.isNotEmpty) ...[
+                                            const SizedBox(height: 10),
+                                            Wrap(
+                                              spacing: 8,
+                                              runSpacing: 6,
+                                              children: [
+                                                for (final u in uoms)
+                                                  ActionChip(
+                                                    tooltip: ws.canManageCatalog
+                                                        ? 'Edit UOM ${u.uomCode}'
+                                                        : null,
+                                                    avatar: u.isDefaultReceive
+                                                        ? Icon(
+                                                            Icons
+                                                                .download_done_rounded,
+                                                            size: 15,
+                                                            color: statusColors
+                                                                .synced,
+                                                          )
+                                                        : null,
+                                                    label: Text(
+                                                      '${u.uomCode} (x${u.multiplierToBase})${u.sellPriceMinor != null ? ' · ${GxFormatters.formatMinor(u.sellPriceMinor!, symbol: currency)}' : ''}${u.isDefaultReceive ? ' · Default' : ''}',
+                                                    ),
+                                                    onPressed:
+                                                        ws.canManageCatalog
+                                                        ? () =>
+                                                              showEditUomDialog(
+                                                                context,
+                                                                ws,
+                                                                u,
+                                                              )
+                                                        : null,
+                                                  ),
+                                              ],
+                                            ),
+                                          ],
+                                          if (barcodes.isNotEmpty) ...[
+                                            const SizedBox(height: 8),
+                                            Wrap(
+                                              spacing: 8,
+                                              runSpacing: 6,
+                                              children: [
+                                                for (final bc in barcodes)
+                                                  InputChip(
+                                                    avatar: const Icon(
+                                                      Icons.qr_code_2_outlined,
+                                                      size: 15,
+                                                    ),
+                                                    deleteButtonTooltipMessage:
+                                                        'Delete barcode ${bc.barcode}',
+                                                    onDeleted:
+                                                        ws.canManageCatalog
+                                                        ? () =>
+                                                              _deleteBarcode(bc)
+                                                        : null,
+                                                    // Gene - Dec, 25, 2026: space barcode digits in semantics so screen readers spell them out
+                                                    label: Semantics(
+                                                      label:
+                                                          'Barcode ${bc.barcode.split('').join(' ')}, pack ${uomCodeById[bc.productUomId] ?? 'uom'}',
+                                                      excludeSemantics: true,
+                                                      child: Text(
+                                                        '${bc.barcode} (${uomCodeById[bc.productUomId] ?? 'uom'})',
+                                                        style: const TextStyle(
+                                                          fontFamily:
+                                                              'monospace',
+                                                          fontSize: 12,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                          ],
                                         ],
                                       ),
-                                      Wrap(
-                                        spacing: 8,
-                                        runSpacing: 6,
-                                        crossAxisAlignment:
-                                            WrapCrossAlignment.center,
-                                        children: [
-                                          if (!prod.isActive)
-                                            GenexyncStatusBadge(
-                                              label: 'Inactive',
-                                              color: statusColors.critical,
-                                            ),
-                                          if (ws.canManageCatalog)
-                                            IconButton(
-                                              tooltip: 'Edit ${prod.name}',
-                                              icon: const Icon(
-                                                Icons.edit_outlined,
-                                                size: 18,
-                                              ),
-                                              onPressed: () =>
-                                                  _openEditProductDialog(prod),
-                                            ),
-                                          // Gene - Dec, 25, 2026: replace button text semantics cleanly without double announcement
-                                          OutlinedButton(
-                                            onPressed: ws.canManageCatalog
-                                                ? () => _openAddUomDialog(prod)
-                                                : null,
-                                            child: Semantics(
-                                              label:
-                                                  'Add pack UOM for ${prod.name}',
-                                              excludeSemantics: true,
-                                              child: const Text('+ Pack UOM'),
-                                            ),
-                                          ),
-                                          OutlinedButton(
-                                            onPressed: ws.canManageCatalog
-                                                ? () => _openAddBarcodeDialog(
-                                                    prod,
-                                                    uoms,
-                                                  )
-                                                : null,
-                                            child: Semantics(
-                                              label:
-                                                  'Add barcode for ${prod.name}',
-                                              excludeSemantics: true,
-                                              child: const Text('+ Barcode'),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                  if (uoms.isNotEmpty) ...[
-                                    const SizedBox(height: 10),
-                                    Wrap(
-                                      spacing: 8,
-                                      runSpacing: 6,
-                                      children: [
-                                        for (final u in uoms)
-                                          // Gene - Dec, 25, 2026: add icon and Default text so default receive UOM is not color-only
-                                          GenexyncStatusBadge(
-                                            icon: u.isDefaultReceive
-                                                ? Icons.download_done_rounded
-                                                : null,
-                                            label:
-                                                '${u.uomCode} (x${u.multiplierToBase})${u.sellPriceMinor != null ? ' · ${GxFormatters.formatMinor(u.sellPriceMinor!, symbol: currency)}' : ''}${u.isDefaultReceive ? ' · Default' : ''}',
-                                            color: u.isDefaultReceive
-                                                ? statusColors.synced
-                                                : scheme.primary,
-                                          ),
-                                      ],
                                     ),
-                                  ],
-                                  if (barcodes.isNotEmpty) ...[
-                                    const SizedBox(height: 8),
-                                    Wrap(
-                                      spacing: 8,
-                                      runSpacing: 6,
-                                      children: [
-                                        for (final bc in barcodes)
-                                          Chip(
-                                            visualDensity:
-                                                VisualDensity.compact,
-                                            avatar: const Icon(
-                                              Icons.qr_code_2_outlined,
-                                              size: 15,
-                                            ),
-                                            // Gene - Dec, 25, 2026: space barcode digits in semantics so screen readers spell them out
-                                            label: Semantics(
-                                              label:
-                                                  'Barcode ${bc.barcode.split('').join(' ')}, pack ${uomCodeById[bc.productUomId] ?? 'uom'}',
-                                              excludeSemantics: true,
-                                              child: Text(
-                                                '${bc.barcode} (${uomCodeById[bc.productUomId] ?? 'uom'})',
-                                                style: const TextStyle(
-                                                  fontFamily: 'monospace',
-                                                  fontSize: 12,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ],
-                                ],
+                                  );
+                                },
                               ),
+                            PaginationFooter(
+                              slice: productSlice,
+                              onPageChanged: (p) =>
+                                  setState(() => _productPage = p),
+                              onPageSizeChanged: (s) => setState(() {
+                                _productPageSize = s;
+                                _productPage = 0;
+                              }),
                             ),
-                          );
-                        },
-                      ),
+                          ],
+                        );
+                      },
+                    ),
                   ] else ...[
                     NeumorphicSurface(
                       padding: const EdgeInsets.all(16),
@@ -1957,6 +2173,106 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                         ],
                       ),
                     ),
+                    if (_canManageRoles && _invitations.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      NeumorphicSurface(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Semantics(
+                              header: true,
+                              child: Text(
+                                'Team Invitations',
+                                style: theme.textTheme.titleMedium,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            for (final inv in _invitations)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: NeumorphicSurface(
+                                  recessed: true,
+                                  borderRadius: AppTheme.controlRadius,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 10,
+                                  ),
+                                  child: Wrap(
+                                    alignment: WrapAlignment.spaceBetween,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    spacing: 10,
+                                    runSpacing: 6,
+                                    children: [
+                                      Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            '${inv.email} · ${inv.role}',
+                                            style: theme.textTheme.bodyMedium
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
+                                          Text(
+                                            'Code: ${inv.inviteCode}'
+                                            '${inv.scopedNodeId != null ? ' · ${nodeById[inv.scopedNodeId]?.name ?? inv.scopedNodeId}' : ''}',
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                                  fontFamily: 'monospace',
+                                                  color:
+                                                      scheme.onSurfaceVariant,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                      Wrap(
+                                        spacing: 8,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: [
+                                          GenexyncStatusBadge(
+                                            label: inv.status.wire,
+                                            color: inv.isPending
+                                                ? statusColors.warning
+                                                : (inv.status ==
+                                                          OrgInvitationStatus
+                                                              .accepted
+                                                      ? statusColors.synced
+                                                      : statusColors.critical),
+                                          ),
+                                          if (inv.isPending)
+                                            TextButton(
+                                              onPressed: () async {
+                                                try {
+                                                  await ws.runAdminAction(
+                                                    (admin) => admin
+                                                        .revokeOrgInvitation(
+                                                          orgId: ws.org.id,
+                                                          invitationId: inv.id,
+                                                        ),
+                                                  );
+                                                  await _loadMembers();
+                                                } catch (err) {
+                                                  _showSnack(
+                                                    'Revoke failed: ${GxFormatters.friendlyError(err)}',
+                                                  );
+                                                }
+                                              },
+                                              child: const Text('Revoke'),
+                                            ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
                 ],
               ),

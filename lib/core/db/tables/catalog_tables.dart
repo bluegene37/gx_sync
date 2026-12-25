@@ -1,5 +1,23 @@
 import 'package:drift/drift.dart';
 
+// Gene - Dec, 25, 2026: add ProductCategoriesTable and extend ProductsTable with category, tax, lot tracking, and reorder fields
+@DataClassName('ProductCategoryRow')
+class ProductCategoriesTable extends Table {
+  @override
+  String get tableName => 'product_categories';
+
+  TextColumn get id => text()();
+  TextColumn get orgId => text()();
+  TextColumn get code => text()();
+  TextColumn get name => text()();
+  TextColumn get colorHex => text().withDefault(const Constant('#1D4ED8'))();
+  BoolColumn get isActive => boolean().withDefault(const Constant(true))();
+  IntColumn get syncSeq => integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
 @DataClassName('ProductRow')
 class ProductsTable extends Table {
   @override
@@ -14,6 +32,12 @@ class ProductsTable extends Table {
   IntColumn get priceMinor => integer().withDefault(const Constant(0))();
   BoolColumn get isActive => boolean().withDefault(const Constant(true))();
   IntColumn get syncSeq => integer().withDefault(const Constant(0))();
+  TextColumn get categoryId => text().nullable()();
+  IntColumn get taxRateBps => integer().nullable()();
+  BoolColumn get trackLots => boolean().withDefault(const Constant(false))();
+  IntColumn get reorderPointBase => integer().withDefault(const Constant(0))();
+  IntColumn get reorderQtyBase => integer().withDefault(const Constant(0))();
+  TextColumn get description => text().withDefault(const Constant(''))();
 
   @override
   Set<Column> get primaryKey => {id};

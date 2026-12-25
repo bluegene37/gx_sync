@@ -20,6 +20,13 @@ class CatalogRepository {
   Stream<List<PosTerminal>> watchTerminals(String orgId) =>
       _db.catalogDao.watchTerminals(orgId);
 
+  // Gene - Dec, 25, 2026: expose product category streams
+  Stream<List<ProductCategory>> watchCategories(String orgId) =>
+      _db.catalogDao.watchCategories(orgId);
+
+  Stream<List<ProductCategory>> watchAllCategories(String orgId) =>
+      _db.catalogDao.watchAllCategories(orgId);
+
   Stream<List<Product>> watchProducts(String orgId) =>
       _db.catalogDao.watchProducts(orgId);
 

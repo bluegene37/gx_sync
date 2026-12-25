@@ -1,6 +1,8 @@
 // Gene - Dec, 8, 2026: switch package imports to genexync
 import 'package:genexync/core/db/app_database.dart';
 import 'package:genexync/core/models/pos_sale.dart';
+// Gene - Dec, 25, 2026: import PosSalePayment for commercial POS split-tender checkout
+import 'package:genexync/core/models/pos_shift.dart';
 import 'package:genexync/core/models/stock_node.dart';
 import 'package:genexync/core/models/stock_transfer.dart';
 import 'package:genexync/core/models/sync_event.dart';
@@ -66,12 +68,16 @@ class PosSaleLineInput {
     required this.inputQty,
     this.productUomId,
     this.unitPriceMinorOverride,
+    this.discountMinor = 0,
+    this.taxMinor = 0,
   });
 
   final String productId;
   final String? productUomId;
   final int inputQty;
   final int? unitPriceMinorOverride;
+  final int discountMinor;
+  final int taxMinor;
 }
 
 class PosReturnLineInput {
@@ -609,6 +615,7 @@ class InventoryRepository {
   }
 
   /// Records a completed POS sale offline against the terminal's configured stockNodeId.
+  // Gene - Dec, 25, 2026: support commercial POS shift, discounts, tax, split tender payments, customer, and COGS snapshot
   Future<PosSale> recordPosSale({
     required String orgId,
     required PosTerminal terminal,
@@ -616,6 +623,13 @@ class InventoryRepository {
     required String deviceId,
     String? receiptNo,
     DateTime? soldAt,
+    String? shiftId,
+    int discountMinor = 0,
+    int taxMinor = 0,
+    bool taxInclusive = false,
+    List<PosSalePayment> payments = const [],
+    String? customerName,
+    String? notes,
   }) async {
     if (lines.isEmpty) {
       throw ArgumentError.value(
@@ -626,7 +640,7 @@ class InventoryRepository {
     }
 
     final resolvedLines = <PosSaleLine>[];
-    var totalMinor = 0;
+    var subtotalMinor = 0;
 
     for (final input in lines) {
       if (input.inputQty <= 0) {
@@ -673,17 +687,10 @@ class InventoryRepository {
         throw ArgumentError('Sale line total exceeds safe limit');
       }
       final lineTotalMinor = unitPriceMinor * input.inputQty;
-      if (totalMinor > maxBaseQty - lineTotalMinor) {
+      if (subtotalMinor > maxBaseQty - lineTotalMinor) {
         throw ArgumentError('Sale total exceeds safe limit');
       }
-      totalMinor += lineTotalMinor;
-      // final qtyBase = input.inputQty * multiplier;
-      // final unitPriceMinor =
-      //     input.unitPriceMinorOverride ??
-      //     uomPriceMinor ??
-      //     (product.priceMinor * multiplier);
-      // final lineTotalMinor = unitPriceMinor * input.inputQty;
-      // totalMinor += lineTotalMinor;
+      subtotalMinor += lineTotalMinor;
 
       resolvedLines.add(
         PosSaleLine(
@@ -693,9 +700,38 @@ class InventoryRepository {
           qtyBase: qtyBase,
           unitPriceMinor: unitPriceMinor,
           lineTotalMinor: lineTotalMinor,
+          discountMinor: input.discountMinor.clamp(0, lineTotalMinor),
+          taxMinor: input.taxMinor < 0 ? 0 : input.taxMinor,
+          unitCostMinor: product.costMinor,
         ),
       );
     }
+
+    final clampedDiscount = discountMinor.clamp(0, subtotalMinor);
+    final safeTax = taxMinor < 0 ? 0 : taxMinor;
+    final totalMinor = taxInclusive
+        ? (subtotalMinor - clampedDiscount)
+        : (subtotalMinor - clampedDiscount + safeTax);
+    final effectivePayments = payments.isNotEmpty
+        ? payments
+        : (totalMinor > 0
+              ? [
+                  PosSalePayment(
+                    method: PosPaymentMethod.cash,
+                    amountMinor: totalMinor,
+                  ),
+                ]
+              : const <PosSalePayment>[]);
+    final tenderedMinor = effectivePayments.fold<int>(
+      0,
+      (sum, p) => sum + p.amountMinor,
+    );
+    if (tenderedMinor < totalMinor) {
+      throw ArgumentError(
+        'Tendered amount ($tenderedMinor) is less than total ($totalMinor).',
+      );
+    }
+    final changeMinor = tenderedMinor - totalMinor;
 
     final now = (soldAt ?? DateTime.now()).toUtc();
     final saleId = _uuid.v7();
@@ -714,6 +750,18 @@ class InventoryRepository {
       idempotencyKey: idemKey,
       soldAt: now,
       lines: resolvedLines,
+      shiftId: shiftId,
+      subtotalMinor: subtotalMinor,
+      discountMinor: clampedDiscount,
+      taxMinor: safeTax,
+      taxInclusive: taxInclusive,
+      tenderedMinor: tenderedMinor,
+      changeMinor: changeMinor,
+      customerName: customerName?.trim().isEmpty ?? true
+          ? null
+          : customerName!.trim(),
+      notes: notes?.trim().isEmpty ?? true ? null : notes!.trim(),
+      payments: effectivePayments,
     );
 
     // Gene - Dec, 6, 2026: route POS sale through _dispatchEvent
@@ -730,26 +778,19 @@ class InventoryRepository {
         receiptNo: rcp,
         totalMinor: totalMinor,
         lines: resolvedLines,
+        shiftId: shiftId,
+        subtotalMinor: subtotalMinor,
+        discountMinor: clampedDiscount,
+        taxMinor: safeTax,
+        taxInclusive: taxInclusive,
+        tenderedMinor: tenderedMinor,
+        changeMinor: changeMinor,
+        customerName: sale.customerName,
+        notes: sale.notes,
+        payments: effectivePayments,
       ),
       extraLocalWrites: () => _db.transferDao.saveLocalPosSale(sale),
     );
-    // await _db.syncOutboxDao.enqueueEvent(
-    //   PosSaleEvent(
-    //     idempotencyKey: idemKey,
-    //     orgId: orgId,
-    //     deviceId: deviceId,
-    //     occurredAt: now,
-    //     saleId: saleId,
-    //     posTerminalId: terminal.id,
-    //     locationNodeId: terminal.locationNodeId,
-    //     stockNodeId: terminal.stockNodeId,
-    //     receiptNo: rcp,
-    //     totalMinor: totalMinor,
-    //     lines: resolvedLines,
-    //   ),
-    //   extraLocalWrites: () => _db.transferDao.saveLocalPosSale(sale),
-    // );
-    // onLocalMutation?.call();
     return sale;
   }
 
@@ -892,6 +933,98 @@ class InventoryRepository {
     //   ),
     // );
     // onLocalMutation?.call();
+    return idemKey;
+  }
+
+  // Gene - Dec, 25, 2026: Milestone 5 offline-capable stocktake commit, PO goods receipt, and lot quarantine
+  Future<String> commitStocktake({
+    required String orgId,
+    required String nodeId,
+    required String deviceId,
+    required List<StocktakeCommitLinePayload> lines,
+    String notes = '',
+    DateTime? occurredAt,
+  }) async {
+    if (lines.isEmpty) {
+      throw ArgumentError.value(lines, 'lines', 'Count at least one item.');
+    }
+    final idemKey = _uuid.v7();
+    final sessionId = _uuid.v7();
+    final now = (occurredAt ?? DateTime.now()).toUtc();
+    final sessionNo =
+        'STK-${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}-${sessionId.replaceAll('-', '').substring(0, 6).toUpperCase()}';
+
+    await _dispatchEvent(
+      StocktakeCommitEvent(
+        idempotencyKey: idemKey,
+        orgId: orgId,
+        deviceId: deviceId,
+        occurredAt: now,
+        sessionId: sessionId,
+        sessionNo: sessionNo,
+        nodeId: nodeId,
+        lines: lines,
+        notes: notes,
+      ),
+    );
+    return sessionNo;
+  }
+
+  Future<String> receivePurchaseOrder({
+    required String orgId,
+    required String poId,
+    required String targetNodeId,
+    required String deviceId,
+    required List<PoReceiveLinePayload> lines,
+    DateTime? occurredAt,
+  }) async {
+    final validLines = lines.where((l) => l.receivedBase > 0).toList();
+    if (validLines.isEmpty) {
+      throw ArgumentError.value(
+        lines,
+        'lines',
+        'Enter a positive received quantity on at least one line.',
+      );
+    }
+    final idemKey = _uuid.v7();
+    await _dispatchEvent(
+      PoReceiveEvent(
+        idempotencyKey: idemKey,
+        orgId: orgId,
+        deviceId: deviceId,
+        occurredAt: (occurredAt ?? DateTime.now()).toUtc(),
+        poId: poId,
+        targetNodeId: targetNodeId,
+        lines: validLines,
+      ),
+    );
+    return idemKey;
+  }
+
+  Future<String> quarantineLot({
+    required String orgId,
+    required String nodeId,
+    required String lotId,
+    required String productId,
+    required int qtyBase,
+    required String deviceId,
+    String note = '',
+    DateTime? occurredAt,
+  }) async {
+    final idemKey = _uuid.v7();
+    await _dispatchEvent(
+      LotQuarantineEvent(
+        idempotencyKey: idemKey,
+        orgId: orgId,
+        deviceId: deviceId,
+        occurredAt: (occurredAt ?? DateTime.now()).toUtc(),
+        nodeId: nodeId,
+        lotId: lotId,
+        productId: productId,
+        qtyBase: qtyBase,
+        note: note,
+      ),
+    );
     return idemKey;
   }
 

@@ -1,3 +1,36 @@
+// Gene - Dec, 25, 2026: add ProductCategory and extend Product with category, tax, lot tracking, and reorder defaults
+class ProductCategory {
+  const ProductCategory({
+    required this.id,
+    required this.orgId,
+    required this.code,
+    required this.name,
+    this.colorHex = '#1D4ED8',
+    this.isActive = true,
+    this.syncSeq = 0,
+  });
+
+  final String id;
+  final String orgId;
+  final String code;
+  final String name;
+  final String colorHex;
+  final bool isActive;
+  final int syncSeq;
+
+  factory ProductCategory.fromJson(Map<String, dynamic> json) {
+    return ProductCategory(
+      id: json['id'] as String,
+      orgId: json['org_id'] as String,
+      code: json['code'] as String,
+      name: json['name'] as String,
+      colorHex: json['color_hex'] as String? ?? '#1D4ED8',
+      isActive: json['is_active'] as bool? ?? true,
+      syncSeq: (json['sync_seq'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 class Product {
   const Product({
     required this.id,
@@ -9,6 +42,12 @@ class Product {
     required this.priceMinor,
     required this.isActive,
     required this.syncSeq,
+    this.categoryId,
+    this.taxRateBps,
+    this.trackLots = false,
+    this.reorderPointBase = 0,
+    this.reorderQtyBase = 0,
+    this.description = '',
   });
 
   final String id;
@@ -20,6 +59,12 @@ class Product {
   final int priceMinor;
   final bool isActive;
   final int syncSeq;
+  final String? categoryId;
+  final int? taxRateBps;
+  final bool trackLots;
+  final int reorderPointBase;
+  final int reorderQtyBase;
+  final String description;
 
   factory Product.fromJson(Map<String, dynamic> json) {
     return Product(
@@ -32,6 +77,12 @@ class Product {
       priceMinor: (json['price_minor'] as num?)?.toInt() ?? 0,
       isActive: json['is_active'] as bool? ?? true,
       syncSeq: (json['sync_seq'] as num?)?.toInt() ?? 0,
+      categoryId: json['category_id'] as String?,
+      taxRateBps: (json['tax_rate_bps'] as num?)?.toInt(),
+      trackLots: json['track_lots'] as bool? ?? false,
+      reorderPointBase: (json['reorder_point_base'] as num?)?.toInt() ?? 0,
+      reorderQtyBase: (json['reorder_qty_base'] as num?)?.toInt() ?? 0,
+      description: json['description'] as String? ?? '',
     );
   }
 }

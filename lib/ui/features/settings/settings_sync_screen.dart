@@ -1,6 +1,9 @@
 // Gene - Dec, 8, 2026: switch package imports to genexync
 import 'package:genexync/core/state/settings_store.dart';
 import 'package:genexync/core/state/workspace_session_store.dart';
+// Gene - Dec, 25, 2026: wire synced OrgSettingsCard and OutboxInspectorCard into Settings & Sync screen
+import 'package:genexync/ui/features/settings/widgets/org_settings_card.dart';
+import 'package:genexync/ui/features/settings/widgets/outbox_inspector_card.dart';
 import 'package:genexync/ui/theme/app_theme.dart';
 import 'package:genexync/ui/widgets/formatters.dart';
 import 'package:genexync/ui/widgets/neumorphic_surface.dart';
@@ -281,6 +284,8 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                     ),
                   ),
                   const SizedBox(height: 16),
+                  OutboxInspectorCard(workspace: ws),
+                  const SizedBox(height: 16),
                   NeumorphicSurface(
                     padding: const EdgeInsets.all(20),
                     child: Column(
@@ -430,6 +435,8 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                       ],
                     ),
                   ),
+                  const SizedBox(height: 16),
+                  OrgSettingsCard(workspace: ws),
                   const SizedBox(height: 16),
                   NeumorphicSurface(
                     padding: const EdgeInsets.all(20),

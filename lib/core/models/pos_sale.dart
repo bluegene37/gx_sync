@@ -1,3 +1,6 @@
+// Gene - Dec, 25, 2026: import PosSalePayment for split tender receipts
+import 'package:genexync/core/models/pos_shift.dart';
+
 enum PosSaleStatus {
   completed('completed'),
   voided('voided'),
@@ -22,6 +25,9 @@ class PosSaleLine {
     required this.unitPriceMinor,
     required this.lineTotalMinor,
     this.productUomId,
+    this.discountMinor = 0,
+    this.taxMinor = 0,
+    this.unitCostMinor = 0,
   });
 
   final String productId;
@@ -30,6 +36,9 @@ class PosSaleLine {
   final int qtyBase;
   final int unitPriceMinor;
   final int lineTotalMinor;
+  final int discountMinor;
+  final int taxMinor;
+  final int unitCostMinor;
 
   Map<String, dynamic> toRpcJson() => {
     'product_id': productId,
@@ -38,10 +47,14 @@ class PosSaleLine {
     'qty_base': qtyBase,
     'unit_price_minor': unitPriceMinor,
     'line_total_minor': lineTotalMinor,
+    if (discountMinor > 0) 'discount_minor': discountMinor,
+    if (taxMinor > 0) 'tax_minor': taxMinor,
+    if (unitCostMinor > 0) 'unit_cost_minor': unitCostMinor,
   };
 }
 
 class PosSale {
+  // Gene - Dec, 25, 2026: extend PosSale with shift, subtotal, discount, tax, tender, change, customer, and split payments
   const PosSale({
     required this.id,
     required this.orgId,
@@ -54,6 +67,16 @@ class PosSale {
     required this.idempotencyKey,
     required this.soldAt,
     required this.lines,
+    this.shiftId,
+    this.subtotalMinor = 0,
+    this.discountMinor = 0,
+    this.taxMinor = 0,
+    this.taxInclusive = false,
+    this.tenderedMinor = 0,
+    this.changeMinor = 0,
+    this.customerName,
+    this.notes,
+    this.payments = const [],
   });
 
   final String id;
@@ -67,4 +90,18 @@ class PosSale {
   final String idempotencyKey;
   final DateTime soldAt;
   final List<PosSaleLine> lines;
+  final String? shiftId;
+  final int subtotalMinor;
+  final int discountMinor;
+  final int taxMinor;
+  final bool taxInclusive;
+  final int tenderedMinor;
+  final int changeMinor;
+  final String? customerName;
+  final String? notes;
+  final List<PosSalePayment> payments;
+
+  int get effectiveSubtotalMinor => subtotalMinor > 0
+      ? subtotalMinor
+      : lines.fold<int>(0, (s, l) => s + l.lineTotalMinor);
 }

@@ -6,14 +6,19 @@ import 'package:genexync/core/db/daos/inventory_dao.dart';
 import 'package:genexync/core/db/daos/settings_dao.dart';
 import 'package:genexync/core/db/daos/sync_outbox_dao.dart';
 import 'package:genexync/core/db/daos/transfer_dao.dart';
+// Gene - Dec, 25, 2026: register Milestone 5 warehouse operations tables and DAO
+import 'package:genexync/core/db/daos/warehouse_ops_dao.dart';
 import 'package:genexync/core/db/database_connection.dart';
 import 'package:genexync/core/db/tables/catalog_tables.dart';
 import 'package:genexync/core/db/tables/inventory_tables.dart';
+// Gene - Dec, 25, 2026: register OrgSettingsTable for Milestone 2 synced org configuration
+import 'package:genexync/core/db/tables/org_settings_tables.dart';
 import 'package:genexync/core/db/tables/pos_sale_tables.dart';
 import 'package:genexync/core/db/tables/settings_tables.dart';
 import 'package:genexync/core/db/tables/stock_node_tables.dart';
 import 'package:genexync/core/db/tables/sync_tables.dart';
 import 'package:genexync/core/db/tables/transfer_tables.dart';
+import 'package:genexync/core/db/tables/warehouse_ops_tables.dart';
 // import 'package:gx_sync/core/db/daos/catalog_dao.dart';
 // import 'package:gx_sync/core/db/daos/inventory_dao.dart';
 // import 'package:gx_sync/core/db/daos/settings_dao.dart';
@@ -32,24 +37,43 @@ part 'app_database.g.dart';
 
 @DriftDatabase(
   tables: [
+    OrgSettingsTable,
+    ProductCategoriesTable,
     StockNodesTable,
     PosTerminalsTable,
     ProductsTable,
     ProductUomsTable,
     ProductBarcodesTable,
     StockBalancesTable,
+    StockValuationsTable,
     StockDiscrepanciesTable,
     StockTransfersTable,
     StockTransferLinesTable,
     LocalPosSalesTable,
     LocalPosSaleLinesTable,
+    LocalHeldCartsTable,
+    NodeReorderPoliciesTable,
+    StocktakeSessionsTable,
+    StocktakeLinesTable,
+    SuppliersTable,
+    PurchaseOrdersTable,
+    PurchaseOrderLinesTable,
+    InventoryLotsTable,
+    LotBalancesTable,
     SyncOutboxTable,
     LocalPendingDeltasTable,
     SyncCursorsTable,
     // Gene - Dec, 6, 2026: store per-device offline mode flag locally in Drift
     AppSettingsTable,
   ],
-  daos: [CatalogDao, InventoryDao, TransferDao, SyncOutboxDao, SettingsDao],
+  daos: [
+    CatalogDao,
+    InventoryDao,
+    TransferDao,
+    WarehouseOpsDao,
+    SyncOutboxDao,
+    SettingsDao,
+  ],
 )
 class AppDatabase extends _$AppDatabase {
   // Gene - Dec, 8, 2026: rename default Drift DB name and opener to genexync
@@ -60,9 +84,21 @@ class AppDatabase extends _$AppDatabase {
 
   AppDatabase.forTesting(super.executor);
 
-  // Gene - Dec, 20, 2026: bump schema to v3 for transfer pendingOutboxKey and unique line index
+  // Gene - Dec, 25, 2026: bump schema to v7 for moving weighted-average stock_valuations table
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 7;
+  // // Gene - Dec, 25, 2026: bump schema to v6 for reorder policies, stocktakes, suppliers, POs, and lot tracking
+  // @override
+  // int get schemaVersion => 6;
+  // // Gene - Dec, 25, 2026: bump schema to v5 for commercial POS tender/tax/discount columns and local_held_carts
+  // @override
+  // int get schemaVersion => 5;
+  // // Gene - Dec, 25, 2026: bump schema to v4 for org_settings, product_categories, and extended products columns
+  // @override
+  // int get schemaVersion => 4;
+  // // Gene - Dec, 20, 2026: bump schema to v3 for transfer pendingOutboxKey and unique line index
+  // @override
+  // int get schemaVersion => 3;
   // // Gene - Dec, 6, 2026: bump schema to v2 for app_settings table
   // @override
   // int get schemaVersion => 2;
@@ -115,6 +151,54 @@ class AppDatabase extends _$AppDatabase {
           'CREATE UNIQUE INDEX IF NOT EXISTS idx_transfer_lines_trf_prod '
           'ON stock_transfer_lines (transfer_id, product_id)',
         );
+      }
+      if (from < 4) {
+        await m.createTable(orgSettingsTable);
+        await m.createTable(productCategoriesTable);
+        await m.addColumn(productsTable, productsTable.categoryId);
+        await m.addColumn(productsTable, productsTable.taxRateBps);
+        await m.addColumn(productsTable, productsTable.trackLots);
+        await m.addColumn(productsTable, productsTable.reorderPointBase);
+        await m.addColumn(productsTable, productsTable.reorderQtyBase);
+        await m.addColumn(productsTable, productsTable.description);
+      }
+      if (from < 5) {
+        await m.createTable(localHeldCartsTable);
+        await m.addColumn(localPosSalesTable, localPosSalesTable.shiftId);
+        await m.addColumn(localPosSalesTable, localPosSalesTable.subtotalMinor);
+        await m.addColumn(localPosSalesTable, localPosSalesTable.discountMinor);
+        await m.addColumn(localPosSalesTable, localPosSalesTable.taxMinor);
+        await m.addColumn(localPosSalesTable, localPosSalesTable.taxInclusive);
+        await m.addColumn(localPosSalesTable, localPosSalesTable.tenderedMinor);
+        await m.addColumn(localPosSalesTable, localPosSalesTable.changeMinor);
+        await m.addColumn(localPosSalesTable, localPosSalesTable.customerName);
+        await m.addColumn(localPosSalesTable, localPosSalesTable.notes);
+        await m.addColumn(localPosSalesTable, localPosSalesTable.paymentsJson);
+        await m.addColumn(
+          localPosSaleLinesTable,
+          localPosSaleLinesTable.discountMinor,
+        );
+        await m.addColumn(
+          localPosSaleLinesTable,
+          localPosSaleLinesTable.taxMinor,
+        );
+        await m.addColumn(
+          localPosSaleLinesTable,
+          localPosSaleLinesTable.unitCostMinor,
+        );
+      }
+      if (from < 6) {
+        await m.createTable(nodeReorderPoliciesTable);
+        await m.createTable(stocktakeSessionsTable);
+        await m.createTable(stocktakeLinesTable);
+        await m.createTable(suppliersTable);
+        await m.createTable(purchaseOrdersTable);
+        await m.createTable(purchaseOrderLinesTable);
+        await m.createTable(inventoryLotsTable);
+        await m.createTable(lotBalancesTable);
+      }
+      if (from < 7) {
+        await m.createTable(stockValuationsTable);
       }
     },
   );

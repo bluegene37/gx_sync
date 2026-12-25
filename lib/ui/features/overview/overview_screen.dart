@@ -6,10 +6,15 @@ import 'package:genexync/core/models/product_catalog.dart';
 import 'package:genexync/core/models/stock_ledger_entry.dart';
 import 'package:genexync/core/models/stock_node.dart';
 import 'package:genexync/core/state/workspace_session_store.dart';
+// Gene - Dec, 25, 2026: import Milestone 5 par-level low-stock and FEFO expiry alert cards
+import 'package:genexync/ui/features/overview/widgets/expiry_watchlist_card.dart';
+import 'package:genexync/ui/features/overview/widgets/low_stock_alerts_card.dart';
+import 'package:genexync/ui/features/overview/widgets/overview_ledger_card.dart';
 import 'package:genexync/ui/theme/app_theme.dart';
 import 'package:genexync/ui/widgets/formatters.dart';
 import 'package:genexync/ui/widgets/kpi_card.dart';
 import 'package:genexync/ui/widgets/neumorphic_surface.dart';
+import 'package:genexync/ui/widgets/paginated_table_controls.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
@@ -45,6 +50,11 @@ class _OverviewScreenState extends State<OverviewScreen> {
   String? _ledgerError;
   String? _ledgerNodeFilter;
   String? _ledgerReasonFilter;
+  // Gene - Dec, 25, 2026: search, sort, and pagination state for Overview balance list
+  String _balanceSearch = '';
+  String _balanceSort = 'name_asc';
+  int _balancePage = 0;
+  int _balancePageSize = 25;
 
   @override
   void dispose() {
@@ -92,6 +102,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
     });
   }
 
+  /* Gene - Dec, 25, 2026: moved node label helper into OverviewLedgerCard
   String _nodeLabel(String nodeId, Map<String, StockNode> nodeById) {
     final node = nodeById[nodeId];
     if (node != null) return node.name;
@@ -104,6 +115,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
       _ => nodeId.length > 8 ? nodeId.substring(0, 8) : nodeId,
     };
   }
+  */
 
   IconData _iconForNodeType(StockNodeType type) => switch (type) {
     StockNodeType.warehouse => Icons.warehouse_outlined,
@@ -762,12 +774,32 @@ class _OverviewScreenState extends State<OverviewScreen> {
         //   ),
         // );
 
-        final ledgerCard = _buildLedgerCard(
-          context: context,
+        // Gene - Dec, 25, 2026: delegate Stock Ledger view to extracted OverviewLedgerCard module
+        final ledgerCard = OverviewLedgerCard(
           nodes: physicalNodes,
           nodeById: nodeById,
           productById: productById,
+          entries: _ledgerEntries,
+          loading: _loadingLedger,
+          error: _ledgerError,
+          nodeFilter: _ledgerNodeFilter,
+          reasonFilter: _ledgerReasonFilter,
+          onNodeFilterChanged: (v) {
+            setState(() => _ledgerNodeFilter = v);
+            _loadLedger();
+          },
+          onReasonFilterChanged: (v) {
+            setState(() => _ledgerReasonFilter = v);
+            _loadLedger();
+          },
+          onRefresh: _loadLedger,
         );
+        // final ledgerCard = _buildLedgerCard(
+        //   context: context,
+        //   nodes: physicalNodes,
+        //   nodeById: nodeById,
+        //   productById: productById,
+        // );
 
         return LayoutBuilder(
           builder: (context, constraints) {
@@ -825,6 +857,23 @@ class _OverviewScreenState extends State<OverviewScreen> {
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
                                 inventoryCard,
+                                // Gene - Dec, 25, 2026: surface low-stock par alerts and FEFO expiry watchlist in Overview
+                                if (ws
+                                    .warehouseOpsStore
+                                    .lowStockAlerts
+                                    .value
+                                    .isNotEmpty) ...[
+                                  const SizedBox(height: 18),
+                                  LowStockAlertsCard(workspace: ws),
+                                ],
+                                if (ws
+                                    .warehouseOpsStore
+                                    .expiryWatchlist
+                                    .value
+                                    .isNotEmpty) ...[
+                                  const SizedBox(height: 18),
+                                  ExpiryWatchlistCard(workspace: ws),
+                                ],
                                 const SizedBox(height: 18),
                                 discrepancyCard,
                               ],
@@ -837,6 +886,22 @@ class _OverviewScreenState extends State<OverviewScreen> {
                     treeCard,
                     const SizedBox(height: 16),
                     inventoryCard,
+                    if (ws
+                        .warehouseOpsStore
+                        .lowStockAlerts
+                        .value
+                        .isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      LowStockAlertsCard(workspace: ws),
+                    ],
+                    if (ws
+                        .warehouseOpsStore
+                        .expiryWatchlist
+                        .value
+                        .isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      ExpiryWatchlistCard(workspace: ws),
+                    ],
                     const SizedBox(height: 16),
                     discrepancyCard,
                   ],
@@ -849,6 +914,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
     );
   }
 
+  /* Gene - Dec, 25, 2026: extracted ledger card into lib/ui/features/overview/widgets/overview_ledger_card.dart
   Widget _buildLedgerCard({
     required BuildContext context,
     required List<StockNode> nodes,
@@ -1062,6 +1128,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
       ),
     );
   }
+  */
 
   Widget _buildInventoryCard({
     required BuildContext context,
@@ -1110,7 +1177,44 @@ class _OverviewScreenState extends State<OverviewScreen> {
         );
       }
     }
-    rows.sort((a, b) => a.name.compareTo(b.name));
+    final q = _balanceSearch.trim().toLowerCase();
+    final sortOptions = <SortOption<_StockDisplayRow>>[
+      SortOption(
+        id: 'name_asc',
+        label: 'Name (A-Z)',
+        comparator: (a, b) => a.name.compareTo(b.name),
+      ),
+      SortOption(
+        id: 'qty_desc',
+        label: 'Stock (High-Low)',
+        comparator: (a, b) => b.effectiveQty.compareTo(a.effectiveQty),
+      ),
+      SortOption(
+        id: 'qty_asc',
+        label: 'Stock (Low-High)',
+        comparator: (a, b) => a.effectiveQty.compareTo(b.effectiveQty),
+      ),
+      SortOption(
+        id: 'sku_asc',
+        label: 'SKU (A-Z)',
+        comparator: (a, b) => a.sku.compareTo(b.sku),
+      ),
+    ];
+    final activeSort =
+        sortOptions.firstWhereOrNull((s) => s.id == _balanceSort) ??
+        sortOptions.first;
+    final slice = filterSortAndPaginate<_StockDisplayRow>(
+      source: rows,
+      pageIndex: _balancePage,
+      pageSize: _balancePageSize,
+      filter: q.isEmpty
+          ? null
+          : (r) =>
+                r.name.toLowerCase().contains(q) ||
+                r.sku.toLowerCase().contains(q),
+      comparator: activeSort.comparator,
+    );
+    // rows.sort((a, b) => a.name.compareTo(b.name));
 
     final title = activeTerminal != null
         ? '${activeTerminal.name} (${activeTerminal.usesSharedPool ? 'Shared Pool' : 'Dedicated Stock'})'
@@ -1157,20 +1261,39 @@ class _OverviewScreenState extends State<OverviewScreen> {
             ],
           ),
           const SizedBox(height: 14),
-          if (rows.isEmpty)
+          if (rows.length > 3 || _balanceSearch.isNotEmpty) ...[
+            ListSearchSortBar<_StockDisplayRow>(
+              searchHint: 'Filter balances by product or SKU...',
+              searchQuery: _balanceSearch,
+              onSearchChanged: (v) => setState(() {
+                _balanceSearch = v;
+                _balancePage = 0;
+              }),
+              sortOptions: sortOptions,
+              selectedSortId: _balanceSort,
+              onSortChanged: (v) => setState(() {
+                _balanceSort = v;
+                _balancePage = 0;
+              }),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (slice.items.isEmpty)
             NeumorphicSurface(
               recessed: true,
               borderRadius: AppTheme.controlRadius,
               padding: const EdgeInsets.all(16),
               child: Text(
-                'No inventory recorded for this node yet. Receive stock or transfer inventory into it.',
+                rows.isEmpty
+                    ? 'No inventory recorded for this node yet. Receive stock or transfer inventory into it.'
+                    : 'No products match "$_balanceSearch".',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
               ),
             )
-          else
-            for (final row in rows)
+          else ...[
+            for (final row in slice.items)
               Builder(
                 builder: (context) {
                   final uoms = uomsByProduct[row.productId] ?? const [];
@@ -1287,6 +1410,15 @@ class _OverviewScreenState extends State<OverviewScreen> {
                   );
                 },
               ),
+            PaginationFooter(
+              slice: slice,
+              onPageChanged: (p) => setState(() => _balancePage = p),
+              onPageSizeChanged: (s) => setState(() {
+                _balancePageSize = s;
+                _balancePage = 0;
+              }),
+            ),
+          ],
         ],
       ),
     );

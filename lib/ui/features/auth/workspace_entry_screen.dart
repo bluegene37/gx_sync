@@ -36,6 +36,8 @@ class _WorkspaceEntryScreenState extends State<WorkspaceEntryScreen> {
   final _orgNameCtrl = TextEditingController();
   final _orgSlugCtrl = TextEditingController();
   final _whNameCtrl = TextEditingController(text: 'Main Warehouse');
+  // Gene - Dec, 25, 2026: support redeeming an organization invite code from WorkspaceEntryScreen
+  final _inviteCodeCtrl = TextEditingController();
   bool _isSignUp = false;
   bool _obscurePassword = true;
 
@@ -99,6 +101,7 @@ class _WorkspaceEntryScreenState extends State<WorkspaceEntryScreen> {
     _orgNameCtrl.dispose();
     _orgSlugCtrl.dispose();
     _whNameCtrl.dispose();
+    _inviteCodeCtrl.dispose();
     super.dispose();
   }
 
@@ -583,6 +586,41 @@ class _WorkspaceEntryScreenState extends State<WorkspaceEntryScreen> {
                                   ),
                                 ],
                               ),
+                            ),
+                            const Divider(height: 22),
+                            Text(
+                              'Join With Invite Code',
+                              style: theme.textTheme.titleSmall,
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextFormField(
+                                    key: const ValueKey('entry-invite-code'),
+                                    controller: _inviteCodeCtrl,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Invite Code',
+                                      hintText: 'GX-XXXX-XXXX',
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                OutlinedButton(
+                                  onPressed: loading
+                                      ? null
+                                      : () async {
+                                          final code = _inviteCodeCtrl.text
+                                              .trim();
+                                          if (code.isEmpty) return;
+                                          try {
+                                            await widget.sessionStore
+                                                .acceptSupabaseInvitation(code);
+                                          } catch (_) {}
+                                        },
+                                  child: const Text('Join'),
+                                ),
+                              ],
                             ),
                             const Divider(height: 28),
                           ],

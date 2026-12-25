@@ -124,6 +124,7 @@ class GxFormatters {
     DiscrepancyType.negativeStock => 'Negative Stock',
     DiscrepancyType.transferShortage => 'Transfer Shortage',
     DiscrepancyType.transferDamage => 'Transfer Damage',
+    DiscrepancyType.stocktakeVariance => 'Stocktake Variance',
   };
 
   // Gene - Dec, 20, 2026: readable labels for stock_ledger movement reasons

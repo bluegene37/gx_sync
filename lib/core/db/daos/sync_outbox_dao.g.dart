@@ -9,6 +9,10 @@ mixin _$SyncOutboxDaoMixin on DatabaseAccessor<AppDatabase> {
       attachedDatabase.localPendingDeltasTable;
   $SyncCursorsTableTable get syncCursorsTable =>
       attachedDatabase.syncCursorsTable;
+  $OrgSettingsTableTable get orgSettingsTable =>
+      attachedDatabase.orgSettingsTable;
+  $ProductCategoriesTableTable get productCategoriesTable =>
+      attachedDatabase.productCategoriesTable;
   $StockNodesTableTable get stockNodesTable => attachedDatabase.stockNodesTable;
   $PosTerminalsTableTable get posTerminalsTable =>
       attachedDatabase.posTerminalsTable;
@@ -19,6 +23,8 @@ mixin _$SyncOutboxDaoMixin on DatabaseAccessor<AppDatabase> {
       attachedDatabase.productBarcodesTable;
   $StockBalancesTableTable get stockBalancesTable =>
       attachedDatabase.stockBalancesTable;
+  $StockValuationsTableTable get stockValuationsTable =>
+      attachedDatabase.stockValuationsTable;
   $StockTransfersTableTable get stockTransfersTable =>
       attachedDatabase.stockTransfersTable;
   $StockTransferLinesTableTable get stockTransferLinesTable =>
@@ -29,6 +35,23 @@ mixin _$SyncOutboxDaoMixin on DatabaseAccessor<AppDatabase> {
       attachedDatabase.localPosSalesTable;
   $LocalPosSaleLinesTableTable get localPosSaleLinesTable =>
       attachedDatabase.localPosSaleLinesTable;
+  $LocalHeldCartsTableTable get localHeldCartsTable =>
+      attachedDatabase.localHeldCartsTable;
+  $NodeReorderPoliciesTableTable get nodeReorderPoliciesTable =>
+      attachedDatabase.nodeReorderPoliciesTable;
+  $StocktakeSessionsTableTable get stocktakeSessionsTable =>
+      attachedDatabase.stocktakeSessionsTable;
+  $StocktakeLinesTableTable get stocktakeLinesTable =>
+      attachedDatabase.stocktakeLinesTable;
+  $SuppliersTableTable get suppliersTable => attachedDatabase.suppliersTable;
+  $PurchaseOrdersTableTable get purchaseOrdersTable =>
+      attachedDatabase.purchaseOrdersTable;
+  $PurchaseOrderLinesTableTable get purchaseOrderLinesTable =>
+      attachedDatabase.purchaseOrderLinesTable;
+  $InventoryLotsTableTable get inventoryLotsTable =>
+      attachedDatabase.inventoryLotsTable;
+  $LotBalancesTableTable get lotBalancesTable =>
+      attachedDatabase.lotBalancesTable;
   SyncOutboxDaoManager get managers => SyncOutboxDaoManager(this);
 }
 
@@ -49,6 +72,16 @@ class SyncOutboxDaoManager {
       $$SyncCursorsTableTableTableManager(
         _db.attachedDatabase,
         _db.syncCursorsTable,
+      );
+  $$OrgSettingsTableTableTableManager get orgSettingsTable =>
+      $$OrgSettingsTableTableTableManager(
+        _db.attachedDatabase,
+        _db.orgSettingsTable,
+      );
+  $$ProductCategoriesTableTableTableManager get productCategoriesTable =>
+      $$ProductCategoriesTableTableTableManager(
+        _db.attachedDatabase,
+        _db.productCategoriesTable,
       );
   $$StockNodesTableTableTableManager get stockNodesTable =>
       $$StockNodesTableTableTableManager(
@@ -77,6 +110,11 @@ class SyncOutboxDaoManager {
         _db.attachedDatabase,
         _db.stockBalancesTable,
       );
+  $$StockValuationsTableTableTableManager get stockValuationsTable =>
+      $$StockValuationsTableTableTableManager(
+        _db.attachedDatabase,
+        _db.stockValuationsTable,
+      );
   $$StockTransfersTableTableTableManager get stockTransfersTable =>
       $$StockTransfersTableTableTableManager(
         _db.attachedDatabase,
@@ -101,5 +139,50 @@ class SyncOutboxDaoManager {
       $$LocalPosSaleLinesTableTableTableManager(
         _db.attachedDatabase,
         _db.localPosSaleLinesTable,
+      );
+  $$LocalHeldCartsTableTableTableManager get localHeldCartsTable =>
+      $$LocalHeldCartsTableTableTableManager(
+        _db.attachedDatabase,
+        _db.localHeldCartsTable,
+      );
+  $$NodeReorderPoliciesTableTableTableManager get nodeReorderPoliciesTable =>
+      $$NodeReorderPoliciesTableTableTableManager(
+        _db.attachedDatabase,
+        _db.nodeReorderPoliciesTable,
+      );
+  $$StocktakeSessionsTableTableTableManager get stocktakeSessionsTable =>
+      $$StocktakeSessionsTableTableTableManager(
+        _db.attachedDatabase,
+        _db.stocktakeSessionsTable,
+      );
+  $$StocktakeLinesTableTableTableManager get stocktakeLinesTable =>
+      $$StocktakeLinesTableTableTableManager(
+        _db.attachedDatabase,
+        _db.stocktakeLinesTable,
+      );
+  $$SuppliersTableTableTableManager get suppliersTable =>
+      $$SuppliersTableTableTableManager(
+        _db.attachedDatabase,
+        _db.suppliersTable,
+      );
+  $$PurchaseOrdersTableTableTableManager get purchaseOrdersTable =>
+      $$PurchaseOrdersTableTableTableManager(
+        _db.attachedDatabase,
+        _db.purchaseOrdersTable,
+      );
+  $$PurchaseOrderLinesTableTableTableManager get purchaseOrderLinesTable =>
+      $$PurchaseOrderLinesTableTableTableManager(
+        _db.attachedDatabase,
+        _db.purchaseOrderLinesTable,
+      );
+  $$InventoryLotsTableTableTableManager get inventoryLotsTable =>
+      $$InventoryLotsTableTableTableManager(
+        _db.attachedDatabase,
+        _db.inventoryLotsTable,
+      );
+  $$LotBalancesTableTableTableManager get lotBalancesTable =>
+      $$LotBalancesTableTableTableManager(
+        _db.attachedDatabase,
+        _db.lotBalancesTable,
       );
 }

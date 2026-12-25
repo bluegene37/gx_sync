@@ -1,6 +1,8 @@
 // Gene - Dec, 23, 2026: import PlatformDispatcher for global uncaught error logging
 import 'dart:ui';
 
+// Gene - Dec, 25, 2026: use path URLs on web for clean go_router links
+import 'package:flutter_web_plugins/url_strategy.dart';
 // Gene - Dec, 8, 2026: boot GenexyncApp with genexync package entrypoint
 import 'package:genexync/app/genexync_app.dart';
 // import 'package:gx_sync/app/gx_sync_app.dart';
@@ -8,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  usePathUrlStrategy();
   // Gene - Dec, 23, 2026: log uncaught framework and async errors
   FlutterError.onError = (details) {
     FlutterError.presentError(details);

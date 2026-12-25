@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 // Gene - Dec, 8, 2026: switch package imports to genexync
 import 'package:genexync/core/db/app_database.dart';
 import 'package:genexync/core/models/sync_event.dart';
 import 'package:genexync/core/services/connectivity_service.dart';
+// Gene - Dec, 25, 2026: wire Realtime sync watermark listener into SyncEngine
+import 'package:genexync/core/services/realtime_sync_listener.dart';
 import 'package:genexync/core/services/supabase_sync_service.dart';
 
 // import 'package:gx_sync/core/db/app_database.dart';
@@ -33,23 +36,36 @@ class SyncCycleResult {
 }
 
 class SyncEngineSnapshot {
+  // Gene - Dec, 25, 2026: include Realtime state and sync latency/count telemetry on SyncEngineSnapshot
   const SyncEngineSnapshot({
     required this.isOnline,
     required this.isSyncing,
     this.lastSyncedAt,
     this.lastError,
+    this.realtimeState = RealtimeSyncState.polling,
+    this.lastLatencyMs,
+    this.lastAppliedCount = 0,
+    this.lastPulledPages = 0,
   });
 
   final bool isOnline;
   final bool isSyncing;
   final DateTime? lastSyncedAt;
   final String? lastError;
+  final RealtimeSyncState realtimeState;
+  final int? lastLatencyMs;
+  final int lastAppliedCount;
+  final int lastPulledPages;
 
   SyncEngineSnapshot copyWith({
     bool? isOnline,
     bool? isSyncing,
     DateTime? lastSyncedAt,
     String? lastError,
+    RealtimeSyncState? realtimeState,
+    int? lastLatencyMs,
+    int? lastAppliedCount,
+    int? lastPulledPages,
     bool clearError = false,
   }) {
     return SyncEngineSnapshot(
@@ -57,13 +73,17 @@ class SyncEngineSnapshot {
       isSyncing: isSyncing ?? this.isSyncing,
       lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
       lastError: clearError ? null : (lastError ?? this.lastError),
+      realtimeState: realtimeState ?? this.realtimeState,
+      lastLatencyMs: lastLatencyMs ?? this.lastLatencyMs,
+      lastAppliedCount: lastAppliedCount ?? this.lastAppliedCount,
+      lastPulledPages: lastPulledPages ?? this.lastPulledPages,
     );
   }
 }
 
 /// Orchestrates offline outbox batch pushes and monotonic cursor pulls with single-flight safety.
 class SyncEngine {
-  // Gene - Dec, 6, 2026: use Dart 3.14 private named initializing formal for _isOfflineModeEnabled
+  // Gene - Dec, 25, 2026: accept optional Realtime listener, debounce interval, and injectable retry RNG
   SyncEngine({
     required this._db,
     required this._remote,
@@ -75,8 +95,11 @@ class SyncEngine {
     this.pullLimit = 500,
     this.periodicInterval = const Duration(seconds: 30),
     this.debounceDuration = const Duration(milliseconds: 500),
+    this.realtimePullDebounce = const Duration(milliseconds: 250),
     DateTime Function()? clock,
     this._isOfflineModeEnabled,
+    this._realtimeListener,
+    this._retryRandom,
   }) : _clock = clock ?? DateTime.now;
 
   // SyncEngine({
@@ -139,9 +162,12 @@ class SyncEngine {
   final int pullLimit;
   final Duration periodicInterval;
   final Duration debounceDuration;
+  final Duration realtimePullDebounce;
   final DateTime Function() _clock;
   // Gene - Dec, 6, 2026: optional override for reading offline mode setting
   final Future<bool> Function()? _isOfflineModeEnabled;
+  final SyncRealtimeListener? _realtimeListener;
+  final math.Random? _retryRandom;
 
   final _snapshotController = StreamController<SyncEngineSnapshot>.broadcast();
   SyncEngineSnapshot _snapshot = const SyncEngineSnapshot(
@@ -150,8 +176,11 @@ class SyncEngine {
   );
 
   StreamSubscription<bool>? _connectivitySub;
+  StreamSubscription<RealtimeSyncState>? _realtimeStateSub;
+  StreamSubscription<int>? _realtimeWatermarkSub;
   Timer? _periodicTimer;
   Timer? _debounceTimer;
+  Timer? _realtimePullTimer;
   Future<SyncCycleResult>? _inFlight;
   bool _rerunRequested = false;
   bool _disposed = false;
@@ -166,11 +195,40 @@ class SyncEngine {
 
     _connectivitySub = _connectivity.onOnlineChanged.listen((isOnline) {
       final wasOffline = !_snapshot.isOnline;
-      _emit(_snapshot.copyWith(isOnline: isOnline));
+      _emit(
+        _snapshot.copyWith(
+          isOnline: isOnline,
+          realtimeState: isOnline
+              ? (_realtimeListener?.currentState ?? RealtimeSyncState.polling)
+              : RealtimeSyncState.offline,
+        ),
+      );
       if (isOnline && wasOffline) {
         unawaited(syncNow());
       }
     });
+
+    final rt = _realtimeListener;
+    if (rt != null) {
+      _realtimeStateSub = rt.stateChanges.listen((rtState) {
+        _emit(
+          _snapshot.copyWith(
+            realtimeState: _snapshot.isOnline
+                ? rtState
+                : RealtimeSyncState.offline,
+          ),
+        );
+      });
+      _realtimeWatermarkSub = rt.remoteWatermarkSeqs.listen((remoteSeq) {
+        unawaited(_handleRemoteWatermark(remoteSeq));
+      });
+      await rt.start(_orgId);
+      _emit(
+        _snapshot.copyWith(
+          realtimeState: online ? rt.currentState : RealtimeSyncState.offline,
+        ),
+      );
+    }
 
     _periodicTimer = Timer.periodic(periodicInterval, (_) {
       unawaited(syncNow());
@@ -179,6 +237,18 @@ class SyncEngine {
     if (online) {
       unawaited(syncNow());
     }
+  }
+
+  Future<void> _handleRemoteWatermark(int remoteSeq) async {
+    if (_disposed || !_snapshot.isOnline) return;
+    final localCursor = await _db.syncOutboxDao.getCursor(_orgId, _scopeKey);
+    if (remoteSeq <= localCursor) return;
+    _realtimePullTimer?.cancel();
+    _realtimePullTimer = Timer(realtimePullDebounce, () {
+      if (!_disposed) {
+        unawaited(pullNow());
+      }
+    });
   }
 
   void scheduleDebouncedSync() {
@@ -311,6 +381,7 @@ class SyncEngine {
       return const SyncCycleResult(skippedOffline: true);
     }
 
+    final stopwatch = Stopwatch()..start();
     _emit(
       _snapshot.copyWith(isOnline: true, isSyncing: true, clearError: true),
     );
@@ -361,6 +432,7 @@ class SyncEngine {
             batchRows.map((r) => r.idempotencyKey).toList(),
             errorMessage: err.toString(),
             now: _clock(),
+            random: _retryRandom,
           );
           rethrow;
         }
@@ -447,10 +519,14 @@ class SyncEngine {
       //     ...
       //   }
 
+      stopwatch.stop();
       _emit(
         _snapshot.copyWith(
           isSyncing: false,
           lastSyncedAt: _clock().toUtc(),
+          lastLatencyMs: stopwatch.elapsedMilliseconds,
+          lastAppliedCount: appliedCount,
+          lastPulledPages: pulledPages,
           clearError: true,
         ),
       );
@@ -489,6 +565,7 @@ class SyncEngine {
   void stopTimers() {
     _disposed = true;
     _debounceTimer?.cancel();
+    _realtimePullTimer?.cancel();
     _periodicTimer?.cancel();
   }
 
@@ -496,6 +573,9 @@ class SyncEngine {
   Future<void> dispose() async {
     stopTimers();
     await _connectivitySub?.cancel();
+    await _realtimeStateSub?.cancel();
+    await _realtimeWatermarkSub?.cancel();
+    await _realtimeListener?.dispose();
     if (!_snapshotController.isClosed) {
       unawaited(_snapshotController.close());
     }

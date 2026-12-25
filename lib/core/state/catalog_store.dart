@@ -15,12 +15,18 @@ class CatalogStore {
   }) : _catalogRepo = catalogRepository,
        _orgId = orgId {
     products = signal<List<Product>>(const []);
-    // Gene - Dec, 25, 2026: track active and inactive products so setup can reactivate items
+    // Gene - Dec, 25, 2026: track active and inactive products and product categories
     allProducts = signal<List<Product>>(const []);
+    categories = signal<List<ProductCategory>>(const []);
+    allCategories = signal<List<ProductCategory>>(const []);
     // Gene - Dec, 20, 2026: keep org UOMs and barcodes cached in memory instead of per-card streams
     allUoms = signal<List<ProductUom>>(const []);
     allBarcodes = signal<List<ProductBarcode>>(const []);
     searchQuery = signal<String>('');
+
+    categoryById = computed(
+      () => {for (final c in allCategories.value) c.id: c},
+    );
 
     filteredProducts = computed(() {
       final q = searchQuery.value.trim().toLowerCase();
@@ -64,6 +70,14 @@ class CatalogStore {
     _allProductsSub = catalogRepository.watchAllProducts(orgId).listen((list) {
       allProducts.value = list;
     });
+    _categoriesSub = catalogRepository.watchCategories(orgId).listen((list) {
+      categories.value = list;
+    });
+    _allCategoriesSub = catalogRepository.watchAllCategories(orgId).listen((
+      list,
+    ) {
+      allCategories.value = list;
+    });
     _uomsSub = catalogRepository.watchAllUoms(orgId).listen((list) {
       allUoms.value = list;
     });
@@ -77,16 +91,21 @@ class CatalogStore {
 
   late final Signal<List<Product>> products;
   late final Signal<List<Product>> allProducts;
+  late final Signal<List<ProductCategory>> categories;
+  late final Signal<List<ProductCategory>> allCategories;
   late final Signal<List<ProductUom>> allUoms;
   late final Signal<List<ProductBarcode>> allBarcodes;
   late final Signal<String> searchQuery;
   late final Computed<List<Product>> filteredProducts;
+  late final Computed<Map<String, ProductCategory>> categoryById;
   late final Computed<Map<String, List<ProductUom>>> uomsByProductId;
   late final Computed<Map<String, List<ProductBarcode>>> barcodesByProductId;
   late final Computed<Map<String, List<ProductBarcode>>> barcodesByUomId;
 
   StreamSubscription<List<Product>>? _productsSub;
   StreamSubscription<List<Product>>? _allProductsSub;
+  StreamSubscription<List<ProductCategory>>? _categoriesSub;
+  StreamSubscription<List<ProductCategory>>? _allCategoriesSub;
   StreamSubscription<List<ProductUom>>? _uomsSub;
   StreamSubscription<List<ProductBarcode>>? _barcodesSub;
 
@@ -96,6 +115,8 @@ class CatalogStore {
   Future<void> dispose() async {
     await _productsSub?.cancel();
     await _allProductsSub?.cancel();
+    await _categoriesSub?.cancel();
+    await _allCategoriesSub?.cancel();
     await _uomsSub?.cancel();
     await _barcodesSub?.cancel();
   }

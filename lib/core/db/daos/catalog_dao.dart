@@ -2,7 +2,9 @@ import 'package:drift/drift.dart';
 // Gene - Dec, 8, 2026: switch package imports to genexync
 import 'package:genexync/core/db/app_database.dart';
 import 'package:genexync/core/db/tables/catalog_tables.dart';
+import 'package:genexync/core/db/tables/org_settings_tables.dart';
 import 'package:genexync/core/db/tables/stock_node_tables.dart';
+import 'package:genexync/core/models/org_settings.dart';
 import 'package:genexync/core/models/product_catalog.dart';
 import 'package:genexync/core/models/stock_node.dart';
 // import 'package:gx_sync/core/db/app_database.dart';
@@ -15,6 +17,8 @@ part 'catalog_dao.g.dart';
 
 @DriftAccessor(
   tables: [
+    OrgSettingsTable,
+    ProductCategoriesTable,
     StockNodesTable,
     PosTerminalsTable,
     ProductsTable,
@@ -186,6 +190,52 @@ class CatalogDao extends DatabaseAccessor<AppDatabase> with _$CatalogDaoMixin {
     syncSeq: row.syncSeq,
   );
 
+  // Gene - Dec, 25, 2026: watch synced org_settings and product_categories
+  Stream<OrgSettings> watchOrgSettings(String orgId) {
+    final query = select(orgSettingsTable)..where((t) => t.orgId.equals(orgId));
+    return query.watchSingleOrNull().map(
+      (row) => row == null
+          ? OrgSettings(orgId: orgId)
+          : OrgSettings(
+              orgId: row.orgId,
+              currencyCode: row.currencyCode,
+              currencySymbol: row.currencySymbol,
+              defaultTaxRateBps: row.defaultTaxRateBps,
+              taxInclusive: row.taxInclusive,
+              receiptHeader: row.receiptHeader,
+              receiptFooter: row.receiptFooter,
+              lowStockDefaultThreshold: row.lowStockDefaultThreshold,
+              skuPrefix: row.skuPrefix,
+              updatedAt: row.updatedAt,
+              syncSeq: row.syncSeq,
+            ),
+    );
+  }
+
+  Stream<List<ProductCategory>> watchCategories(String orgId) {
+    final query = select(productCategoriesTable)
+      ..where((t) => t.orgId.equals(orgId) & t.isActive.equals(true))
+      ..orderBy([(t) => OrderingTerm.asc(t.name)]);
+    return query.watch().map((rows) => rows.map(_mapCategory).toList());
+  }
+
+  Stream<List<ProductCategory>> watchAllCategories(String orgId) {
+    final query = select(productCategoriesTable)
+      ..where((t) => t.orgId.equals(orgId))
+      ..orderBy([(t) => OrderingTerm.asc(t.name)]);
+    return query.watch().map((rows) => rows.map(_mapCategory).toList());
+  }
+
+  ProductCategory _mapCategory(ProductCategoryRow row) => ProductCategory(
+    id: row.id,
+    orgId: row.orgId,
+    code: row.code,
+    name: row.name,
+    colorHex: row.colorHex,
+    isActive: row.isActive,
+    syncSeq: row.syncSeq,
+  );
+
   Product _mapProduct(ProductRow row) => Product(
     id: row.id,
     orgId: row.orgId,
@@ -196,6 +246,12 @@ class CatalogDao extends DatabaseAccessor<AppDatabase> with _$CatalogDaoMixin {
     priceMinor: row.priceMinor,
     isActive: row.isActive,
     syncSeq: row.syncSeq,
+    categoryId: row.categoryId,
+    taxRateBps: row.taxRateBps,
+    trackLots: row.trackLots,
+    reorderPointBase: row.reorderPointBase,
+    reorderQtyBase: row.reorderQtyBase,
+    description: row.description,
   );
 
   ProductUom _mapUom(ProductUomRow row) => ProductUom(

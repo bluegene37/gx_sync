@@ -1,11 +1,17 @@
 import 'package:collection/collection.dart';
-// Gene - Dec, 25, 2026: import services for digits-only quantity input formatting
+// Gene - Dec, 25, 2026: import services for digits-only quantity input formatting and keyboard shortcuts
 import 'package:flutter/services.dart';
 import 'package:genexync/core/models/pos_sale.dart';
+// Gene - Dec, 25, 2026: import commercial POS shift models and dialogs
+import 'package:genexync/core/models/pos_shift.dart';
 import 'package:genexync/core/models/product_catalog.dart';
 import 'package:genexync/core/models/stock_node.dart';
 import 'package:genexync/core/repositories/inventory_repository.dart';
 import 'package:genexync/core/state/workspace_session_store.dart';
+import 'package:genexync/ui/features/pos/widgets/held_carts_dialog.dart';
+import 'package:genexync/ui/features/pos/widgets/receipt_preview_dialog.dart';
+import 'package:genexync/ui/features/pos/widgets/shift_management_dialog.dart';
+import 'package:genexync/ui/features/pos/widgets/tender_checkout_dialog.dart';
 import 'package:genexync/ui/theme/app_theme.dart';
 import 'package:genexync/ui/widgets/formatters.dart';
 import 'package:genexync/ui/widgets/neumorphic_surface.dart';
@@ -28,15 +34,19 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
   final _barcodeFocusNode = FocusNode();
   String? _barcodeError;
   final _searchCtrl = TextEditingController();
+  // Gene - Dec, 25, 2026: track search focus node and open shift for POS shortcuts and drawer reconciliation
+  final _searchFocusNode = FocusNode();
   String _searchQuery = '';
   List<PosSale> _cloudSales = const [];
   bool _loadingCloudSales = false;
+  PosShift? _activeShift;
 
   @override
   void dispose() {
     _barcodeCtrl.dispose();
     _barcodeFocusNode.dispose();
     _searchCtrl.dispose();
+    _searchFocusNode.dispose();
     super.dispose();
   }
 
@@ -67,10 +77,23 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
     );
   }
 
-  Future<void> _completeSale(PosTerminal terminal) async {
+  Future<void> _completeSale(
+    PosTerminal terminal, {
+    List<PosSalePayment> payments = const [],
+    String? customerName,
+    String? notes,
+  }) async {
     final ws = widget.workspace;
     try {
-      final sale = await ws.posCartStore.checkout(deviceId: ws.deviceId);
+      // Gene - Dec, 25, 2026: pass active shift, split payments, customer name, and note into checkout
+      final sale = await ws.posCartStore.checkout(
+        deviceId: ws.deviceId,
+        shiftId: _activeShift?.isOpen == true ? _activeShift!.id : null,
+        payments: payments,
+        customerNameOverride: customerName,
+        notesOverride: notes,
+      );
+      // final sale = await ws.posCartStore.checkout(deviceId: ws.deviceId);
       if (!mounted) return;
       final offline = ws.settingsStore.offlineModeEnabled.value;
       await _showReceiptDialog(sale, terminal, queuedOffline: offline);
@@ -83,127 +106,72 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
     }
   }
 
+  // Gene - Dec, 25, 2026: split tender and discount dialog flow (F4)
+  Future<void> _openTenderDialog(PosTerminal terminal) async {
+    final ws = widget.workspace;
+    if (ws.posCartStore.cartLines.value.isEmpty ||
+        ws.posCartStore.isSubmitting.value) {
+      return;
+    }
+    final result = await TenderCheckoutDialog.show(context, ws);
+    if (result == null || !mounted) return;
+    await _completeSale(
+      terminal,
+      payments: result.payments,
+      customerName: result.customerName,
+      notes: result.notes,
+    );
+  }
+
+  // Gene - Dec, 25, 2026: quick-park current cart via F8 or cart header button
+  Future<void> _quickHoldCart() async {
+    final ws = widget.workspace;
+    if (ws.posCartStore.cartLines.value.isEmpty) {
+      _showSnack('Add items to the cart before holding.');
+      return;
+    }
+    try {
+      final held = await ws.posCartStore.holdCurrentCart();
+      _showSnack('Parked "${held.label}". Press F9 or Held to recall.');
+    } catch (e) {
+      _showSnack('Hold cart failed: ${GxFormatters.friendlyError(e)}');
+    }
+  }
+
+  // Gene - Dec, 25, 2026: open shift cash drawer modal and remember active open shift
+  Future<void> _openShiftDialog(
+    PosTerminal terminal,
+    List<PosSale> terminalSales,
+  ) async {
+    final openShift = await ShiftManagementDialog.show(
+      context: context,
+      workspace: widget.workspace,
+      terminal: terminal,
+      terminalSales: terminalSales,
+    );
+    if (!mounted) return;
+    setState(() => _activeShift = openShift);
+  }
+
   Future<void> _showReceiptDialog(
     PosSale sale,
     PosTerminal terminal, {
     required bool queuedOffline,
   }) async {
-    final ws = widget.workspace;
-    final currency = ws.settingsStore.currencySymbol.value;
-    final productById = {
-      for (final p in ws.catalogStore.products.value) p.id: p,
-    };
-
-    await showDialog<void>(
+    // Gene - Dec, 25, 2026: show commercial receipt dialog with tax/tender breakdown, thermal 80mm preview, and PDF print
+    await showCommercialReceiptDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Receipt ${sale.receiptNo}'),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${terminal.code} · ${terminal.usesSharedPool ? 'Shared Pool' : 'Dedicated Stock'}',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                Text(
-                  sale.soldAt
-                      .toLocal()
-                      .toIso8601String()
-                      .substring(0, 19)
-                      .replaceFirst('T', ' '),
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 8),
-                GenexyncStatusBadge(
-                  label: queuedOffline ? 'Queued Offline' : 'Synced',
-                  color: queuedOffline
-                      ? GenexyncStatusColors.of(context).warning
-                      : GenexyncStatusColors.of(context).synced,
-                ),
-                const Divider(height: 20),
-                for (final line in sale.lines)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '${line.inputQty}x ${productById[line.productId]?.name ?? line.productId} (${line.qtyBase} base)',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ),
-                        Text(
-                          GxFormatters.formatMinor(
-                            line.lineTotalMinor,
-                            symbol: currency,
-                          ),
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                        ),
-                      ],
-                    ),
-                  ),
-                const Divider(height: 20),
-                // Gene - Dec, 23, 2026: wrap receipt total row so scaled text doesn't overflow horizontally
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    Text(
-                      'Total',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    Text(
-                      GxFormatters.formatMinor(
-                        sale.totalMinor,
-                        symbol: currency,
-                      ),
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ),
-                // Row(
-                //   mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                //   children: [
-                //     Text(
-                //       'Total',
-                //       style: Theme.of(context).textTheme.titleMedium,
-                //     ),
-                //     Text(
-                //       GxFormatters.formatMinor(
-                //         sale.totalMinor,
-                //         symbol: currency,
-                //       ),
-                //       style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                //         fontFeatures: const [FontFeature.tabularFigures()],
-                //       ),
-                //     ),
-                //   ],
-                // ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Done'),
-          ),
-        ],
-      ),
+      workspace: widget.workspace,
+      sale: sale,
+      terminal: terminal,
+      queuedOffline: queuedOffline,
     );
+    // final ws = widget.workspace;
+    // final currency = ws.settingsStore.currencySymbol.value;
+    // final productById = {
+    //   for (final p in ws.catalogStore.products.value) p.id: p,
+    // };
+    // await showDialog<void>(...);
   }
 
   Future<void> _openQuickReplenishDialog(
@@ -546,6 +514,9 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
         final uomsByProduct = ws.catalogStore.uomsByProductId.value;
         final allBalances = ws.inventoryStore.allBalances.value;
         final cartLines = ws.posCartStore.cartLines.value;
+        // Gene - Dec, 25, 2026: read held carts and tax/discount totals for commercial POS UI
+        final heldCarts = ws.posCartStore.heldCarts.value;
+        final orderTotals = ws.posCartStore.orderTotals.value;
         final currency = ws.settingsStore.currencySymbol.value;
 
         final stockByProduct = <String, int>{};
@@ -584,6 +555,15 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
 
         final stockNodeName =
             nodeById[terminal.stockNodeId]?.name ?? terminal.stockNodeId;
+
+        // Gene - Dec, 25, 2026: merge local and cloud terminal sales early so both Shift and Receipts tabs share them
+        final localForTerminal = ws.posCartStore.recentSales.value.where(
+          (s) => s.posTerminalId == terminal.id,
+        );
+        final mergedSales = <String, PosSale>{
+          for (final s in localForTerminal) s.id: s,
+          for (final s in _cloudSales) s.id: s,
+        }.values.toList()..sort((a, b) => b.soldAt.compareTo(a.soldAt));
 
         final headerCard = NeumorphicSurface(
           padding: const EdgeInsets.all(14),
@@ -649,6 +629,28 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  // Gene - Dec, 25, 2026: shift cash drawer & held carts controls in POS header
+                  OutlinedButton.icon(
+                    key: const ValueKey('pos-shift-button'),
+                    onPressed: () => _openShiftDialog(terminal, mergedSales),
+                    icon: Icon(
+                      _activeShift?.isOpen == true
+                          ? Icons.lock_open_rounded
+                          : Icons.point_of_sale_outlined,
+                      size: 16,
+                    ),
+                    label: Text(
+                      _activeShift?.isOpen == true ? 'Shift Open' : 'Shift',
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    key: const ValueKey('pos-held-button'),
+                    onPressed: () => showHeldCartsDialog(context, ws),
+                    icon: const Icon(Icons.pause_circle_outline, size: 16),
+                    label: Text(
+                      heldCarts.isEmpty ? 'Held' : 'Held (${heldCarts.length})',
+                    ),
+                  ),
                   if (!terminal.usesSharedPool && ws.canManageInventory)
                     OutlinedButton.icon(
                       onPressed: () => _openQuickReplenishDialog(
@@ -720,8 +722,9 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
               const SizedBox(height: 12),
               TextField(
                 controller: _searchCtrl,
+                focusNode: _searchFocusNode,
                 decoration: const InputDecoration(
-                  labelText: 'Search SKU or Product',
+                  labelText: 'Search SKU or Product (F3)',
                   prefixIcon: Icon(Icons.search, size: 18),
                 ),
                 onChanged: (v) => setState(() => _searchQuery = v),
@@ -829,11 +832,18 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                       ),
                     ),
                   ),
-                  if (cartLines.isNotEmpty)
+                  if (cartLines.isNotEmpty) ...[
+                    // Gene - Dec, 25, 2026: quick hold action in cart header
+                    TextButton(
+                      key: const ValueKey('pos-hold-cart'),
+                      onPressed: _quickHoldCart,
+                      child: const Text('Hold'),
+                    ),
                     TextButton(
                       onPressed: ws.posCartStore.clearCart,
                       child: const Text('Clear'),
                     ),
+                  ],
                 ],
               ),
               const SizedBox(height: 10),
@@ -966,7 +976,76 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                     },
                   ),
               const Divider(height: 20),
-              // Gene - Dec, 25, 2026: announce live cart total updates to screen readers
+              // Gene - Dec, 25, 2026: show subtotal, discount, tax, and live grand total
+              if (orderTotals.subtotalMinor > 0) ...[
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Subtotal',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    Text(
+                      GxFormatters.formatMinor(
+                        orderTotals.subtotalMinor,
+                        symbol: currency,
+                      ),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+                if (orderTotals.totalDiscountMinor > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Discount',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: statusColors.warning,
+                          ),
+                        ),
+                        Text(
+                          '-${GxFormatters.formatMinor(orderTotals.totalDiscountMinor, symbol: currency)}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: statusColors.warning,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (orderTotals.taxMinor > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          orderTotals.taxInclusive ? 'Tax (incl.)' : 'Tax',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        Text(
+                          GxFormatters.formatMinor(
+                            orderTotals.taxMinor,
+                            symbol: currency,
+                          ),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 6),
+              ],
               Semantics(
                 container: true,
                 liveRegion: true,
@@ -979,7 +1058,7 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                     Text('Total', style: theme.textTheme.titleMedium),
                     Text(
                       GxFormatters.formatMinor(
-                        ws.posCartStore.subtotalMinor.value,
+                        orderTotals.grandTotalMinor,
                         symbol: currency,
                       ),
                       style: theme.textTheme.headlineSmall?.copyWith(
@@ -989,21 +1068,6 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                   ],
                 ),
               ),
-              // Row(
-              //   mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              //   children: [
-              //     Text('Total', style: theme.textTheme.titleMedium),
-              //     Text(
-              //       GxFormatters.formatMinor(
-              //         ws.posCartStore.subtotalMinor.value,
-              //         symbol: currency,
-              //       ),
-              //       style: theme.textTheme.headlineSmall?.copyWith(
-              //         fontFeatures: const [FontFeature.tabularFigures()],
-              //       ),
-              //     ),
-              //   ],
-              // ),
               const SizedBox(height: 12),
               FilledButton.icon(
                 key: const ValueKey('pos-complete-sale'),
@@ -1018,21 +1082,28 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                       : 'Complete Sale',
                 ),
               ),
+              const SizedBox(height: 8),
+              // Gene - Dec, 25, 2026: split tender, discount, customer note checkout button (F4)
+              FilledButton.tonalIcon(
+                key: const ValueKey('pos-tender-pay'),
+                onPressed:
+                    (cartLines.isEmpty || ws.posCartStore.isSubmitting.value)
+                    ? null
+                    : () => _openTenderDialog(terminal),
+                icon: const Icon(Icons.payments_outlined, size: 18),
+                label: const Text('Tender / Split Pay (F4)'),
+              ),
             ],
           ),
         );
 
-        // Gene - Dec, 25, 2026: filter local sales to the active terminal and let server sales win on merge
-        final localForTerminal = ws.posCartStore.recentSales.value.where(
-          (s) => s.posTerminalId == terminal.id,
-        );
-        final mergedSales = <String, PosSale>{
-          for (final s in localForTerminal) s.id: s,
-          for (final s in _cloudSales) s.id: s,
-        }.values.toList()..sort((a, b) => b.soldAt.compareTo(a.soldAt));
+        // Gene - Dec, 25, 2026: mergedSales is now computed above headerCard for Shift and Receipts reuse
+        // final localForTerminal = ws.posCartStore.recentSales.value.where(
+        //   (s) => s.posTerminalId == terminal.id,
+        // );
         // final mergedSales = <String, PosSale>{
+        //   for (final s in localForTerminal) s.id: s,
         //   for (final s in _cloudSales) s.id: s,
-        //   for (final s in ws.posCartStore.recentSales.value) s.id: s,
         // }.values.toList()..sort((a, b) => b.soldAt.compareTo(a.soldAt));
 
         final receiptsPane = NeumorphicSurface(
@@ -1113,6 +1184,22 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                                     ? statusColors.synced
                                     : statusColors.warning,
                               ),
+                              // Gene - Dec, 25, 2026: allow reprinting or inspecting any past receipt
+                              OutlinedButton.icon(
+                                onPressed: () => _showReceiptDialog(
+                                  sale,
+                                  terminals.firstWhereOrNull(
+                                        (t) => t.id == sale.posTerminalId,
+                                      ) ??
+                                      terminal,
+                                  queuedOffline: false,
+                                ),
+                                icon: const Icon(
+                                  Icons.receipt_long_outlined,
+                                  size: 16,
+                                ),
+                                label: const Text('Receipt'),
+                              ),
                               if (sale.status == PosSaleStatus.completed)
                                 OutlinedButton(
                                   onPressed: () => _openReturnDialog(
@@ -1164,66 +1251,96 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
           ),
         );
 
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            final isWide = constraints.maxWidth >= 860;
-            // Gene - Dec, 25, 2026: keep POS terminal/mode header visible on wide screens while panes scroll
-            if (isWide) {
-              return Padding(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+        // Gene - Dec, 25, 2026: bind desktop cashier hotkeys (F2 barcode, F3 search, F4 tender, F8 hold, F9 recall, Esc clear)
+        return CallbackShortcuts(
+          bindings: <ShortcutActivator, VoidCallback>{
+            const SingleActivator(LogicalKeyboardKey.f2): () {
+              if (_mode != 0) setState(() => _mode = 0);
+              _barcodeFocusNode.requestFocus();
+            },
+            const SingleActivator(LogicalKeyboardKey.f3): () {
+              if (_mode != 0) setState(() => _mode = 0);
+              _searchFocusNode.requestFocus();
+            },
+            const SingleActivator(LogicalKeyboardKey.f4): () {
+              if (_mode == 0) _openTenderDialog(terminal);
+            },
+            const SingleActivator(LogicalKeyboardKey.f8): () {
+              if (_mode == 0) _quickHoldCart();
+            },
+            const SingleActivator(LogicalKeyboardKey.f9): () {
+              showHeldCartsDialog(context, ws);
+            },
+            const SingleActivator(LogicalKeyboardKey.escape): () {
+              if (_mode == 0 && ws.posCartStore.cartLines.value.isNotEmpty) {
+                ws.posCartStore.clearCart();
+                _showSnack('Cart cleared.');
+              }
+            },
+          },
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final isWide = constraints.maxWidth >= 860;
+              // Gene - Dec, 25, 2026: keep POS terminal/mode header visible on wide screens while panes scroll
+              if (isWide) {
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      headerCard,
+                      const SizedBox(height: 16),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          // Gene - Dec, 25, 2026: reset scroll position when switching between Register and Receipts
+                          key: ValueKey('pos-scroll-$_mode'),
+                          padding: const EdgeInsets.only(bottom: 20),
+                          child: _mode == 1
+                              ? receiptsPane
+                              : Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    // Gene - Dec, 23, 2026: group catalog and cart panes for keyboard navigation
+                                    Expanded(
+                                      flex: 3,
+                                      child: FocusTraversalGroup(
+                                        child: catalogPane,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 16),
+                                    Expanded(
+                                      flex: 2,
+                                      child: FocusTraversalGroup(
+                                        child: cartPane,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }
+              return SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     headerCard,
                     const SizedBox(height: 16),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        // Gene - Dec, 25, 2026: reset scroll position when switching between Register and Receipts
-                        key: ValueKey('pos-scroll-$_mode'),
-                        padding: const EdgeInsets.only(bottom: 20),
-                        child: _mode == 1
-                            ? receiptsPane
-                            : Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  // Gene - Dec, 23, 2026: group catalog and cart panes for keyboard navigation
-                                  Expanded(
-                                    flex: 3,
-                                    child: FocusTraversalGroup(
-                                      child: catalogPane,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 16),
-                                  Expanded(
-                                    flex: 2,
-                                    child: FocusTraversalGroup(child: cartPane),
-                                  ),
-                                ],
-                              ),
-                      ),
-                    ),
+                    if (_mode == 1)
+                      receiptsPane
+                    else ...[
+                      catalogPane,
+                      const SizedBox(height: 16),
+                      cartPane,
+                    ],
                   ],
                 ),
               );
-            }
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  headerCard,
-                  const SizedBox(height: 16),
-                  if (_mode == 1)
-                    receiptsPane
-                  else ...[
-                    catalogPane,
-                    const SizedBox(height: 16),
-                    cartPane,
-                  ],
-                ],
-              ),
-            );
-          },
+            },
+          ),
         );
         // return LayoutBuilder(
         //   builder: (context, constraints) {

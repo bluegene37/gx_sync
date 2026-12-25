@@ -1,9 +1,13 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 // Gene - Dec, 8, 2026: switch package imports to genexync
 import 'package:genexync/core/db/app_database.dart';
 import 'package:genexync/core/db/tables/pos_sale_tables.dart';
 import 'package:genexync/core/db/tables/transfer_tables.dart';
 import 'package:genexync/core/models/pos_sale.dart';
+// Gene - Dec, 25, 2026: import PosShift models for local held carts and split payment persistence
+import 'package:genexync/core/models/pos_shift.dart';
 import 'package:genexync/core/models/stock_transfer.dart';
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/db/tables/pos_sale_tables.dart';
@@ -19,6 +23,7 @@ part 'transfer_dao.g.dart';
     StockTransferLinesTable,
     LocalPosSalesTable,
     LocalPosSaleLinesTable,
+    LocalHeldCartsTable,
   ],
 )
 class TransferDao extends DatabaseAccessor<AppDatabase>
@@ -328,6 +333,18 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
           status: Value(sale.status.wire),
           idempotencyKey: Value(sale.idempotencyKey),
           soldAt: Value(sale.soldAt),
+          shiftId: Value(sale.shiftId),
+          subtotalMinor: Value(sale.subtotalMinor),
+          discountMinor: Value(sale.discountMinor),
+          taxMinor: Value(sale.taxMinor),
+          taxInclusive: Value(sale.taxInclusive),
+          tenderedMinor: Value(sale.tenderedMinor),
+          changeMinor: Value(sale.changeMinor),
+          customerName: Value(sale.customerName),
+          notes: Value(sale.notes),
+          paymentsJson: Value(
+            jsonEncode(sale.payments.map((p) => p.toRpcJson()).toList()),
+          ),
         ),
       );
       await (delete(
@@ -344,6 +361,9 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
               qtyBase: line.qtyBase,
               unitPriceMinor: line.unitPriceMinor,
               lineTotalMinor: line.lineTotalMinor,
+              discountMinor: Value(line.discountMinor),
+              taxMinor: Value(line.taxMinor),
+              unitCostMinor: Value(line.unitCostMinor),
             ),
         ]);
       });
@@ -444,6 +464,9 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
                   qtyBase: line.qtyBase,
                   unitPriceMinor: line.unitPriceMinor,
                   lineTotalMinor: line.lineTotalMinor,
+                  discountMinor: line.discountMinor,
+                  taxMinor: line.taxMinor,
+                  unitCostMinor: line.unitCostMinor,
                 ),
               );
         }
@@ -453,6 +476,19 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
         for (final id in salesOrder)
           () {
             final s = salesById[id]!;
+            final payments = <PosSalePayment>[];
+            try {
+              final raw = jsonDecode(s.paymentsJson);
+              if (raw is List) {
+                for (final item in raw) {
+                  if (item is Map) {
+                    payments.add(
+                      PosSalePayment.fromJson(Map<String, dynamic>.from(item)),
+                    );
+                  }
+                }
+              }
+            } catch (_) {}
             return PosSale(
               id: s.id,
               orgId: s.orgId,
@@ -468,10 +504,69 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
               idempotencyKey: s.idempotencyKey,
               soldAt: s.soldAt,
               lines: linesBySale[s.id] ?? const [],
+              shiftId: s.shiftId,
+              subtotalMinor: s.subtotalMinor,
+              discountMinor: s.discountMinor,
+              taxMinor: s.taxMinor,
+              taxInclusive: s.taxInclusive,
+              tenderedMinor: s.tenderedMinor,
+              changeMinor: s.changeMinor,
+              customerName: s.customerName,
+              notes: s.notes,
+              payments: payments,
             );
           }(),
       ];
     });
+  }
+
+  // Gene - Dec, 25, 2026: offline parked / held POS carts persistence
+  Stream<List<HeldCartSummary>> watchHeldCarts(
+    String orgId, {
+    String? posTerminalId,
+  }) {
+    final query = select(localHeldCartsTable)
+      ..where((t) {
+        final orgMatch = t.orgId.equals(orgId);
+        if (posTerminalId == null) return orgMatch;
+        return orgMatch & t.posTerminalId.equals(posTerminalId);
+      })
+      ..orderBy([(t) => OrderingTerm.desc(t.savedAt)]);
+    return query.watch().map(
+      (rows) => rows
+          .map(
+            (r) => HeldCartSummary(
+              id: r.id,
+              orgId: r.orgId,
+              posTerminalId: r.posTerminalId,
+              label: r.label,
+              itemCount: r.itemCount,
+              totalMinor: r.totalMinor,
+              payloadJson: r.payloadJson,
+              savedAt: r.savedAt,
+            ),
+          )
+          .toList(),
+    );
+  }
+
+  Future<void> saveHeldCart(HeldCartSummary cart) async {
+    await into(localHeldCartsTable).insertOnConflictUpdate(
+      LocalHeldCartsTableCompanion(
+        id: Value(cart.id),
+        orgId: Value(cart.orgId),
+        posTerminalId: Value(cart.posTerminalId),
+        label: Value(cart.label),
+        itemCount: Value(cart.itemCount),
+        totalMinor: Value(cart.totalMinor),
+        payloadJson: Value(cart.payloadJson),
+        savedAt: Value(cart.savedAt),
+      ),
+    );
+  }
+
+  Future<void> deleteHeldCart(String id) async {
+    await (delete(localHeldCartsTable)..where((t) => t.id.equals(id))).go();
   }
   // // Gene - Dec, 20, 2026: watch local POS sales together with their lines for Phase 3 receipts screen
   // Stream<List<PosSale>> watchLocalPosSalesWithLines(

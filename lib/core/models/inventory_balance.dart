@@ -43,7 +43,9 @@ class EffectiveBalance {
 enum DiscrepancyType {
   negativeStock('negative_stock'),
   transferShortage('transfer_shortage'),
-  transferDamage('transfer_damage');
+  transferDamage('transfer_damage'),
+  // Gene - Dec, 25, 2026: support cycle-count stocktake variance discrepancies
+  stocktakeVariance('stocktake_variance');
 
   const DiscrepancyType(this.wire);
   final String wire;

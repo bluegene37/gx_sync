@@ -1,13 +1,16 @@
 // Gene - Dec, 24, 2026: import dart:convert for JWT role check on client keys
 import 'dart:convert';
 
+// Gene - Dec, 25, 2026: wire declarative go_router config into GenexyncApp
+import 'package:genexync/app/app_router.dart';
 // Gene - Dec, 8, 2026: update package imports to genexync
 import 'package:genexync/core/db/app_database.dart';
 import 'package:genexync/core/state/settings_store.dart';
 import 'package:genexync/core/state/workspace_session_store.dart';
-import 'package:genexync/ui/features/auth/workspace_entry_screen.dart';
-import 'package:genexync/ui/features/shell/adaptive_workspace_shell.dart';
+// import 'package:genexync/ui/features/auth/workspace_entry_screen.dart';
+// import 'package:genexync/ui/features/shell/adaptive_workspace_shell.dart';
 import 'package:genexync/ui/theme/app_theme.dart';
+import 'package:go_router/go_router.dart';
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/state/settings_store.dart';
 // import 'package:gx_sync/core/state/workspace_session_store.dart';
@@ -135,10 +138,17 @@ Future<void> initializeGenexyncBackend() async {
 
 // Gene - Dec, 6, 2026: wire WorkspaceSessionStore so GxSyncApp routes cleanly between Auth/Demo entry and the Phase 2 Neumorphic management shell
 class GenexyncApp extends StatefulWidget {
-  const GenexyncApp({super.key, this.database, this.sessionStore});
+  // Gene - Dec, 25, 2026: accept optional initialLocation for deep-link tests
+  const GenexyncApp({
+    super.key,
+    this.database,
+    this.sessionStore,
+    this.initialLocation = AppRoutes.entry,
+  });
 
   final AppDatabase? database;
   final WorkspaceSessionStore? sessionStore;
+  final String initialLocation;
 
   @override
   State<GenexyncApp> createState() => _GenexyncAppState();
@@ -150,6 +160,8 @@ class _GenexyncAppState extends State<GenexyncApp> {
   late final SettingsStore _settingsStore;
   late final WorkspaceSessionStore _sessionStore;
   late final bool _ownsSession;
+  late final WorkspaceRouteNotifier _routeNotifier;
+  late final GoRouter _router;
 
   @override
   void initState() {
@@ -164,11 +176,20 @@ class _GenexyncAppState extends State<GenexyncApp> {
           db: _db,
           isSupabaseConfigured: GenexyncEnv.isSupabaseConfigured,
         );
+    _routeNotifier = WorkspaceRouteNotifier(_sessionStore);
+    _router = createGenexyncRouter(
+      sessionStore: _sessionStore,
+      settingsStore: _settingsStore,
+      refreshListenable: _routeNotifier,
+      initialLocation: widget.initialLocation,
+    );
     _sessionStore.restoreSupabaseSessionIfPresent();
   }
 
   @override
   void dispose() {
+    _router.dispose();
+    _routeNotifier.dispose();
     _settingsStore.dispose();
     if (_ownsSession) {
       _sessionStore.dispose();
@@ -184,28 +205,54 @@ class _GenexyncAppState extends State<GenexyncApp> {
     return SignalBuilder(
       builder: (context) {
         final mode = _settingsStore.themeMode.value;
-        final workspace = _sessionStore.activeWorkspace.value;
-
-        return MaterialApp(
+        return MaterialApp.router(
           title: 'genexync',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.lightTheme,
           darkTheme: AppTheme.darkTheme,
           themeMode: mode,
-          home: workspace == null
-              ? WorkspaceEntryScreen(
-                  sessionStore: _sessionStore,
-                  settingsStore: _settingsStore,
-                )
-              : AdaptiveWorkspaceShell(
-                  workspace: workspace,
-                  sessionStore: _sessionStore,
-                ),
+          routerConfig: _router,
         );
       },
     );
   }
 }
+
+// class GenexyncApp extends StatefulWidget {
+//   const GenexyncApp({super.key, this.database, this.sessionStore});
+//   final AppDatabase? database;
+//   final WorkspaceSessionStore? sessionStore;
+//   @override
+//   State<GenexyncApp> createState() => _GenexyncAppState();
+// }
+//
+// class _GenexyncAppState extends State<GenexyncApp> {
+//   @override
+//   Widget build(BuildContext context) {
+//     return SignalBuilder(
+//       builder: (context) {
+//         final mode = _settingsStore.themeMode.value;
+//         final workspace = _sessionStore.activeWorkspace.value;
+//         return MaterialApp(
+//           title: 'genexync',
+//           debugShowCheckedModeBanner: false,
+//           theme: AppTheme.lightTheme,
+//           darkTheme: AppTheme.darkTheme,
+//           themeMode: mode,
+//           home: workspace == null
+//               ? WorkspaceEntryScreen(
+//                   sessionStore: _sessionStore,
+//                   settingsStore: _settingsStore,
+//                 )
+//               : AdaptiveWorkspaceShell(
+//                   workspace: workspace,
+//                   sessionStore: _sessionStore,
+//                 ),
+//         );
+//       },
+//     );
+//   }
+// }
 
 // class GxSyncApp extends StatefulWidget {
 //   const GxSyncApp({

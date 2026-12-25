@@ -1472,5 +1472,46 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
       },
     );
+
+    // Gene - Dec, 25, 2026: verify Flagship Milestone 5 & 6 screens pass overflow and WCAG 2.1 AA checks in light & dark
+    for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+      testWidgets(
+        'Flagship modules (Stocktakes, Procurement, Analytics) pass overflow and WCAG (${mode.name})',
+        (WidgetTester tester) async {
+          await _setViewport(tester, const Size(1440, 900));
+
+          final db = AppDatabase.forTesting(NativeDatabase.memory());
+          await db.settingsDao.setThemeModeName(mode.name);
+          final session = WorkspaceSessionStore(
+            db: db,
+            isSupabaseConfigured: false,
+          );
+
+          await tester.pumpWidget(
+            GenexyncApp(database: db, sessionStore: session),
+          );
+          await tester.pump(const Duration(milliseconds: 250));
+          await tester.tap(find.text('Open Local Demo Workspace'));
+          await tester.pump(const Duration(milliseconds: 300));
+          await tester.pump(const Duration(milliseconds: 300));
+
+          for (final label in ['Stocktakes', 'Procurement', 'Analytics']) {
+            await tester.tap(find.text(label).first);
+            await tester.pump(const Duration(milliseconds: 300));
+            await tester.pump(const Duration(milliseconds: 300));
+            await tester.pump(const Duration(milliseconds: 300));
+            expect(tester.takeException(), isNull);
+            await _verifyA11y(tester);
+          }
+
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(() async {
+            await session.dispose();
+            await db.close();
+          });
+          await tester.pump(const Duration(milliseconds: 100));
+        },
+      );
+    }
   });
 }

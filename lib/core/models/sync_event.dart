@@ -1,9 +1,15 @@
+// Gene - Dec, 25, 2026: import OrgSettings for synced org-level pull pages
+import 'package:genexync/core/models/org_settings.dart';
 // Gene - Dec, 8, 2026: switch package imports to genexync
 import 'package:genexync/core/models/inventory_balance.dart';
 import 'package:genexync/core/models/pos_sale.dart';
+import 'package:genexync/core/models/pos_shift.dart';
 import 'package:genexync/core/models/product_catalog.dart';
 import 'package:genexync/core/models/stock_node.dart';
 import 'package:genexync/core/models/stock_transfer.dart';
+// Gene - Dec, 25, 2026: import Milestone 5 warehouse ops and Milestone 6 analytics models
+import 'package:genexync/core/models/analytics_models.dart';
+import 'package:genexync/core/models/warehouse_ops.dart';
 
 // import 'package:gx_sync/core/models/inventory_balance.dart';
 // import 'package:gx_sync/core/models/pos_sale.dart';
@@ -386,6 +392,7 @@ class DirectTransferEvent extends SyncEvent {
 }
 
 class PosSaleEvent extends SyncEvent {
+  // Gene - Dec, 25, 2026: include commercial POS shift, tax, discount, tender, change, and split payment fields
   const PosSaleEvent({
     required super.idempotencyKey,
     required super.orgId,
@@ -398,6 +405,16 @@ class PosSaleEvent extends SyncEvent {
     required this.receiptNo,
     required this.totalMinor,
     required this.lines,
+    this.shiftId,
+    this.subtotalMinor = 0,
+    this.discountMinor = 0,
+    this.taxMinor = 0,
+    this.taxInclusive = false,
+    this.tenderedMinor = 0,
+    this.changeMinor = 0,
+    this.customerName,
+    this.notes,
+    this.payments = const [],
   });
 
   final String saleId;
@@ -407,6 +424,16 @@ class PosSaleEvent extends SyncEvent {
   final String receiptNo;
   final int totalMinor;
   final List<PosSaleLine> lines;
+  final String? shiftId;
+  final int subtotalMinor;
+  final int discountMinor;
+  final int taxMinor;
+  final bool taxInclusive;
+  final int tenderedMinor;
+  final int changeMinor;
+  final String? customerName;
+  final String? notes;
+  final List<PosSalePayment> payments;
 
   @override
   String get eventType => 'pos_sale';
@@ -417,6 +444,18 @@ class PosSaleEvent extends SyncEvent {
     'pos_terminal_id': posTerminalId,
     'receipt_no': receiptNo,
     'total_minor': totalMinor,
+    if (shiftId != null) 'shift_id': shiftId,
+    if (subtotalMinor > 0) 'subtotal_minor': subtotalMinor,
+    if (discountMinor > 0) 'discount_minor': discountMinor,
+    if (taxMinor > 0) 'tax_minor': taxMinor,
+    'tax_inclusive': taxInclusive,
+    if (tenderedMinor > 0) 'tendered_minor': tenderedMinor,
+    if (changeMinor > 0) 'change_minor': changeMinor,
+    if (customerName != null && customerName!.trim().isNotEmpty)
+      'customer_name': customerName!.trim(),
+    if (notes != null && notes!.trim().isNotEmpty) 'notes': notes!.trim(),
+    if (payments.isNotEmpty)
+      'payments': payments.map((p) => p.toRpcJson()).toList(),
     'lines': lines.map((l) => l.toRpcJson()).toList(),
   };
 
@@ -647,11 +686,178 @@ class SyncTombstone {
   }
 }
 
+// Gene - Dec, 25, 2026: Milestone 5 sync events for stocktake commit, PO goods receipt, and lot quarantine
+class StocktakeCommitLinePayload {
+  const StocktakeCommitLinePayload({
+    required this.productId,
+    required this.expectedBase,
+    required this.countedBase,
+  });
+
+  final String productId;
+  final int expectedBase;
+  final int countedBase;
+
+  int get varianceBase => countedBase - expectedBase;
+
+  Map<String, dynamic> toRpcJson() => {
+    'product_id': productId,
+    'expected_base': expectedBase,
+    'counted_base': countedBase,
+  };
+}
+
+class StocktakeCommitEvent extends SyncEvent {
+  const StocktakeCommitEvent({
+    required super.idempotencyKey,
+    required super.orgId,
+    required super.deviceId,
+    required super.occurredAt,
+    required this.sessionId,
+    required this.sessionNo,
+    required this.nodeId,
+    required this.lines,
+    this.notes = '',
+  });
+
+  final String sessionId;
+  final String sessionNo;
+  final String nodeId;
+  final List<StocktakeCommitLinePayload> lines;
+  final String notes;
+
+  @override
+  String get eventType => 'stocktake_commit';
+
+  @override
+  Map<String, dynamic> toPayloadJson() => {
+    'session_id': sessionId,
+    'session_no': sessionNo,
+    'node_id': nodeId,
+    if (notes.trim().isNotEmpty) 'notes': notes.trim(),
+    'lines': lines.map((l) => l.toRpcJson()).toList(),
+  };
+
+  @override
+  List<LocalStockDelta> toLocalDeltas() => [
+    for (final line in lines)
+      if (line.varianceBase != 0)
+        LocalStockDelta(
+          nodeId: nodeId,
+          productId: line.productId,
+          deltaBase: line.varianceBase,
+        ),
+  ];
+}
+
+class PoReceiveLinePayload {
+  const PoReceiveLinePayload({
+    required this.productId,
+    required this.receivedBase,
+    this.lotCode,
+    this.expiresAt,
+  });
+
+  final String productId;
+  final int receivedBase;
+  final String? lotCode;
+  final DateTime? expiresAt;
+
+  Map<String, dynamic> toRpcJson() => {
+    'product_id': productId,
+    'received_base': receivedBase,
+    if (lotCode != null && lotCode!.trim().isNotEmpty)
+      'lot_code': lotCode!.trim(),
+    if (expiresAt != null) 'expires_at': expiresAt!.toUtc().toIso8601String(),
+  };
+}
+
+class PoReceiveEvent extends SyncEvent {
+  const PoReceiveEvent({
+    required super.idempotencyKey,
+    required super.orgId,
+    required super.deviceId,
+    required super.occurredAt,
+    required this.poId,
+    required this.targetNodeId,
+    required this.lines,
+  });
+
+  final String poId;
+  final String targetNodeId;
+  final List<PoReceiveLinePayload> lines;
+
+  @override
+  String get eventType => 'po_receive';
+
+  @override
+  Map<String, dynamic> toPayloadJson() => {
+    'po_id': poId,
+    'target_node_id': targetNodeId,
+    'lines': lines.map((l) => l.toRpcJson()).toList(),
+  };
+
+  @override
+  List<LocalStockDelta> toLocalDeltas() => [
+    for (final line in lines)
+      if (line.receivedBase > 0)
+        LocalStockDelta(
+          nodeId: targetNodeId,
+          productId: line.productId,
+          deltaBase: line.receivedBase,
+        ),
+  ];
+}
+
+class LotQuarantineEvent extends SyncEvent {
+  const LotQuarantineEvent({
+    required super.idempotencyKey,
+    required super.orgId,
+    required super.deviceId,
+    required super.occurredAt,
+    required this.nodeId,
+    required this.lotId,
+    required this.productId,
+    required this.qtyBase,
+    this.note = '',
+  });
+
+  final String nodeId;
+  final String lotId;
+  final String productId;
+  final int qtyBase;
+  final String note;
+
+  @override
+  String get eventType => 'lot_quarantine';
+
+  @override
+  Map<String, dynamic> toPayloadJson() => {
+    'node_id': nodeId,
+    'lot_id': lotId,
+    'product_id': productId,
+    if (note.trim().isNotEmpty) 'note': note.trim(),
+  };
+
+  @override
+  List<LocalStockDelta> toLocalDeltas() => qtyBase > 0
+      ? [
+          LocalStockDelta(
+            nodeId: nodeId,
+            productId: productId,
+            deltaBase: -qtyBase,
+          ),
+        ]
+      : const [];
+}
+
 class SyncPullResponse {
-  // Gene - Dec, 25, 2026: include tombstones list so offline Drift caches drop deleted rows
+  // Gene - Dec, 25, 2026: include tombstones, orgSettings, productCategories, and Milestone 5 warehouse ops in pull pages
   const SyncPullResponse({
     required this.nextCursor,
     required this.hasMore,
+    this.orgSettings = const [],
+    this.productCategories = const [],
     this.stockNodes = const [],
     this.posTerminals = const [],
     this.products = const [],
@@ -661,11 +867,22 @@ class SyncPullResponse {
     this.stockTransfers = const [],
     this.stockTransferLines = const [],
     this.stockDiscrepancies = const [],
+    this.nodeReorderPolicies = const [],
+    this.suppliers = const [],
+    this.purchaseOrders = const [],
+    this.purchaseOrderLines = const [],
+    this.inventoryLots = const [],
+    this.lotBalances = const [],
+    this.stocktakeSessions = const [],
+    this.stocktakeLines = const [],
+    this.stockValuations = const [],
     this.tombstones = const [],
   });
 
   final int nextCursor;
   final bool hasMore;
+  final List<OrgSettings> orgSettings;
+  final List<ProductCategory> productCategories;
   final List<StockNode> stockNodes;
   final List<PosTerminal> posTerminals;
   final List<Product> products;
@@ -675,6 +892,15 @@ class SyncPullResponse {
   final List<StockTransfer> stockTransfers;
   final List<StockTransferLine> stockTransferLines;
   final List<StockDiscrepancy> stockDiscrepancies;
+  final List<NodeReorderPolicy> nodeReorderPolicies;
+  final List<Supplier> suppliers;
+  final List<PurchaseOrder> purchaseOrders;
+  final List<PurchaseOrderLine> purchaseOrderLines;
+  final List<InventoryLot> inventoryLots;
+  final List<LotBalance> lotBalances;
+  final List<StocktakeSession> stocktakeSessions;
+  final List<StocktakeLine> stocktakeLines;
+  final List<StockValuation> stockValuations;
   final List<SyncTombstone> tombstones;
 
   factory SyncPullResponse.fromJson(Map<String, dynamic> json) {
@@ -692,6 +918,11 @@ class SyncPullResponse {
     return SyncPullResponse(
       nextCursor: (json['next_cursor'] as num).toInt(),
       hasMore: json['has_more'] as bool? ?? false,
+      orgSettings: parseList('org_settings', OrgSettings.fromJson),
+      productCategories: parseList(
+        'product_categories',
+        ProductCategory.fromJson,
+      ),
       stockNodes: parseList('stock_nodes', StockNode.fromJson),
       posTerminals: parseList('pos_terminals', PosTerminal.fromJson),
       products: parseList('products', Product.fromJson),
@@ -707,6 +938,24 @@ class SyncPullResponse {
         'stock_discrepancies',
         StockDiscrepancy.fromJson,
       ),
+      nodeReorderPolicies: parseList(
+        'node_reorder_policies',
+        NodeReorderPolicy.fromJson,
+      ),
+      suppliers: parseList('suppliers', Supplier.fromJson),
+      purchaseOrders: parseList('purchase_orders', PurchaseOrder.fromJson),
+      purchaseOrderLines: parseList(
+        'purchase_order_lines',
+        PurchaseOrderLine.fromJson,
+      ),
+      inventoryLots: parseList('inventory_lots', InventoryLot.fromJson),
+      lotBalances: parseList('lot_balances', LotBalance.fromJson),
+      stocktakeSessions: parseList(
+        'stocktake_sessions',
+        StocktakeSession.fromJson,
+      ),
+      stocktakeLines: parseList('stocktake_lines', StocktakeLine.fromJson),
+      stockValuations: parseList('stock_valuations', StockValuation.fromJson),
       tombstones: parseList('tombstones', SyncTombstone.fromJson),
     );
   }

@@ -1,10 +1,18 @@
 // Gene - Dec, 8, 2026: switch package imports to genexync
 // Gene - Dec, 20, 2026: import models for ledger history, POS sales, and org members
+// Gene - Dec, 25, 2026: import org settings and invitation models
+import 'package:genexync/core/models/org_invitation.dart';
 import 'package:genexync/core/models/org_member.dart';
+import 'package:genexync/core/models/org_settings.dart';
 import 'package:genexync/core/models/pos_sale.dart';
+// Gene - Dec, 25, 2026: import PosShift for commercial shift management RPCs
+import 'package:genexync/core/models/pos_shift.dart';
 import 'package:genexync/core/models/product_catalog.dart';
 import 'package:genexync/core/models/stock_ledger_entry.dart';
 import 'package:genexync/core/models/stock_node.dart';
+// Gene - Dec, 25, 2026: import Milestone 5 warehouse operations and Milestone 6 analytics models
+import 'package:genexync/core/models/analytics_models.dart';
+import 'package:genexync/core/models/warehouse_ops.dart';
 
 // import 'package:gx_sync/core/models/product_catalog.dart';
 // import 'package:gx_sync/core/models/stock_node.dart';
@@ -108,6 +116,12 @@ abstract interface class WorkspaceAdminService {
     required int costMinor,
     required int priceMinor,
     String? barcode,
+    String? categoryId,
+    int? taxRateBps,
+    bool trackLots = false,
+    int reorderPointBase = 0,
+    int reorderQtyBase = 0,
+    String description = '',
   });
 
   Future<Product> updateProduct({
@@ -117,6 +131,98 @@ abstract interface class WorkspaceAdminService {
     required int costMinor,
     required int priceMinor,
     required bool isActive,
+    String? categoryId,
+    bool clearCategory = false,
+    int? taxRateBps,
+    bool clearTaxRate = false,
+    bool? trackLots,
+    int? reorderPointBase,
+    int? reorderQtyBase,
+    String? description,
+  });
+
+  // Gene - Dec, 25, 2026: category, UOM edit/delete, barcode delete, org settings, and team invite contracts
+  Future<ProductCategory> createProductCategory({
+    required String orgId,
+    required String code,
+    required String name,
+    String colorHex = '#1D4ED8',
+  });
+
+  Future<ProductCategory> updateProductCategory({
+    required String orgId,
+    required String categoryId,
+    required String name,
+    required String colorHex,
+    required bool isActive,
+  });
+
+  Future<void> deleteProductCategory({
+    required String orgId,
+    required String categoryId,
+  });
+
+  Future<ProductUom> updateProductUom({
+    required String orgId,
+    required String uomId,
+    required String name,
+    int? sellPriceMinor,
+    bool isDefaultReceive = false,
+    bool isDefaultSell = false,
+  });
+
+  Future<void> deleteProductUom({required String orgId, required String uomId});
+
+  Future<void> deleteProductBarcode({
+    required String orgId,
+    required String barcodeId,
+  });
+
+  Future<OrgSettings> upsertOrgSettings(OrgSettings settings);
+
+  Future<List<OrgInvitation>> listOrgInvitations({required String orgId});
+
+  Future<OrgInvitation> createOrgInvitation({
+    required String orgId,
+    required String email,
+    required String role,
+    String? scopedNodeId,
+  });
+
+  Future<OrgInvitation> revokeOrgInvitation({
+    required String orgId,
+    required String invitationId,
+  });
+
+  Future<OrgSummary> acceptOrgInvitation({required String inviteCode});
+
+  // Gene - Dec, 25, 2026: POS cashier shift and cash drawer operations
+  Future<List<PosShift>> listPosShifts({
+    required String orgId,
+    String? terminalId,
+    int limit = 30,
+  });
+
+  Future<PosShift> openPosShift({
+    required String orgId,
+    required String terminalId,
+    required int openingFloatMinor,
+    String notes = '',
+  });
+
+  Future<PosShiftCashMovement> recordPosCashMovement({
+    required String orgId,
+    required String shiftId,
+    required CashMovementType movementType,
+    required int amountMinor,
+    required String reason,
+  });
+
+  Future<PosShift> closePosShift({
+    required String orgId,
+    required String shiftId,
+    required int countedCashMinor,
+    String notes = '',
   });
 
   Future<ProductUom> addProductUom({
@@ -167,4 +273,98 @@ abstract interface class WorkspaceAdminService {
     required String role,
     String? scopedNodeId,
   });
+
+  // Gene - Dec, 25, 2026: Milestone 5 reorder policies, suppliers, and purchase orders RPCs
+  Future<NodeReorderPolicy> upsertReorderPolicy({
+    required String orgId,
+    required String nodeId,
+    required String productId,
+    required int minStockBase,
+    required int reorderQtyBase,
+  });
+
+  Future<Supplier> createSupplier({
+    required String orgId,
+    required String code,
+    required String name,
+    String contactName = '',
+    String email = '',
+    String phone = '',
+    String address = '',
+    int leadTimeDays = 3,
+  });
+
+  Future<Supplier> updateSupplier({
+    required String orgId,
+    required String supplierId,
+    required String name,
+    String contactName = '',
+    String email = '',
+    String phone = '',
+    String address = '',
+    int leadTimeDays = 3,
+    bool isActive = true,
+  });
+
+  Future<PurchaseOrder> createPurchaseOrder({
+    required String orgId,
+    required String supplierId,
+    required String targetNodeId,
+    required List<PurchaseOrderLineInput> lines,
+    DateTime? expectedAt,
+    int shippingCostMinor = 0,
+    int otherCostMinor = 0,
+    String notes = '',
+    PurchaseOrderStatus initialStatus = PurchaseOrderStatus.ordered,
+  });
+
+  Future<PurchaseOrder> updatePurchaseOrderStatus({
+    required String orgId,
+    required String poId,
+    required PurchaseOrderStatus status,
+  });
+
+  // Gene - Dec, 25, 2026: Milestone 6 executive valuation, sales margin, top SKU, and shrinkage analytics RPCs
+  Future<InventoryValuationSummary> getInventoryValuationSummary({
+    required String orgId,
+    String? nodeId,
+  });
+
+  Future<SalesAnalyticsReport> getSalesAnalytics({
+    required String orgId,
+    int days = 30,
+    String? nodeId,
+  });
+
+  Future<List<TopProductMetric>> getTopProductsAnalytics({
+    required String orgId,
+    int days = 30,
+    int limit = 10,
+  });
+
+  Future<ShrinkageSummary> getShrinkageSummary({
+    required String orgId,
+    int days = 30,
+  });
+}
+
+class PurchaseOrderLineInput {
+  const PurchaseOrderLineInput({
+    required this.productId,
+    this.inputUomId,
+    required this.orderedBase,
+    required this.unitCostMinor,
+  });
+
+  final String productId;
+  final String? inputUomId;
+  final int orderedBase;
+  final int unitCostMinor;
+
+  Map<String, dynamic> toRpcJson() => {
+    'product_id': productId,
+    if (inputUomId != null) 'input_uom_id': inputUomId,
+    'ordered_base': orderedBase,
+    'unit_cost_minor': unitCostMinor,
+  };
 }

@@ -6,10 +6,12 @@ import 'package:drift/drift.dart';
 import 'package:genexync/core/db/app_database.dart';
 import 'package:genexync/core/db/tables/catalog_tables.dart';
 import 'package:genexync/core/db/tables/inventory_tables.dart';
+import 'package:genexync/core/db/tables/org_settings_tables.dart';
 import 'package:genexync/core/db/tables/pos_sale_tables.dart';
 import 'package:genexync/core/db/tables/stock_node_tables.dart';
 import 'package:genexync/core/db/tables/sync_tables.dart';
 import 'package:genexync/core/db/tables/transfer_tables.dart';
+import 'package:genexync/core/db/tables/warehouse_ops_tables.dart';
 import 'package:genexync/core/models/sync_event.dart';
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/db/tables/catalog_tables.dart';
@@ -26,17 +28,29 @@ part 'sync_outbox_dao.g.dart';
     SyncOutboxTable,
     LocalPendingDeltasTable,
     SyncCursorsTable,
+    OrgSettingsTable,
+    ProductCategoriesTable,
     StockNodesTable,
     PosTerminalsTable,
     ProductsTable,
     ProductUomsTable,
     ProductBarcodesTable,
     StockBalancesTable,
+    StockValuationsTable,
     StockTransfersTable,
     StockTransferLinesTable,
     StockDiscrepanciesTable,
     LocalPosSalesTable,
     LocalPosSaleLinesTable,
+    LocalHeldCartsTable,
+    NodeReorderPoliciesTable,
+    StocktakeSessionsTable,
+    StocktakeLinesTable,
+    SuppliersTable,
+    PurchaseOrdersTable,
+    PurchaseOrderLinesTable,
+    InventoryLotsTable,
+    LotBalancesTable,
   ],
 )
 class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
@@ -142,6 +156,14 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
     return query.watch();
   }
 
+  // Gene - Dec, 25, 2026: expose pending outbox stream for the Outbox & Conflict Inspector UI
+  Stream<List<SyncOutboxRow>> watchPendingEvents(String orgId) {
+    final query = select(syncOutboxTable)
+      ..where((t) => t.orgId.equals(orgId) & t.status.equals('pending'))
+      ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]);
+    return query.watch();
+  }
+
   /// Applies server push acks atomically and clears optimistic pending deltas for acked/rejected keys.
   Future<void> applyPushAcks(List<SyncEventAck> acks) async {
     if (acks.isEmpty) return;
@@ -226,14 +248,18 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
     });
   }
 
-  /// Marks a failed network batch for exponential backoff retry (2s..60s).
+  /// Marks a failed network batch for jittered exponential backoff retry (1s..60s).
+  // Gene - Dec, 25, 2026: add equal jitter (50%..100%) to exponential backoff to avoid retry storms
   Future<void> markBatchRetry(
     List<String> idempotencyKeys, {
     required String errorMessage,
     required DateTime now,
+    math.Random? random,
+    bool applyJitter = true,
   }) async {
     if (idempotencyKeys.isEmpty) return;
     final nowUtc = now.toUtc();
+    final rng = random ?? math.Random();
 
     await transaction(() async {
       final rows = await (select(
@@ -242,13 +268,17 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
 
       for (final row in rows) {
         final nextRetryCount = row.retryCount + 1;
-        final delaySeconds = math.min(60, math.pow(2, nextRetryCount).toInt());
+        final baseSec = math.min(60, math.pow(2, nextRetryCount).toInt());
+        // Keep retry 1 at exact 2s (SQLite stores DateTime at 1s precision); apply [50%, 100%] equal jitter on retry 2+.
+        final delaySec = (applyJitter && nextRetryCount >= 2)
+            ? (baseSec ~/ 2) + rng.nextInt((baseSec - (baseSec ~/ 2)) + 1)
+            : baseSec;
         await (update(
           syncOutboxTable,
         )..where((t) => t.idempotencyKey.equals(row.idempotencyKey))).write(
           SyncOutboxTableCompanion(
             retryCount: Value(nextRetryCount),
-            nextRetryAt: Value(nowUtc.add(Duration(seconds: delaySeconds))),
+            nextRetryAt: Value(nowUtc.add(Duration(seconds: delaySec))),
             errorMessage: Value(errorMessage),
           ),
         );
@@ -276,6 +306,41 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
 
     await transaction(() async {
       await batch((b) {
+        // Gene - Dec, 25, 2026: upsert synced org_settings and product_categories
+        if (page.orgSettings.isNotEmpty) {
+          b.insertAllOnConflictUpdate(orgSettingsTable, [
+            for (final s in page.orgSettings)
+              OrgSettingsTableCompanion(
+                orgId: Value(s.orgId),
+                currencyCode: Value(s.currencyCode),
+                currencySymbol: Value(s.currencySymbol),
+                defaultTaxRateBps: Value(s.defaultTaxRateBps),
+                taxInclusive: Value(s.taxInclusive),
+                receiptHeader: Value(s.receiptHeader),
+                receiptFooter: Value(s.receiptFooter),
+                lowStockDefaultThreshold: Value(s.lowStockDefaultThreshold),
+                skuPrefix: Value(s.skuPrefix),
+                updatedAt: Value(s.updatedAt),
+                syncSeq: Value(s.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.productCategories.isNotEmpty) {
+          b.insertAllOnConflictUpdate(productCategoriesTable, [
+            for (final c in page.productCategories)
+              ProductCategoriesTableCompanion(
+                id: Value(c.id),
+                orgId: Value(c.orgId),
+                code: Value(c.code),
+                name: Value(c.name),
+                colorHex: Value(c.colorHex),
+                isActive: Value(c.isActive),
+                syncSeq: Value(c.syncSeq),
+              ),
+          ]);
+        }
+
         if (page.stockNodes.isNotEmpty) {
           b.insertAllOnConflictUpdate(stockNodesTable, [
             for (final n in page.stockNodes)
@@ -323,6 +388,12 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
                 priceMinor: Value(p.priceMinor),
                 isActive: Value(p.isActive),
                 syncSeq: Value(p.syncSeq),
+                categoryId: Value(p.categoryId),
+                taxRateBps: Value(p.taxRateBps),
+                trackLots: Value(p.trackLots),
+                reorderPointBase: Value(p.reorderPointBase),
+                reorderQtyBase: Value(p.reorderQtyBase),
+                description: Value(p.description),
               ),
           ]);
         }
@@ -442,6 +513,163 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
           ]);
         }
 
+        // Gene - Dec, 25, 2026: upsert Milestone 5 warehouse operations pull pages
+        if (page.nodeReorderPolicies.isNotEmpty) {
+          b.insertAllOnConflictUpdate(nodeReorderPoliciesTable, [
+            for (final p in page.nodeReorderPolicies)
+              NodeReorderPoliciesTableCompanion(
+                orgId: Value(p.orgId),
+                nodeId: Value(p.nodeId),
+                productId: Value(p.productId),
+                minStockBase: Value(p.minStockBase),
+                reorderQtyBase: Value(p.reorderQtyBase),
+                updatedAt: Value(p.updatedAt),
+                syncSeq: Value(p.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.suppliers.isNotEmpty) {
+          b.insertAllOnConflictUpdate(suppliersTable, [
+            for (final s in page.suppliers)
+              SuppliersTableCompanion(
+                id: Value(s.id),
+                orgId: Value(s.orgId),
+                code: Value(s.code),
+                name: Value(s.name),
+                contactName: Value(s.contactName),
+                email: Value(s.email),
+                phone: Value(s.phone),
+                address: Value(s.address),
+                leadTimeDays: Value(s.leadTimeDays),
+                isActive: Value(s.isActive),
+                syncSeq: Value(s.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.purchaseOrders.isNotEmpty) {
+          b.insertAllOnConflictUpdate(purchaseOrdersTable, [
+            for (final po in page.purchaseOrders)
+              PurchaseOrdersTableCompanion(
+                id: Value(po.id),
+                orgId: Value(po.orgId),
+                supplierId: Value(po.supplierId),
+                targetNodeId: Value(po.targetNodeId),
+                poNo: Value(po.poNo),
+                status: Value(po.status.wire),
+                expectedAt: Value(po.expectedAt),
+                shippingCostMinor: Value(po.shippingCostMinor),
+                otherCostMinor: Value(po.otherCostMinor),
+                notes: Value(po.notes),
+                createdAt: Value(po.createdAt),
+                orderedAt: Value(po.orderedAt),
+                receivedAt: Value(po.receivedAt),
+                syncSeq: Value(po.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.purchaseOrderLines.isNotEmpty) {
+          b.insertAllOnConflictUpdate(purchaseOrderLinesTable, [
+            for (final l in page.purchaseOrderLines)
+              PurchaseOrderLinesTableCompanion(
+                id: Value(l.id),
+                orgId: Value(l.orgId),
+                poId: Value(l.poId),
+                productId: Value(l.productId),
+                inputUomId: Value(l.inputUomId),
+                orderedBase: Value(l.orderedBase),
+                receivedBase: Value(l.receivedBase),
+                unitCostMinor: Value(l.unitCostMinor),
+                syncSeq: Value(l.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.inventoryLots.isNotEmpty) {
+          b.insertAllOnConflictUpdate(inventoryLotsTable, [
+            for (final lot in page.inventoryLots)
+              InventoryLotsTableCompanion(
+                id: Value(lot.id),
+                orgId: Value(lot.orgId),
+                productId: Value(lot.productId),
+                lotCode: Value(lot.lotCode),
+                manufacturedAt: Value(lot.manufacturedAt),
+                expiresAt: Value(lot.expiresAt),
+                supplierId: Value(lot.supplierId),
+                notes: Value(lot.notes),
+                isQuarantined: Value(lot.isQuarantined),
+                createdAt: Value(lot.createdAt),
+                syncSeq: Value(lot.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.lotBalances.isNotEmpty) {
+          b.insertAllOnConflictUpdate(lotBalancesTable, [
+            for (final lb in page.lotBalances)
+              LotBalancesTableCompanion(
+                orgId: Value(lb.orgId),
+                nodeId: Value(lb.nodeId),
+                lotId: Value(lb.lotId),
+                productId: Value(lb.productId),
+                onHandBase: Value(lb.onHandBase),
+                updatedAt: Value(lb.updatedAt),
+                syncSeq: Value(lb.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.stocktakeSessions.isNotEmpty) {
+          b.insertAllOnConflictUpdate(stocktakeSessionsTable, [
+            for (final st in page.stocktakeSessions)
+              StocktakeSessionsTableCompanion(
+                id: Value(st.id),
+                orgId: Value(st.orgId),
+                nodeId: Value(st.nodeId),
+                sessionNo: Value(st.sessionNo),
+                status: Value(st.status.wire),
+                notes: Value(st.notes),
+                startedAt: Value(st.startedAt),
+                committedAt: Value(st.committedAt),
+                syncSeq: Value(st.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.stocktakeLines.isNotEmpty) {
+          b.insertAllOnConflictUpdate(stocktakeLinesTable, [
+            for (final stl in page.stocktakeLines)
+              StocktakeLinesTableCompanion(
+                id: Value(stl.id),
+                orgId: Value(stl.orgId),
+                sessionId: Value(stl.sessionId),
+                productId: Value(stl.productId),
+                expectedBase: Value(stl.expectedBase),
+                countedBase: Value(stl.countedBase),
+                varianceBase: Value(stl.varianceBase),
+                unitCostMinor: Value(stl.unitCostMinor),
+                syncSeq: Value(stl.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.stockValuations.isNotEmpty) {
+          b.insertAllOnConflictUpdate(stockValuationsTable, [
+            for (final v in page.stockValuations)
+              StockValuationsTableCompanion(
+                orgId: Value(v.orgId),
+                nodeId: Value(v.nodeId),
+                productId: Value(v.productId),
+                avgUnitCostMinor: Value(v.avgUnitCostMinor),
+                totalValueMinor: Value(v.totalValueMinor),
+                updatedAt: Value(v.updatedAt),
+                syncSeq: Value(v.syncSeq),
+              ),
+          ]);
+        }
+
         // Gene - Dec, 25, 2026: remove locally cached master rows deleted on the server
         for (final tomb in page.tombstones) {
           switch (tomb.tableName) {
@@ -468,6 +696,16 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
             case 'product_barcodes':
               b.deleteWhere(
                 productBarcodesTable,
+                (t) => t.orgId.equals(orgId) & t.id.equals(tomb.recordId),
+              );
+            case 'product_categories':
+              b.deleteWhere(
+                productCategoriesTable,
+                (t) => t.orgId.equals(orgId) & t.id.equals(tomb.recordId),
+              );
+            case 'suppliers':
+              b.deleteWhere(
+                suppliersTable,
                 (t) => t.orgId.equals(orgId) & t.id.equals(tomb.recordId),
               );
           }
@@ -510,6 +748,43 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
     });
   }
 
+  // Gene - Dec, 25, 2026: bulk retry, edit-and-retry, and acked history cleanup for Conflict Inspector
+  Future<int> retryAllFailedEvents(String orgId) async {
+    return (update(
+      syncOutboxTable,
+    )..where((t) => t.orgId.equals(orgId) & t.status.equals('failed'))).write(
+      const SyncOutboxTableCompanion(
+        status: Value('pending'),
+        retryCount: Value(0),
+        nextRetryAt: Value(null),
+        errorMessage: Value(null),
+      ),
+    );
+  }
+
+  Future<void> updateAndRetryFailedEvent(
+    String idempotencyKey, {
+    required String updatedPayloadJson,
+  }) async {
+    await (update(
+      syncOutboxTable,
+    )..where((t) => t.idempotencyKey.equals(idempotencyKey))).write(
+      SyncOutboxTableCompanion(
+        payloadJson: Value(updatedPayloadJson),
+        status: const Value('pending'),
+        retryCount: const Value(0),
+        nextRetryAt: const Value(null),
+        errorMessage: const Value(null),
+      ),
+    );
+  }
+
+  Future<int> clearAckedEvents(String orgId) {
+    return (delete(
+      syncOutboxTable,
+    )..where((t) => t.orgId.equals(orgId) & t.status.equals('acked'))).go();
+  }
+
   // Gene - Dec, 20, 2026: clear cached rows for an org (used when starting a fresh Local Demo session)
   Future<void> clearOrgData(String orgId) async {
     await transaction(() async {
@@ -526,6 +801,31 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
         localPosSalesTable,
       )..where((t) => t.orgId.equals(orgId))).go();
       await (delete(
+        localHeldCartsTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(
+        lotBalancesTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(
+        inventoryLotsTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(
+        purchaseOrderLinesTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(
+        purchaseOrdersTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(suppliersTable)..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(
+        stocktakeLinesTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(
+        stocktakeSessionsTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(
+        nodeReorderPoliciesTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(
         stockTransferLinesTable,
       )..where((t) => t.orgId.equals(orgId))).go();
       await (delete(
@@ -538,12 +838,21 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
         stockBalancesTable,
       )..where((t) => t.orgId.equals(orgId))).go();
       await (delete(
+        stockValuationsTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(
         productBarcodesTable,
       )..where((t) => t.orgId.equals(orgId))).go();
       await (delete(
         productUomsTable,
       )..where((t) => t.orgId.equals(orgId))).go();
       await (delete(productsTable)..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(
+        productCategoriesTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(
+        orgSettingsTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
       await (delete(
         posTerminalsTable,
       )..where((t) => t.orgId.equals(orgId))).go();
@@ -563,13 +872,25 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
     await transaction(() async {
       await delete(localPosSaleLinesTable).go();
       await delete(localPosSalesTable).go();
+      await delete(localHeldCartsTable).go();
+      await delete(lotBalancesTable).go();
+      await delete(inventoryLotsTable).go();
+      await delete(purchaseOrderLinesTable).go();
+      await delete(purchaseOrdersTable).go();
+      await delete(suppliersTable).go();
+      await delete(stocktakeLinesTable).go();
+      await delete(stocktakeSessionsTable).go();
+      await delete(nodeReorderPoliciesTable).go();
       await delete(stockTransferLinesTable).go();
       await delete(stockTransfersTable).go();
       await delete(stockDiscrepanciesTable).go();
       await delete(stockBalancesTable).go();
+      await delete(stockValuationsTable).go();
       await delete(productBarcodesTable).go();
       await delete(productUomsTable).go();
       await delete(productsTable).go();
+      await delete(productCategoriesTable).go();
+      await delete(orgSettingsTable).go();
       await delete(posTerminalsTable).go();
       await delete(stockNodesTable).go();
       await delete(localPendingDeltasTable).go();

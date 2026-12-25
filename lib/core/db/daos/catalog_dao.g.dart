@@ -4,6 +4,10 @@ part of 'catalog_dao.dart';
 
 // ignore_for_file: type=lint
 mixin _$CatalogDaoMixin on DatabaseAccessor<AppDatabase> {
+  $OrgSettingsTableTable get orgSettingsTable =>
+      attachedDatabase.orgSettingsTable;
+  $ProductCategoriesTableTable get productCategoriesTable =>
+      attachedDatabase.productCategoriesTable;
   $StockNodesTableTable get stockNodesTable => attachedDatabase.stockNodesTable;
   $PosTerminalsTableTable get posTerminalsTable =>
       attachedDatabase.posTerminalsTable;
@@ -18,6 +22,16 @@ mixin _$CatalogDaoMixin on DatabaseAccessor<AppDatabase> {
 class CatalogDaoManager {
   final _$CatalogDaoMixin _db;
   CatalogDaoManager(this._db);
+  $$OrgSettingsTableTableTableManager get orgSettingsTable =>
+      $$OrgSettingsTableTableTableManager(
+        _db.attachedDatabase,
+        _db.orgSettingsTable,
+      );
+  $$ProductCategoriesTableTableTableManager get productCategoriesTable =>
+      $$ProductCategoriesTableTableTableManager(
+        _db.attachedDatabase,
+        _db.productCategoriesTable,
+      );
   $$StockNodesTableTableTableManager get stockNodesTable =>
       $$StockNodesTableTableTableManager(
         _db.attachedDatabase,

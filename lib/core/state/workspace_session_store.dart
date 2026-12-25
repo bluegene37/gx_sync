@@ -8,17 +8,24 @@ import 'package:genexync/core/repositories/catalog_repository.dart';
 import 'package:genexync/core/repositories/inventory_repository.dart';
 import 'package:genexync/core/services/connectivity_service.dart';
 import 'package:genexync/core/services/local_demo_backend.dart';
+// Gene - Dec, 25, 2026: import Realtime sync listener for Cloud and Demo engines
+import 'package:genexync/core/services/realtime_sync_listener.dart';
 import 'package:genexync/core/services/supabase_admin_service.dart';
 import 'package:genexync/core/services/supabase_sync_service.dart';
 import 'package:genexync/core/services/workspace_admin_service.dart';
 import 'package:genexync/core/state/catalog_store.dart';
 import 'package:genexync/core/state/inventory_store.dart';
 import 'package:genexync/core/state/node_tree_store.dart';
+// Gene - Dec, 25, 2026: wire OrgSettingsStore onto ActiveWorkspace
+import 'package:genexync/core/state/org_settings_store.dart';
 // Gene - Dec, 20, 2026: wire PosCartStore into ActiveWorkspace
 import 'package:genexync/core/state/pos_cart_store.dart';
 import 'package:genexync/core/state/settings_store.dart';
 import 'package:genexync/core/state/sync_status_store.dart';
 import 'package:genexync/core/state/transfer_store.dart';
+// Gene - Dec, 25, 2026: wire WarehouseOpsStore and AnalyticsStore onto ActiveWorkspace
+import 'package:genexync/core/state/analytics_store.dart';
+import 'package:genexync/core/state/warehouse_ops_store.dart';
 import 'package:genexync/core/sync/sync_engine.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -91,11 +98,28 @@ class ActiveWorkspace {
     required this.catalogStore,
     required this.transferStore,
     required this.settingsStore,
+    // Gene - Dec, 25, 2026: expose synced org settings, warehouse ops, and analytics stores on ActiveWorkspace
+    OrgSettingsStore? orgSettingsStore,
+    WarehouseOpsStore? warehouseOpsStore,
+    AnalyticsStore? analyticsStore,
     // Gene - Dec, 20, 2026: expose PosCartStore on ActiveWorkspace
     required this.posCartStore,
     this.connectivity,
     this.demoConnectivity,
-  });
+  }) : orgSettingsStore =
+           orgSettingsStore ?? OrgSettingsStore(db: db, orgId: org.id),
+       warehouseOpsStore =
+           warehouseOpsStore ??
+           WarehouseOpsStore(
+             db: db,
+             orgId: org.id,
+             nodeTreeStore: nodeTreeStore,
+             catalogStore: catalogStore,
+             inventoryStore: inventoryStore,
+           ),
+       analyticsStore =
+           analyticsStore ??
+           AnalyticsStore(adminService: adminService, orgId: org.id);
 
   final OrgSummary org;
   final bool isDemoMode;
@@ -111,6 +135,9 @@ class ActiveWorkspace {
   final CatalogStore catalogStore;
   final TransferStore transferStore;
   final SettingsStore settingsStore;
+  final OrgSettingsStore orgSettingsStore;
+  final WarehouseOpsStore warehouseOpsStore;
+  final AnalyticsStore analyticsStore;
   final PosCartStore posCartStore;
   final ConnectivityMonitor? connectivity;
   final DemoConnectivityMonitor? demoConnectivity;
@@ -167,19 +194,37 @@ class ActiveWorkspace {
     return result;
   }
 
-  // Gene - Dec, 6, 2026: stop SyncEngine timers synchronously first, cancel subscriber stores, then close stream controllers cleanly
+  // Gene - Dec, 25, 2026: cancel all store subscriptions in parallel for fast sign-out and clean teardown
   Future<void> dispose() async {
     syncEngine.stopTimers();
-    await posCartStore.dispose();
-    await syncStatusStore.dispose();
-    await settingsStore.dispose();
-    await transferStore.dispose();
-    await catalogStore.dispose();
-    await inventoryStore.dispose();
-    await nodeTreeStore.dispose();
-    await syncEngine.dispose();
-    await demoConnectivity?.dispose();
+    await Future.wait<void>([
+      posCartStore.dispose(),
+      analyticsStore.dispose(),
+      warehouseOpsStore.dispose(),
+      orgSettingsStore.dispose(),
+      syncStatusStore.dispose(),
+      settingsStore.dispose(),
+      transferStore.dispose(),
+      catalogStore.dispose(),
+      inventoryStore.dispose(),
+      nodeTreeStore.dispose(),
+      syncEngine.dispose(),
+      if (demoConnectivity != null) demoConnectivity!.dispose(),
+    ]);
   }
+  // Future<void> dispose() async {
+  //   syncEngine.stopTimers();
+  //   await posCartStore.dispose();
+  //   await orgSettingsStore.dispose();
+  //   await syncStatusStore.dispose();
+  //   await settingsStore.dispose();
+  //   await transferStore.dispose();
+  //   await catalogStore.dispose();
+  //   await inventoryStore.dispose();
+  //   await nodeTreeStore.dispose();
+  //   await syncEngine.dispose();
+  //   await demoConnectivity?.dispose();
+  // }
 
   // // Gene - Dec, 6, 2026: stop SyncEngine timers first so widget dispose never leaves periodic timers dangling
   // Future<void> dispose() async {
@@ -422,11 +467,36 @@ class WorkspaceSessionStore {
       admin: admin,
       remote: remote,
       connectivity: connectivity,
+      realtimeListener: SupabaseRealtimeSyncListener(_client),
     );
   }
 
   // Gene - Dec, 20, 2026: allow switching orgs without signing out and sending password reset emails
   Future<void> switchSupabaseOrg(OrgSummary org) => enterSupabaseOrg(org);
+
+  // Gene - Dec, 25, 2026: redeem an org invitation code and enter the joined workspace
+  Future<void> acceptSupabaseInvitation(String inviteCode) async {
+    if (!isSupabaseConfigured) {
+      errorMessage.value = 'Supabase is not configured.';
+      return;
+    }
+    isLoading.value = true;
+    errorMessage.value = null;
+    try {
+      final admin = SupabaseAdminService(_client);
+      final joined = await admin.acceptOrgInvitation(inviteCode: inviteCode);
+      final current = List<OrgSummary>.of(availableOrgs.value)
+        ..removeWhere((o) => o.id == joined.id)
+        ..add(joined);
+      availableOrgs.value = current;
+      await enterSupabaseOrg(joined);
+    } catch (err) {
+      errorMessage.value = err.toString();
+      rethrow;
+    } finally {
+      isLoading.value = false;
+    }
+  }
 
   Future<void> sendPasswordReset(String email) async {
     if (!isSupabaseConfigured) {
@@ -468,6 +538,7 @@ class WorkspaceSessionStore {
         remote: demo,
         connectivity: connectivity,
         demoConnectivity: connectivity,
+        realtimeListener: demo.realtimeListener,
       );
     } catch (err) {
       errorMessage.value = err.toString();
@@ -483,6 +554,7 @@ class WorkspaceSessionStore {
     required SyncRemoteService remote,
     required ConnectivityMonitor connectivity,
     DemoConnectivityMonitor? demoConnectivity,
+    SyncRealtimeListener? realtimeListener,
   }) async {
     final resolvedDeviceId =
         deviceId ?? await _db.settingsDao.getOrCreateDeviceId();
@@ -495,6 +567,7 @@ class WorkspaceSessionStore {
       orgId: org.id,
       deviceId: resolvedDeviceId,
       scopedNodeId: org.scopedNodeId,
+      realtimeListener: realtimeListener,
     );
 
     final catalogRepo = CatalogRepository(_db);
@@ -527,12 +600,14 @@ class WorkspaceSessionStore {
       orgId: org.id,
       syncEngine: engine,
     );
+    final orgSettingsStore = OrgSettingsStore(db: _db, orgId: org.id);
     final posCartStore = PosCartStore(
       db: _db,
       orgId: org.id,
       nodeTreeStore: nodeTreeStore,
       catalogStore: catalogStore,
       inventoryRepository: inventoryRepo,
+      orgSettingsStore: orgSettingsStore,
       // Gene - Dec, 23, 2026: pass member role and scope so POS dropdown respects subtree
       scopedNodeId: org.scopedNodeId,
       orgRole: org.role,
@@ -575,6 +650,7 @@ class WorkspaceSessionStore {
       catalogStore: catalogStore,
       transferStore: transferStore,
       settingsStore: settingsStore,
+      orgSettingsStore: orgSettingsStore,
       posCartStore: posCartStore,
       connectivity: connectivity,
       demoConnectivity: demoConnectivity,

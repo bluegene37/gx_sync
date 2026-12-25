@@ -1,16 +1,30 @@
 // Gene - Dec, 8, 2026: switch package imports to genexync
 // Gene - Dec, 20, 2026: import models for demo ledger history, POS sales, and team members
+// Gene - Dec, 25, 2026: import org settings and invitation models and link demo part files
 import 'package:genexync/core/models/inventory_balance.dart';
+import 'package:genexync/core/models/org_invitation.dart';
 import 'package:genexync/core/models/org_member.dart';
+import 'package:genexync/core/models/org_settings.dart';
 import 'package:genexync/core/models/pos_sale.dart';
+// Gene - Dec, 25, 2026: import PosShift models for demo shift management and split tender
+import 'package:genexync/core/models/pos_shift.dart';
 import 'package:genexync/core/models/product_catalog.dart';
 import 'package:genexync/core/models/stock_ledger_entry.dart';
 import 'package:genexync/core/models/stock_node.dart';
 import 'package:genexync/core/models/stock_transfer.dart';
 import 'package:genexync/core/models/sync_event.dart';
+// Gene - Dec, 25, 2026: import Milestone 5 warehouse operations and Milestone 6 analytics models
+import 'package:genexync/core/models/analytics_models.dart';
+import 'package:genexync/core/models/warehouse_ops.dart';
+// Gene - Dec, 25, 2026: wire LocalDemoRealtimeSyncListener so Demo mode fires sub-second Realtime wakeups
+import 'package:genexync/core/services/realtime_sync_listener.dart';
 import 'package:genexync/core/services/supabase_sync_service.dart';
 import 'package:genexync/core/services/workspace_admin_service.dart';
 import 'package:uuid/uuid.dart';
+
+part 'demo/local_demo_analytics_part.dart';
+part 'demo/local_demo_governance_part.dart';
+part 'demo/local_demo_warehouse_ops_part.dart';
 
 // import 'package:gx_sync/core/models/inventory_balance.dart';
 // import 'package:gx_sync/core/models/product_catalog.dart';
@@ -25,6 +39,9 @@ import 'package:uuid/uuid.dart';
 class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
   LocalDemoBackend({Uuid? uuid}) : _uuid = uuid ?? const Uuid() {
     _seedDefaultDemoOrg();
+    _seedMilestone2Governance();
+    _seedMilestone5WarehouseOps();
+    _seedMilestone6Analytics();
   }
 
   static const demoOrgId = '00000000-0000-4000-8000-000000000100';
@@ -54,12 +71,41 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
 
   static const sampleTransferId = '00000000-0000-4000-8000-000000000601';
   static const sampleDiscrepancyId = '00000000-0000-4000-8000-000000000701';
+  // Gene - Dec, 25, 2026: seeded product category IDs for Local Demo mode
+  static const catBeveragesId = '00000000-0000-4000-8000-000000000801';
+  static const catSnacksId = '00000000-0000-4000-8000-000000000802';
+  // Gene - Dec, 25, 2026: seeded supplier and purchase order IDs for Milestone 5 Local Demo parity
+  static const supAquaId = '00000000-0000-4000-8000-000000000901';
+  static const supRoastId = '00000000-0000-4000-8000-000000000902';
+  static const samplePoId = '00000000-0000-4000-8000-000000000911';
 
   final Uuid _uuid;
   int _seq = 0;
-  int _nextSeq() => ++_seq;
+  // Gene - Dec, 25, 2026: broadcast watermark changes for Local Demo Realtime sync parity
+  final LocalDemoRealtimeSyncListener realtimeListener =
+      LocalDemoRealtimeSyncListener();
+
+  int _nextSeq() {
+    final next = ++_seq;
+    realtimeListener.notifyRemoteChange(next);
+    return next;
+  }
 
   final List<OrgSummary> _orgs = [];
+  final Map<String, OrgSettings> _orgSettings = {};
+  final Map<String, ProductCategory> _categories = {};
+  final Map<String, OrgInvitation> _invitations = {};
+  final Map<String, PosShift> _shifts = {};
+  final Map<String, NodeReorderPolicy> _reorderPolicies = {};
+  final Map<String, StocktakeSession> _stocktakes = {};
+  final Map<String, StocktakeLine> _stocktakeLines = {};
+  final Map<String, Supplier> _suppliers = {};
+  final Map<String, PurchaseOrder> _purchaseOrders = {};
+  final Map<String, PurchaseOrderLine> _poLines = {};
+  final Map<String, InventoryLot> _lots = {};
+  final Map<String, LotBalance> _lotBalances = {};
+  final Map<String, StockValuation> _valuations = {};
+  final List<SyncTombstone> _tombstones = [];
   final Map<String, StockNode> _nodes = {};
   final Map<String, PosTerminal> _terminals = {};
   final Map<String, Product> _products = {};
@@ -73,6 +119,8 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
   // Gene - Dec, 20, 2026: track demo ledger entries, POS sales, and org members in memory
   final List<StockLedgerEntry> _ledger = [];
   final Map<String, PosSale> _sales = {};
+  // Gene - Dec, 25, 2026: keep seeded historical analytics sales separate so live POS Receipts starts clean
+  final List<PosSale> _seededAnalyticsSales = [];
   final Map<String, OrgMember> _members = {};
 
   String _balKey(String orgId, String nodeId, String productId) =>
@@ -807,6 +855,12 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     required int costMinor,
     required int priceMinor,
     String? barcode,
+    String? categoryId,
+    int? taxRateBps,
+    bool trackLots = false,
+    int reorderPointBase = 0,
+    int reorderQtyBase = 0,
+    String description = '',
   }) async {
     final cleanSku = sku.trim().toUpperCase();
     final cleanBase = baseUom.trim().isEmpty ? 'pcs' : baseUom.trim();
@@ -820,6 +874,12 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
       priceMinor: priceMinor,
       isActive: true,
       syncSeq: _nextSeq(),
+      categoryId: categoryId,
+      taxRateBps: taxRateBps,
+      trackLots: trackLots,
+      reorderPointBase: reorderPointBase,
+      reorderQtyBase: reorderQtyBase,
+      description: description.trim(),
     );
     _products[product.id] = product;
 
@@ -852,6 +912,14 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     required int costMinor,
     required int priceMinor,
     required bool isActive,
+    String? categoryId,
+    bool clearCategory = false,
+    int? taxRateBps,
+    bool clearTaxRate = false,
+    bool? trackLots,
+    int? reorderPointBase,
+    int? reorderQtyBase,
+    String? description,
   }) async {
     final existing = _products[productId];
     if (existing == null || existing.orgId != orgId) {
@@ -870,9 +938,454 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
       priceMinor: priceMinor,
       isActive: isActive,
       syncSeq: _nextSeq(),
+      categoryId: clearCategory ? null : (categoryId ?? existing.categoryId),
+      taxRateBps: clearTaxRate ? null : (taxRateBps ?? existing.taxRateBps),
+      trackLots: trackLots ?? existing.trackLots,
+      reorderPointBase: reorderPointBase ?? existing.reorderPointBase,
+      reorderQtyBase: reorderQtyBase ?? existing.reorderQtyBase,
+      description: description?.trim() ?? existing.description,
     );
     _products[productId] = updated;
     return updated;
+  }
+
+  // Gene - Dec, 25, 2026: Milestone 2 demo handlers for categories, UOM/barcode edit-delete, org settings, and invites
+  @override
+  Future<ProductCategory> createProductCategory({
+    required String orgId,
+    required String code,
+    required String name,
+    String colorHex = '#1D4ED8',
+  }) async {
+    final cleanCode = code.trim().toUpperCase();
+    if (_categories.values.any(
+      (c) => c.orgId == orgId && c.code == cleanCode,
+    )) {
+      throw StateError('Category code $cleanCode already exists.');
+    }
+    final cat = ProductCategory(
+      id: _uuid.v7(),
+      orgId: orgId,
+      code: cleanCode,
+      name: name.trim(),
+      colorHex: colorHex.trim(),
+      isActive: true,
+      syncSeq: _nextSeq(),
+    );
+    _categories[cat.id] = cat;
+    return cat;
+  }
+
+  @override
+  Future<ProductCategory> updateProductCategory({
+    required String orgId,
+    required String categoryId,
+    required String name,
+    required String colorHex,
+    required bool isActive,
+  }) async {
+    final existing = _categories[categoryId];
+    if (existing == null || existing.orgId != orgId) {
+      throw StateError('Category not found.');
+    }
+    final updated = ProductCategory(
+      id: existing.id,
+      orgId: existing.orgId,
+      code: existing.code,
+      name: name.trim(),
+      colorHex: colorHex.trim(),
+      isActive: isActive,
+      syncSeq: _nextSeq(),
+    );
+    _categories[categoryId] = updated;
+    return updated;
+  }
+
+  @override
+  Future<void> deleteProductCategory({
+    required String orgId,
+    required String categoryId,
+  }) async {
+    final existing = _categories.remove(categoryId);
+    if (existing == null || existing.orgId != orgId) return;
+    _tombstones.add(
+      SyncTombstone(
+        tableName: 'product_categories',
+        recordId: categoryId,
+        syncSeq: _nextSeq(),
+      ),
+    );
+    for (final p
+        in _products.values.where((p) => p.categoryId == categoryId).toList()) {
+      _products[p.id] = Product(
+        id: p.id,
+        orgId: p.orgId,
+        sku: p.sku,
+        name: p.name,
+        baseUom: p.baseUom,
+        costMinor: p.costMinor,
+        priceMinor: p.priceMinor,
+        isActive: p.isActive,
+        syncSeq: _nextSeq(),
+        categoryId: null,
+        taxRateBps: p.taxRateBps,
+        trackLots: p.trackLots,
+        reorderPointBase: p.reorderPointBase,
+        reorderQtyBase: p.reorderQtyBase,
+        description: p.description,
+      );
+    }
+  }
+
+  @override
+  Future<ProductUom> updateProductUom({
+    required String orgId,
+    required String uomId,
+    required String name,
+    int? sellPriceMinor,
+    bool isDefaultReceive = false,
+    bool isDefaultSell = false,
+  }) async {
+    final existing = _uoms[uomId];
+    if (existing == null || existing.orgId != orgId) {
+      throw StateError('UOM not found.');
+    }
+    if (sellPriceMinor != null && sellPriceMinor < 0) {
+      throw StateError('Sell price must be >= 0.');
+    }
+    final updated = ProductUom(
+      id: existing.id,
+      orgId: existing.orgId,
+      productId: existing.productId,
+      uomCode: existing.uomCode,
+      name: name.trim().isEmpty ? existing.name : name.trim(),
+      multiplierToBase: existing.multiplierToBase,
+      sellPriceMinor: sellPriceMinor,
+      isDefaultReceive: isDefaultReceive,
+      isDefaultSell: isDefaultSell,
+      syncSeq: _nextSeq(),
+    );
+    _uoms[uomId] = updated;
+    return updated;
+  }
+
+  @override
+  Future<void> deleteProductUom({
+    required String orgId,
+    required String uomId,
+  }) async {
+    final existing = _uoms[uomId];
+    if (existing == null || existing.orgId != orgId) {
+      throw StateError('UOM not found.');
+    }
+    if (existing.multiplierToBase == 1) {
+      throw StateError('INVALID_OPERATION: base UOM (x1) cannot be deleted.');
+    }
+    final inUse =
+        _sales.values.any((s) => s.lines.any((l) => l.productUomId == uomId)) ||
+        _transferLines.values.any((l) => l.inputUomId == uomId);
+    if (inUse) {
+      throw StateError(
+        'UOM_IN_USE: cannot delete UOM referenced by existing sales or transfers.',
+      );
+    }
+    _uoms.remove(uomId);
+    _tombstones.add(
+      SyncTombstone(
+        tableName: 'product_uoms',
+        recordId: uomId,
+        syncSeq: _nextSeq(),
+      ),
+    );
+  }
+
+  @override
+  Future<void> deleteProductBarcode({
+    required String orgId,
+    required String barcodeId,
+  }) async {
+    final existing = _barcodes.remove(barcodeId);
+    if (existing == null || existing.orgId != orgId) return;
+    _tombstones.add(
+      SyncTombstone(
+        tableName: 'product_barcodes',
+        recordId: barcodeId,
+        syncSeq: _nextSeq(),
+      ),
+    );
+  }
+
+  @override
+  Future<OrgSettings> upsertOrgSettings(OrgSettings settings) async {
+    if (settings.defaultTaxRateBps < 0 || settings.defaultTaxRateBps > 10000) {
+      throw StateError('Tax rate must be between 0% and 100%.');
+    }
+    final saved = settings.copyWith(
+      updatedAt: DateTime.now().toUtc(),
+      syncSeq: _nextSeq(),
+    );
+    _orgSettings[settings.orgId] = saved;
+    return saved;
+  }
+
+  @override
+  Future<List<OrgInvitation>> listOrgInvitations({
+    required String orgId,
+  }) async {
+    final list = _invitations.values.where((i) => i.orgId == orgId).toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return list;
+  }
+
+  @override
+  Future<OrgInvitation> createOrgInvitation({
+    required String orgId,
+    required String email,
+    required String role,
+    String? scopedNodeId,
+  }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail.contains('@')) {
+      throw StateError('Enter a valid email address.');
+    }
+    if ((role == 'location_manager' || role == 'cashier') &&
+        scopedNodeId == null) {
+      throw StateError('Branch/node scope is required for $role invitations.');
+    }
+    final rawHex = _uuid.v4().replaceAll('-', '').toUpperCase();
+    final code = 'GX-${rawHex.substring(0, 4)}-${rawHex.substring(4, 8)}';
+    final inv = OrgInvitation(
+      id: _uuid.v7(),
+      orgId: orgId,
+      email: cleanEmail,
+      role: role,
+      scopedNodeId: (role == 'location_manager' || role == 'cashier')
+          ? scopedNodeId
+          : null,
+      inviteCode: code,
+      status: OrgInvitationStatus.pending,
+      createdAt: DateTime.now().toUtc(),
+      expiresAt: DateTime.now().toUtc().add(const Duration(days: 7)),
+    );
+    _invitations[inv.id] = inv;
+    return inv;
+  }
+
+  @override
+  Future<OrgInvitation> revokeOrgInvitation({
+    required String orgId,
+    required String invitationId,
+  }) async {
+    final existing = _invitations[invitationId];
+    if (existing == null ||
+        existing.orgId != orgId ||
+        existing.status != OrgInvitationStatus.pending) {
+      throw StateError('Pending invitation not found.');
+    }
+    final revoked = OrgInvitation(
+      id: existing.id,
+      orgId: existing.orgId,
+      email: existing.email,
+      role: existing.role,
+      scopedNodeId: existing.scopedNodeId,
+      inviteCode: existing.inviteCode,
+      status: OrgInvitationStatus.revoked,
+      invitedBy: existing.invitedBy,
+      createdAt: existing.createdAt,
+      expiresAt: existing.expiresAt,
+    );
+    _invitations[invitationId] = revoked;
+    return revoked;
+  }
+
+  @override
+  Future<OrgSummary> acceptOrgInvitation({required String inviteCode}) async {
+    final clean = inviteCode.trim().toUpperCase();
+    final match = _invitations.values
+        .where((i) => i.inviteCode.toUpperCase() == clean)
+        .firstOrNull;
+    if (match == null) {
+      throw StateError('Invitation code not found.');
+    }
+    if (!match.isPending) {
+      throw StateError('Invitation is already ${match.status.wire}.');
+    }
+    final accepted = OrgInvitation(
+      id: match.id,
+      orgId: match.orgId,
+      email: match.email,
+      role: match.role,
+      scopedNodeId: match.scopedNodeId,
+      inviteCode: match.inviteCode,
+      status: OrgInvitationStatus.accepted,
+      invitedBy: match.invitedBy,
+      createdAt: match.createdAt,
+      expiresAt: match.expiresAt,
+      acceptedAt: DateTime.now().toUtc(),
+    );
+    _invitations[match.id] = accepted;
+    final newUserId = _uuid.v7();
+    _members[newUserId] = OrgMember(
+      orgId: match.orgId,
+      userId: newUserId,
+      role: match.role,
+      scopedNodeId: match.scopedNodeId,
+      email: match.email,
+      displayLabel: match.email,
+    );
+    final org = _orgs.firstWhere((o) => o.id == match.orgId);
+    return OrgSummary(
+      id: org.id,
+      name: org.name,
+      slug: org.slug,
+      role: match.role,
+      scopedNodeId: match.scopedNodeId,
+    );
+  }
+
+  // Gene - Dec, 25, 2026: Milestone 4 demo POS shift management handlers
+  @override
+  Future<List<PosShift>> listPosShifts({
+    required String orgId,
+    String? terminalId,
+    int limit = 30,
+  }) async {
+    final list =
+        _shifts.values
+            .where(
+              (s) =>
+                  s.orgId == orgId &&
+                  (terminalId == null || s.posTerminalId == terminalId),
+            )
+            .toList()
+          ..sort((a, b) => b.openedAt.compareTo(a.openedAt));
+    return list.take(limit).toList();
+  }
+
+  @override
+  Future<PosShift> openPosShift({
+    required String orgId,
+    required String terminalId,
+    required int openingFloatMinor,
+    String notes = '',
+  }) async {
+    if (openingFloatMinor < 0) {
+      throw StateError('Opening float must be >= 0.');
+    }
+    final alreadyOpen = _shifts.values.any(
+      (s) => s.orgId == orgId && s.posTerminalId == terminalId && s.isOpen,
+    );
+    if (alreadyOpen) {
+      throw StateError('A shift is already open on this terminal.');
+    }
+    final shift = PosShift(
+      id: _uuid.v7(),
+      orgId: orgId,
+      posTerminalId: terminalId,
+      status: PosShiftStatus.open,
+      openingFloatMinor: openingFloatMinor,
+      expectedCashMinor: openingFloatMinor,
+      openedAt: DateTime.now().toUtc(),
+      notes: notes.trim(),
+      syncSeq: _nextSeq(),
+    );
+    _shifts[shift.id] = shift;
+    return shift;
+  }
+
+  @override
+  Future<PosShiftCashMovement> recordPosCashMovement({
+    required String orgId,
+    required String shiftId,
+    required CashMovementType movementType,
+    required int amountMinor,
+    required String reason,
+  }) async {
+    final existing = _shifts[shiftId];
+    if (existing == null || existing.orgId != orgId || !existing.isOpen) {
+      throw StateError('Open shift not found.');
+    }
+    if (amountMinor <= 0) {
+      throw StateError('Cash movement amount must be > 0.');
+    }
+    final move = PosShiftCashMovement(
+      id: _uuid.v7(),
+      orgId: orgId,
+      shiftId: shiftId,
+      movementType: movementType,
+      amountMinor: amountMinor,
+      reason: reason.trim(),
+      occurredAt: DateTime.now().toUtc(),
+      syncSeq: _nextSeq(),
+    );
+    _shifts[shiftId] = PosShift(
+      id: existing.id,
+      orgId: existing.orgId,
+      posTerminalId: existing.posTerminalId,
+      cashierUserId: existing.cashierUserId,
+      status: existing.status,
+      openingFloatMinor: existing.openingFloatMinor,
+      expectedCashMinor: existing.expectedCashMinor + move.signedCashDeltaMinor,
+      openedAt: existing.openedAt,
+      notes: existing.notes,
+      syncSeq: _nextSeq(),
+      cashMovements: [...existing.cashMovements, move],
+    );
+    return move;
+  }
+
+  @override
+  Future<PosShift> closePosShift({
+    required String orgId,
+    required String shiftId,
+    required int countedCashMinor,
+    String notes = '',
+  }) async {
+    final existing = _shifts[shiftId];
+    if (existing == null || existing.orgId != orgId || !existing.isOpen) {
+      throw StateError('Open shift not found.');
+    }
+    if (countedCashMinor < 0) {
+      throw StateError('Counted cash must be >= 0.');
+    }
+    var cashSalesNet = 0;
+    for (final s in _sales.values) {
+      if (s.orgId == orgId &&
+          s.shiftId == shiftId &&
+          s.status == PosSaleStatus.completed) {
+        if (s.payments.isNotEmpty) {
+          final cashPaid = s.payments
+              .where((p) => p.method == PosPaymentMethod.cash)
+              .fold<int>(0, (sum, p) => sum + p.amountMinor);
+          cashSalesNet += (cashPaid - s.changeMinor);
+        } else {
+          cashSalesNet += s.totalMinor;
+        }
+      }
+    }
+    final cashMovesNet = existing.cashMovements.fold<int>(
+      0,
+      (sum, m) => sum + m.signedCashDeltaMinor,
+    );
+    final expected = existing.openingFloatMinor + cashSalesNet + cashMovesNet;
+    final closed = PosShift(
+      id: existing.id,
+      orgId: existing.orgId,
+      posTerminalId: existing.posTerminalId,
+      cashierUserId: existing.cashierUserId,
+      status: PosShiftStatus.closed,
+      openingFloatMinor: existing.openingFloatMinor,
+      expectedCashMinor: expected,
+      countedCashMinor: countedCashMinor,
+      cashVarianceMinor: countedCashMinor - expected,
+      openedAt: existing.openedAt,
+      closedAt: DateTime.now().toUtc(),
+      notes: notes.trim().isNotEmpty ? notes.trim() : existing.notes,
+      syncSeq: _nextSeq(),
+      cashMovements: existing.cashMovements,
+    );
+    _shifts[shiftId] = closed;
+    return closed;
   }
 
   @override
@@ -1579,9 +2092,15 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
           computedTotalMinor += lineTotal;
         }
         final declaredTotal = (payload['total_minor'] as num?)?.toInt();
-        if (declaredTotal != null && declaredTotal != computedTotalMinor) {
+        final discountMinor = (payload['discount_minor'] as num?)?.toInt() ?? 0;
+        final taxMinor = (payload['tax_minor'] as num?)?.toInt() ?? 0;
+        final taxInclusive = payload['tax_inclusive'] as bool? ?? false;
+        final expectedTotal = taxInclusive
+            ? (computedTotalMinor - discountMinor)
+            : (computedTotalMinor - discountMinor + taxMinor);
+        if (declaredTotal != null && declaredTotal != expectedTotal) {
           throw StateError(
-            'TOTAL_MISMATCH: total_minor $declaredTotal does not match lines sum $computedTotalMinor',
+            'TOTAL_MISMATCH: total_minor $declaredTotal does not match expected total $expectedTotal',
           );
         }
         for (final m in lines) {
@@ -1609,6 +2128,11 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
               qtyBase: qty,
               unitPriceMinor: (m['unit_price_minor'] as num?)?.toInt() ?? 0,
               lineTotalMinor: (m['line_total_minor'] as num?)?.toInt() ?? 0,
+              discountMinor: (m['discount_minor'] as num?)?.toInt() ?? 0,
+              taxMinor: (m['tax_minor'] as num?)?.toInt() ?? 0,
+              unitCostMinor:
+                  (m['unit_cost_minor'] as num?)?.toInt() ??
+                  (_products[prodId]?.costMinor ?? 0),
             ),
           );
           final nextBal = _getBalance(orgId, terminal.stockNodeId, prodId);
@@ -1632,6 +2156,16 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
             );
           }
         }
+        final rawPayments = payload['payments'] as List<dynamic>? ?? const [];
+        final parsedPayments = [
+          for (final p in rawPayments)
+            if (p is Map) PosSalePayment.fromJson(Map<String, dynamic>.from(p)),
+        ];
+        final shiftId = payload['shift_id'] as String?;
+        final saleTotal = declaredTotal ?? expectedTotal;
+        final tenderedMinor =
+            (payload['tendered_minor'] as num?)?.toInt() ?? saleTotal;
+        final changeMinor = (payload['change_minor'] as num?)?.toInt() ?? 0;
         _sales[saleId] = PosSale(
           id: saleId,
           orgId: orgId,
@@ -1639,12 +2173,46 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
           locationNodeId: terminal.locationNodeId,
           stockNodeId: terminal.stockNodeId,
           receiptNo: payload['receipt_no'] as String? ?? 'RCP-DEMO',
-          totalMinor: (payload['total_minor'] as num?)?.toInt() ?? 0,
+          totalMinor: saleTotal,
           status: PosSaleStatus.completed,
           idempotencyKey: idempotencyKey,
           soldAt: DateTime.now().toUtc(),
           lines: saleLines,
+          shiftId: shiftId,
+          subtotalMinor:
+              (payload['subtotal_minor'] as num?)?.toInt() ??
+              computedTotalMinor,
+          discountMinor: discountMinor,
+          taxMinor: taxMinor,
+          taxInclusive: taxInclusive,
+          tenderedMinor: tenderedMinor,
+          changeMinor: changeMinor,
+          customerName: payload['customer_name'] as String?,
+          notes: payload['notes'] as String?,
+          payments: parsedPayments,
         );
+        if (shiftId != null && _shifts[shiftId]?.isOpen == true) {
+          final sh = _shifts[shiftId]!;
+          final cashDelta = parsedPayments.isNotEmpty
+              ? parsedPayments
+                        .where((p) => p.method == PosPaymentMethod.cash)
+                        .fold<int>(0, (s, p) => s + p.amountMinor) -
+                    changeMinor
+              : saleTotal;
+          _shifts[shiftId] = PosShift(
+            id: sh.id,
+            orgId: sh.orgId,
+            posTerminalId: sh.posTerminalId,
+            cashierUserId: sh.cashierUserId,
+            status: sh.status,
+            openingFloatMinor: sh.openingFloatMinor,
+            expectedCashMinor: sh.expectedCashMinor + cashDelta,
+            openedAt: sh.openedAt,
+            notes: sh.notes,
+            syncSeq: _nextSeq(),
+            cashMovements: sh.cashMovements,
+          );
+        }
 
       case 'pos_return':
         final termId = payload['pos_terminal_id'] as String;
@@ -1828,10 +2396,256 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
           note: payload['note'] as String?,
         );
 
+      case 'stocktake_commit':
+        _applyStocktakeCommitEvent(
+          orgId: orgId,
+          deviceId: deviceId,
+          payload: payload,
+        );
+
+      case 'po_receive':
+        _applyPoReceiveEvent(
+          orgId: orgId,
+          deviceId: deviceId,
+          payload: payload,
+        );
+
+      case 'lot_quarantine':
+        _applyLotQuarantineEvent(
+          orgId: orgId,
+          deviceId: deviceId,
+          payload: payload,
+        );
+
       default:
         throw StateError('UNSUPPORTED_EVENT: $eventType');
     }
   }
+
+  // Gene - Dec, 25, 2026: Milestone 5 Local Demo admin RPCs (reorder policies, suppliers, POs)
+  @override
+  Future<NodeReorderPolicy> upsertReorderPolicy({
+    required String orgId,
+    required String nodeId,
+    required String productId,
+    required int minStockBase,
+    required int reorderQtyBase,
+  }) async {
+    if (minStockBase < 0 || reorderQtyBase < 0) {
+      throw StateError('Thresholds must be >= 0.');
+    }
+    final policy = NodeReorderPolicy(
+      orgId: orgId,
+      nodeId: nodeId,
+      productId: productId,
+      minStockBase: minStockBase,
+      reorderQtyBase: reorderQtyBase,
+      updatedAt: DateTime.now().toUtc(),
+      syncSeq: _nextSeq(),
+    );
+    _reorderPolicies['$orgId|$nodeId|$productId'] = policy;
+    return policy;
+  }
+
+  @override
+  Future<Supplier> createSupplier({
+    required String orgId,
+    required String code,
+    required String name,
+    String contactName = '',
+    String email = '',
+    String phone = '',
+    String address = '',
+    int leadTimeDays = 3,
+  }) async {
+    final cleanCode = code.trim().toUpperCase();
+    final cleanName = name.trim();
+    if (cleanCode.isEmpty || cleanName.isEmpty) {
+      throw StateError('Supplier code and name are required.');
+    }
+    final dup = _suppliers.values.any(
+      (s) => s.orgId == orgId && s.code.toUpperCase() == cleanCode,
+    );
+    if (dup) throw StateError('Supplier code $cleanCode already exists.');
+    final sup = Supplier(
+      id: _uuid.v7(),
+      orgId: orgId,
+      code: cleanCode,
+      name: cleanName,
+      contactName: contactName.trim(),
+      email: email.trim(),
+      phone: phone.trim(),
+      address: address.trim(),
+      leadTimeDays: leadTimeDays < 0 ? 0 : leadTimeDays,
+      isActive: true,
+      syncSeq: _nextSeq(),
+    );
+    _suppliers[sup.id] = sup;
+    return sup;
+  }
+
+  @override
+  Future<Supplier> updateSupplier({
+    required String orgId,
+    required String supplierId,
+    required String name,
+    String contactName = '',
+    String email = '',
+    String phone = '',
+    String address = '',
+    int leadTimeDays = 3,
+    bool isActive = true,
+  }) async {
+    final existing = _suppliers[supplierId];
+    if (existing == null || existing.orgId != orgId) {
+      throw StateError('Supplier not found.');
+    }
+    final updated = Supplier(
+      id: existing.id,
+      orgId: existing.orgId,
+      code: existing.code,
+      name: name.trim().isEmpty ? existing.name : name.trim(),
+      contactName: contactName.trim(),
+      email: email.trim(),
+      phone: phone.trim(),
+      address: address.trim(),
+      leadTimeDays: leadTimeDays < 0 ? 0 : leadTimeDays,
+      isActive: isActive,
+      syncSeq: _nextSeq(),
+    );
+    _suppliers[supplierId] = updated;
+    return updated;
+  }
+
+  @override
+  Future<PurchaseOrder> createPurchaseOrder({
+    required String orgId,
+    required String supplierId,
+    required String targetNodeId,
+    required List<PurchaseOrderLineInput> lines,
+    DateTime? expectedAt,
+    int shippingCostMinor = 0,
+    int otherCostMinor = 0,
+    String notes = '',
+    PurchaseOrderStatus initialStatus = PurchaseOrderStatus.ordered,
+  }) async {
+    if (!_suppliers.containsKey(supplierId)) {
+      throw StateError('Supplier not found.');
+    }
+    if (lines.isEmpty) {
+      throw StateError('Add at least one line item to the purchase order.');
+    }
+    final poId = _uuid.v7();
+    final now = DateTime.now().toUtc();
+    final status = initialStatus == PurchaseOrderStatus.draft
+        ? PurchaseOrderStatus.draft
+        : PurchaseOrderStatus.ordered;
+    final poNo =
+        'PO-${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}-${poId.replaceAll('-', '').substring(0, 6).toUpperCase()}';
+    final po = PurchaseOrder(
+      id: poId,
+      orgId: orgId,
+      supplierId: supplierId,
+      targetNodeId: targetNodeId,
+      poNo: poNo,
+      status: status,
+      expectedAt: expectedAt,
+      shippingCostMinor: shippingCostMinor < 0 ? 0 : shippingCostMinor,
+      otherCostMinor: otherCostMinor < 0 ? 0 : otherCostMinor,
+      notes: notes.trim(),
+      createdAt: now,
+      orderedAt: status == PurchaseOrderStatus.ordered ? now : null,
+      syncSeq: _nextSeq(),
+    );
+    _purchaseOrders[poId] = po;
+    for (final line in lines) {
+      if (line.orderedBase <= 0) {
+        throw StateError('Ordered quantity must be > 0.');
+      }
+      final lineId = _uuid.v7();
+      _poLines[lineId] = PurchaseOrderLine(
+        id: lineId,
+        orgId: orgId,
+        poId: poId,
+        productId: line.productId,
+        inputUomId: line.inputUomId,
+        orderedBase: line.orderedBase,
+        receivedBase: 0,
+        unitCostMinor: line.unitCostMinor < 0 ? 0 : line.unitCostMinor,
+        syncSeq: _nextSeq(),
+      );
+    }
+    return po;
+  }
+
+  @override
+  Future<PurchaseOrder> updatePurchaseOrderStatus({
+    required String orgId,
+    required String poId,
+    required PurchaseOrderStatus status,
+  }) async {
+    final existing = _purchaseOrders[poId];
+    if (existing == null || existing.orgId != orgId) {
+      throw StateError('Purchase order not found.');
+    }
+    if (status == PurchaseOrderStatus.ordered &&
+        existing.status != PurchaseOrderStatus.draft) {
+      throw StateError('Only draft POs can be marked ordered.');
+    }
+    if (status == PurchaseOrderStatus.cancelled &&
+        existing.status != PurchaseOrderStatus.draft &&
+        existing.status != PurchaseOrderStatus.ordered) {
+      throw StateError('Cannot cancel a PO after receiving has started.');
+    }
+    final updated = PurchaseOrder(
+      id: existing.id,
+      orgId: existing.orgId,
+      supplierId: existing.supplierId,
+      targetNodeId: existing.targetNodeId,
+      poNo: existing.poNo,
+      status: status,
+      expectedAt: existing.expectedAt,
+      shippingCostMinor: existing.shippingCostMinor,
+      otherCostMinor: existing.otherCostMinor,
+      notes: existing.notes,
+      createdAt: existing.createdAt,
+      orderedAt: status == PurchaseOrderStatus.ordered
+          ? (existing.orderedAt ?? DateTime.now().toUtc())
+          : existing.orderedAt,
+      receivedAt: existing.receivedAt,
+      syncSeq: _nextSeq(),
+    );
+    _purchaseOrders[poId] = updated;
+    return updated;
+  }
+
+  // Gene - Dec, 25, 2026: Milestone 6 Local Demo analytics RPCs
+  @override
+  Future<InventoryValuationSummary> getInventoryValuationSummary({
+    required String orgId,
+    String? nodeId,
+  }) async => _computeDemoValuationSummary(orgId: orgId, nodeId: nodeId);
+
+  @override
+  Future<SalesAnalyticsReport> getSalesAnalytics({
+    required String orgId,
+    int days = 30,
+    String? nodeId,
+  }) async =>
+      _computeDemoSalesAnalytics(orgId: orgId, days: days, nodeId: nodeId);
+
+  @override
+  Future<List<TopProductMetric>> getTopProductsAnalytics({
+    required String orgId,
+    int days = 30,
+    int limit = 10,
+  }) async => _computeDemoTopProducts(orgId: orgId, days: days, limit: limit);
+
+  @override
+  Future<ShrinkageSummary> getShrinkageSummary({
+    required String orgId,
+    int days = 30,
+  }) async => _computeDemoShrinkage(orgId: orgId, days: days);
 
   @override
   Future<SyncPullResponse> pullChanges({
@@ -1899,9 +2713,77 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
         )
         .toList();
 
+    final settingsList = _orgSettings.values
+        .where((e) => e.orgId == orgId && e.syncSeq > cursor)
+        .toList();
+    final categories = _categories.values
+        .where((e) => e.orgId == orgId && e.syncSeq > cursor)
+        .toList();
+    final reorderPolicies = _reorderPolicies.values
+        .where(
+          (e) =>
+              e.orgId == orgId &&
+              e.syncSeq > cursor &&
+              (allowedIds == null || allowedIds.contains(e.nodeId)),
+        )
+        .toList();
+    final suppliers = _suppliers.values
+        .where((e) => e.orgId == orgId && e.syncSeq > cursor)
+        .toList();
+    final purchaseOrders = _purchaseOrders.values
+        .where(
+          (e) =>
+              e.orgId == orgId &&
+              e.syncSeq > cursor &&
+              (allowedIds == null || allowedIds.contains(e.targetNodeId)),
+        )
+        .toList();
+    final poLines = _poLines.values.where((e) {
+      if (e.orgId != orgId || e.syncSeq <= cursor) return false;
+      if (allowedIds == null) return true;
+      final po = _purchaseOrders[e.poId];
+      return po != null && allowedIds.contains(po.targetNodeId);
+    }).toList();
+    final lots = _lots.values
+        .where((e) => e.orgId == orgId && e.syncSeq > cursor)
+        .toList();
+    final lotBalances = _lotBalances.values
+        .where(
+          (e) =>
+              e.orgId == orgId &&
+              e.syncSeq > cursor &&
+              (allowedIds == null || allowedIds.contains(e.nodeId)),
+        )
+        .toList();
+    final stocktakes = _stocktakes.values
+        .where(
+          (e) =>
+              e.orgId == orgId &&
+              e.syncSeq > cursor &&
+              (allowedIds == null || allowedIds.contains(e.nodeId)),
+        )
+        .toList();
+    final stocktakeLines = _stocktakeLines.values.where((e) {
+      if (e.orgId != orgId || e.syncSeq <= cursor) return false;
+      if (allowedIds == null) return true;
+      final st = _stocktakes[e.sessionId];
+      return st != null && allowedIds.contains(st.nodeId);
+    }).toList();
+    final valuations = _valuations.values
+        .where(
+          (e) =>
+              e.orgId == orgId &&
+              e.syncSeq > cursor &&
+              (allowedIds == null || allowedIds.contains(e.nodeId)),
+        )
+        .toList();
+    final tombstones = _tombstones.where((e) => e.syncSeq > cursor).toList();
+
     return SyncPullResponse(
       nextCursor: _seq > cursor ? _seq : cursor,
       hasMore: false,
+      orgSettings: settingsList,
+      productCategories: categories,
       stockNodes: nodes,
       posTerminals: terminals,
       products: products,
@@ -1911,6 +2793,16 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
       stockTransfers: transfers,
       stockTransferLines: transferLines,
       stockDiscrepancies: discrepancies,
+      nodeReorderPolicies: reorderPolicies,
+      suppliers: suppliers,
+      purchaseOrders: purchaseOrders,
+      purchaseOrderLines: poLines,
+      inventoryLots: lots,
+      lotBalances: lotBalances,
+      stocktakeSessions: stocktakes,
+      stocktakeLines: stocktakeLines,
+      stockValuations: valuations,
+      tombstones: tombstones,
     );
   }
 }

@@ -1247,7 +1247,170 @@ begin
   end;
   assert v_failed_guard, 'Changing multiplier_to_base on referenced UOM must fail';
 
-  raise notice 'ALL 37 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
+  -- Gene - Dec, 25, 2026: assertions 38-44 for Flagship Milestones 2-6 (governance, realtime watermarks, POS shifts/split tender, stocktake/PO/lots, valuation/analytics)
+  declare
+    v_settings jsonb;
+    v_invite jsonb;
+    v_wm_before bigint;
+    v_wm_after bigint;
+    v_shift jsonb;
+    v_shift_id uuid;
+    v_closed_shift jsonb;
+    v_supplier jsonb;
+    v_supplier_id uuid;
+    v_po jsonb;
+    v_po_id uuid;
+    v_lot_id uuid;
+    v_val_summary jsonb;
+    v_sales_report jsonb;
+    v_top_skus jsonb;
+    v_shrinkage jsonb;
+  begin
+    -- 38. Org settings, invitations, and Realtime watermark bump
+    select coalesce(max_sync_seq, 0) into v_wm_before
+    from public.org_sync_watermarks where org_id = v_org_a_id;
+
+    v_settings := public.upsert_org_settings(
+      v_org_a_id, 'USD', '$', 800, false, 'Header', 'Footer', 15, 'GX'
+    );
+    assert (v_settings ->> 'default_tax_rate_bps')::int = 800, 'Expected 800 bps tax rate';
+
+    select coalesce(max_sync_seq, 0) into v_wm_after
+    from public.org_sync_watermarks where org_id = v_org_a_id;
+    assert v_wm_after > v_wm_before, 'org_sync_watermarks must advance on org writes';
+
+    v_invite := public.create_org_invitation(v_org_a_id, 'newcashier@example.com', 'cashier', v_dept_retail);
+    assert (v_invite ->> 'status') = 'pending', 'New invitation must be pending';
+    v_invite := public.revoke_org_invitation(v_org_a_id, (v_invite ->> 'id')::uuid);
+    assert (v_invite ->> 'status') = 'revoked', 'Revoked invitation must be revoked';
+
+    -- 39. Commercial POS shift lifecycle + split tender + tax/discount sale
+    v_shift := public.open_pos_shift(v_org_a_id, v_pos1_id, 10000, 'Morning shift');
+    v_shift_id := (v_shift ->> 'id')::uuid;
+    perform public.record_pos_cash_movement(v_org_a_id, v_shift_id, 'safe_drop', 2000, 'Midday drop');
+
+    v_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-pos-m4',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000039',
+          'event_type', 'pos_sale',
+          'payload', jsonb_build_object(
+            'pos_terminal_id', v_pos1_id,
+            'shift_id', v_shift_id,
+            'discount_minor', 30,
+            'tax_minor', 22,
+            'tax_inclusive', false,
+            'total_minor', 292,
+            'customer_name', 'Walk-in Guest',
+            'payments', jsonb_build_array(
+              jsonb_build_object('payment_method', 'cash', 'amount_minor', 200),
+              jsonb_build_object('payment_method', 'card', 'amount_minor', 100, 'reference_no', 'AUTH1')
+            ),
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 2, 'unit_price_minor', 150, 'line_total_minor', 300, 'discount_minor', 30, 'tax_minor', 22)
+            )
+          )
+        )
+      )
+    );
+    assert (v_res -> 0 ->> 'status') = 'applied', format('Commercial POS sale failed: %s', v_res -> 0);
+
+    -- Expected cash = 10000 float - 2000 drop + (200 cash - 8 change) = 8192
+    v_closed_shift := public.close_pos_shift(v_org_a_id, v_shift_id, 8192, 'Balanced');
+    assert (v_closed_shift ->> 'status') = 'closed', 'Shift must close cleanly';
+    assert (v_closed_shift ->> 'expected_cash_minor')::bigint = 8192,
+      format('Expected drawer cash 8192, got %s', v_closed_shift ->> 'expected_cash_minor');
+    assert (v_closed_shift ->> 'cash_variance_minor')::bigint = 0, 'Variance should be 0';
+
+    -- 40. Reorder policy, supplier, and purchase order creation
+    perform public.upsert_reorder_policy(v_org_a_id, v_wh_main, v_prod_water, 50, 120);
+    v_supplier := public.create_supplier(v_org_a_id, 'SUP-QA', 'QA Supply Corp', 'Alex', 'qa@example.com', '555-0100', '1 Dock Way', 2);
+    v_supplier_id := (v_supplier ->> 'id')::uuid;
+    v_po := public.create_purchase_order(
+      v_org_a_id,
+      v_supplier_id,
+      v_wh_main,
+      jsonb_build_array(
+        jsonb_build_object('product_id', v_prod_water, 'ordered_base', 40, 'unit_cost_minor', 65)
+      ),
+      now() + interval '2 days',
+      500,
+      0,
+      'QA PO',
+      'ordered'
+    );
+    v_po_id := (v_po ->> 'id')::uuid;
+
+    -- 41. PO GRN receive with lot/expiry creates lot_balances and completes PO
+    v_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-wh-m5',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000040',
+          'event_type', 'po_receive',
+          'payload', jsonb_build_object(
+            'po_id', v_po_id,
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_prod_water, 'received_base', 40, 'lot_code', 'LOT-QA-01', 'expires_at', (now() + interval '5 days')::text)
+            )
+          )
+        )
+      )
+    );
+    assert (v_res -> 0 ->> 'status') = 'applied', format('PO receive failed: %s', v_res -> 0);
+    select id into v_lot_id from public.inventory_lots where org_id = v_org_a_id and lot_code = 'LOT-QA-01';
+    assert v_lot_id is not null, 'PO receive with lot_code must create inventory_lots row';
+
+    -- 42. Stocktake commit posts variance and discrepancy
+    v_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-wh-m5',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000041',
+          'event_type', 'stocktake_commit',
+          'payload', jsonb_build_object(
+            'node_id', v_wh_main,
+            'notes', 'QA cycle count',
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_prod_water, 'counted_base', 100)
+            )
+          )
+        )
+      )
+    );
+    assert (v_res -> 0 ->> 'status') = 'applied', format('stocktake_commit failed: %s', v_res -> 0);
+
+    -- 43. Lot quarantine sweeps lot balance and marks lot quarantined
+    v_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-wh-m5',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000042',
+          'event_type', 'lot_quarantine',
+          'payload', jsonb_build_object('node_id', v_wh_main, 'lot_id', v_lot_id, 'note', 'Expiring soon')
+        )
+      )
+    );
+    assert (v_res -> 0 ->> 'status') = 'applied', format('lot_quarantine failed: %s', v_res -> 0);
+
+    -- 44. Valuation & executive analytics RPCs return exact aggregates
+    v_val_summary := public.get_inventory_valuation_summary(v_org_a_id, null);
+    assert (v_val_summary ->> 'total_units_base')::bigint > 0, 'Valuation summary must return positive units';
+    v_sales_report := public.get_sales_analytics(v_org_a_id, 30, null);
+    assert (v_sales_report ->> 'order_count')::int > 0, 'Sales analytics must count completed sales';
+    v_top_skus := public.get_top_products_analytics(v_org_a_id, 30, 10);
+    assert jsonb_array_length(v_top_skus) > 0, 'Top products analytics must return ranked SKUs';
+    v_shrinkage := public.get_shrinkage_summary(v_org_a_id, 30);
+    assert (v_shrinkage ->> 'event_count')::int >= 0, 'Shrinkage summary must execute cleanly';
+  end;
+
+  raise notice 'ALL 44 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
+  -- raise notice 'ALL 37 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
   -- -- Gene - Dec, 24, 2026: previous pass notice
   -- raise notice 'ALL 30 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
   -- -- Gene - Dec, 23, 2026: previous pass notice

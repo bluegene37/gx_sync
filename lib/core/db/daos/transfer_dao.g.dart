@@ -12,6 +12,8 @@ mixin _$TransferDaoMixin on DatabaseAccessor<AppDatabase> {
       attachedDatabase.localPosSalesTable;
   $LocalPosSaleLinesTableTable get localPosSaleLinesTable =>
       attachedDatabase.localPosSaleLinesTable;
+  $LocalHeldCartsTableTable get localHeldCartsTable =>
+      attachedDatabase.localHeldCartsTable;
   TransferDaoManager get managers => TransferDaoManager(this);
 }
 
@@ -37,5 +39,10 @@ class TransferDaoManager {
       $$LocalPosSaleLinesTableTableTableManager(
         _db.attachedDatabase,
         _db.localPosSaleLinesTable,
+      );
+  $$LocalHeldCartsTableTableTableManager get localHeldCartsTable =>
+      $$LocalHeldCartsTableTableTableManager(
+        _db.attachedDatabase,
+        _db.localHeldCartsTable,
       );
 }
