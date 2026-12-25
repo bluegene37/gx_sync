@@ -2,6 +2,8 @@ import 'dart:async';
 
 // Gene - Dec, 8, 2026: switch package imports to genexync
 import 'package:genexync/core/db/app_database.dart';
+// Gene - Dec, 25, 2026: expose scoped physical node access helpers on ActiveWorkspace
+import 'package:genexync/core/models/stock_node.dart';
 import 'package:genexync/core/repositories/catalog_repository.dart';
 import 'package:genexync/core/repositories/inventory_repository.dart';
 import 'package:genexync/core/services/connectivity_service.dart';
@@ -124,6 +126,26 @@ class ActiveWorkspace {
     'location_manager',
   }.contains(org.role);
   bool get canManageRoles => const {'owner', 'admin'}.contains(org.role);
+
+  // Gene - Dec, 25, 2026: match Postgres fail-closed node scope for UI dropdowns and actions
+  bool get isOrgWideRole =>
+      const {'owner', 'admin', 'warehouse_manager'}.contains(org.role);
+
+  bool canAccessNode(String nodeId) {
+    if (isOrgWideRole) return true;
+    final scope = org.scopedNodeId;
+    if (scope == null) return false;
+    return nodeTreeStore.subtreeIdsOf(scope).contains(nodeId);
+  }
+
+  List<StockNode> get accessiblePhysicalNodes {
+    final all = nodeTreeStore.physicalNodes.value;
+    if (isOrgWideRole) return all;
+    final scope = org.scopedNodeId;
+    if (scope == null) return const [];
+    final allowed = nodeTreeStore.subtreeIdsOf(scope);
+    return all.where((n) => allowed.contains(n.id)).toList();
+  }
 
   /// Runs a master-data admin write and immediately pulls updated rows into Drift.
   Future<T> runAdminAction<T>(
@@ -360,8 +382,10 @@ class WorkspaceSessionStore {
       final cached = await _db.settingsDao.getCachedOrg();
       if (cached != null) {
         if (cached.userId != user?.id) {
-          await _db.syncOutboxDao.clearOrgData(cached.org.id);
-          await _db.syncOutboxDao.clearOrgData(org.id);
+          // Gene - Dec, 25, 2026: wipe all cached orgs when switching accounts on a shared device
+          await _db.syncOutboxDao.clearAllOrgData();
+          // await _db.syncOutboxDao.clearOrgData(cached.org.id);
+          // await _db.syncOutboxDao.clearOrgData(org.id);
           await _db.settingsDao.setBoundPosTerminalId(null);
         } else if (cached.org.id == org.id &&
             (cached.org.role != org.role ||
@@ -519,9 +543,19 @@ class WorkspaceSessionStore {
     await engine.pullNow();
 
     final nodes = await _db.catalogDao.getNodes(org.id);
+    // Gene - Dec, 25, 2026: default selection to the member's scoped branch when set
+    final scopedNode = org.scopedNodeId == null
+        ? null
+        : nodes
+              .where((n) => !n.isSystem && n.id == org.scopedNodeId)
+              .firstOrNull;
     final firstWarehouse =
+        scopedNode ??
         nodes.where((n) => !n.isSystem && n.parentId == null).firstOrNull ??
         nodes.where((n) => !n.isSystem).firstOrNull;
+    // final firstWarehouse =
+    //     nodes.where((n) => !n.isSystem && n.parentId == null).firstOrNull ??
+    //     nodes.where((n) => !n.isSystem).firstOrNull;
     if (firstWarehouse != null) {
       nodeTreeStore.selectNode(firstWarehouse.id);
     }
@@ -552,20 +586,27 @@ class WorkspaceSessionStore {
     final active = activeWorkspace.value;
     final wasCloud = active != null && !active.isDemoMode;
     if (!wasCloud && !isAuthenticated.value) return;
-    // Gene - Dec, 24, 2026: clear cached cloud data and bound terminal on remote sign-out
+    // Gene - Dec, 25, 2026: wipe every cached org on remote sign-out so multi-org sessions leave no residue
     if (wasCloud) {
       await _disposeActiveWorkspace();
-      await _db.syncOutboxDao.clearOrgData(active.org.id);
-      await _db.settingsDao.setBoundPosTerminalId(null);
-      await _db.settingsDao.clearCachedOrg();
-    } else {
-      final cached = await _db.settingsDao.getCachedOrg();
-      if (cached != null) {
-        await _db.syncOutboxDao.clearOrgData(cached.org.id);
-      }
-      await _db.settingsDao.setBoundPosTerminalId(null);
-      await _db.settingsDao.clearCachedOrg();
     }
+    await _db.syncOutboxDao.clearAllOrgData();
+    await _db.settingsDao.setBoundPosTerminalId(null);
+    await _db.settingsDao.clearCachedOrg();
+    // // Gene - Dec, 24, 2026: clear cached cloud data and bound terminal on remote sign-out
+    // if (wasCloud) {
+    //   await _disposeActiveWorkspace();
+    //   await _db.syncOutboxDao.clearOrgData(active.org.id);
+    //   await _db.settingsDao.setBoundPosTerminalId(null);
+    //   await _db.settingsDao.clearCachedOrg();
+    // } else {
+    //   final cached = await _db.settingsDao.getCachedOrg();
+    //   if (cached != null) {
+    //     await _db.syncOutboxDao.clearOrgData(cached.org.id);
+    //   }
+    //   await _db.settingsDao.setBoundPosTerminalId(null);
+    //   await _db.settingsDao.clearCachedOrg();
+    // }
     // if (wasCloud) {
     //   await _disposeActiveWorkspace();
     //   await _db.settingsDao.clearCachedOrg();
@@ -586,18 +627,24 @@ class WorkspaceSessionStore {
         isSupabaseConfigured &&
         (wasCloud || (!isDemo && isAuthenticated.value));
     await _disposeActiveWorkspace();
-    if (wasCloud) {
-      await _db.syncOutboxDao.clearOrgData(active.org.id);
-      await _db.settingsDao.setBoundPosTerminalId(null);
-      await _db.settingsDao.clearCachedOrg();
-    } else if (shouldSignOutCloud) {
-      final cached = await _db.settingsDao.getCachedOrg();
-      if (cached != null) {
-        await _db.syncOutboxDao.clearOrgData(cached.org.id);
-      }
+    // Gene - Dec, 25, 2026: wipe all cached orgs on cloud sign-out so previous orgs are never left on disk
+    if (wasCloud || shouldSignOutCloud) {
+      await _db.syncOutboxDao.clearAllOrgData();
       await _db.settingsDao.setBoundPosTerminalId(null);
       await _db.settingsDao.clearCachedOrg();
     }
+    // if (wasCloud) {
+    //   await _db.syncOutboxDao.clearOrgData(active.org.id);
+    //   await _db.settingsDao.setBoundPosTerminalId(null);
+    //   await _db.settingsDao.clearCachedOrg();
+    // } else if (shouldSignOutCloud) {
+    //   final cached = await _db.settingsDao.getCachedOrg();
+    //   if (cached != null) {
+    //     await _db.syncOutboxDao.clearOrgData(cached.org.id);
+    //   }
+    //   await _db.settingsDao.setBoundPosTerminalId(null);
+    //   await _db.settingsDao.clearCachedOrg();
+    // }
     if (shouldSignOutCloud) {
       await _client.auth.signOut();
     }

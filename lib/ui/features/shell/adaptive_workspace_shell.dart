@@ -191,7 +191,9 @@ class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
                 // Gene - Dec, 23, 2026: group sidebar and main workspace for predictable keyboard traversal
                 FocusTraversalGroup(
                   child: SizedBox(
-                    width: 248,
+                    // Gene - Dec, 25, 2026: widen sidebar so Transfers + count badge fit on one line
+                    width: 272,
+                    // width: 248,
                     child: Padding(
                       padding: const EdgeInsets.all(14),
                       child: NeumorphicSurface(
@@ -276,6 +278,10 @@ class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
                                             ),
                                             title: Text(
                                               item.label,
+                                              // Gene - Dec, 25, 2026: keep nav labels single-line so Transfers never wraps to Transfer/s
+                                              maxLines: 1,
+                                              softWrap: false,
+                                              overflow: TextOverflow.ellipsis,
                                               style: theme.textTheme.bodyMedium
                                                   ?.copyWith(
                                                     fontWeight: selected
@@ -353,19 +359,50 @@ class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
             ),
             body: Row(
               children: [
-                NavigationRail(
-                  selectedIndex: _index,
-                  onDestinationSelected: (i) => setState(() => _index = i),
-                  labelType: NavigationRailLabelType.all,
-                  destinations: [
-                    for (final item in _items)
-                      NavigationRailDestination(
-                        icon: Icon(item.icon),
-                        selectedIcon: Icon(item.selectedIcon),
-                        label: Text(item.label),
-                      ),
-                  ],
+                // Gene - Dec, 25, 2026: show transfer and pending-sync counts on medium NavigationRail
+                SignalBuilder(
+                  builder: (context) {
+                    final inTransit = ws.transferStore.inTransitCount.value;
+                    final pending = ws.syncStatusStore.pendingCount.value;
+                    return NavigationRail(
+                      selectedIndex: _index,
+                      onDestinationSelected: (i) => setState(() => _index = i),
+                      labelType: NavigationRailLabelType.all,
+                      destinations: [
+                        for (var i = 0; i < _items.length; i++)
+                          () {
+                            final item = _items[i];
+                            final badgeCount = i == 3
+                                ? inTransit
+                                : (i == 5 ? pending : 0);
+                            Widget buildIcon(IconData data) => Badge.count(
+                              count: badgeCount,
+                              isLabelVisible: badgeCount > 0,
+                              child: Icon(data),
+                            );
+                            return NavigationRailDestination(
+                              icon: buildIcon(item.icon),
+                              selectedIcon: buildIcon(item.selectedIcon),
+                              label: Text(item.label),
+                            );
+                          }(),
+                      ],
+                    );
+                  },
                 ),
+                // NavigationRail(
+                //   selectedIndex: _index,
+                //   onDestinationSelected: (i) => setState(() => _index = i),
+                //   labelType: NavigationRailLabelType.all,
+                //   destinations: [
+                //     for (final item in _items)
+                //       NavigationRailDestination(
+                //         icon: Icon(item.icon),
+                //         selectedIcon: Icon(item.selectedIcon),
+                //         label: Text(item.label),
+                //       ),
+                //   ],
+                // ),
                 const VerticalDivider(width: 1),
                 Expanded(child: _buildBody()),
               ],
@@ -396,18 +433,49 @@ class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
             actions: [statusPill],
           ),
           body: _buildBody(),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _index,
-            onDestinationSelected: (i) => setState(() => _index = i),
-            destinations: [
-              for (final item in _items)
-                NavigationDestination(
-                  icon: Icon(item.icon),
-                  selectedIcon: Icon(item.selectedIcon),
-                  label: item.label.split(' ').first,
-                ),
-            ],
+          // Gene - Dec, 25, 2026: add full label tooltips and count badges on compact bottom nav
+          bottomNavigationBar: SignalBuilder(
+            builder: (context) {
+              final inTransit = ws.transferStore.inTransitCount.value;
+              final pending = ws.syncStatusStore.pendingCount.value;
+              return NavigationBar(
+                selectedIndex: _index,
+                onDestinationSelected: (i) => setState(() => _index = i),
+                destinations: [
+                  for (var i = 0; i < _items.length; i++)
+                    () {
+                      final item = _items[i];
+                      final badgeCount = i == 3
+                          ? inTransit
+                          : (i == 5 ? pending : 0);
+                      Widget buildIcon(IconData data) => Badge.count(
+                        count: badgeCount,
+                        isLabelVisible: badgeCount > 0,
+                        child: Icon(data),
+                      );
+                      return NavigationDestination(
+                        icon: buildIcon(item.icon),
+                        selectedIcon: buildIcon(item.selectedIcon),
+                        label: item.label.split(' ').first,
+                        tooltip: item.label,
+                      );
+                    }(),
+                ],
+              );
+            },
           ),
+          // bottomNavigationBar: NavigationBar(
+          //   selectedIndex: _index,
+          //   onDestinationSelected: (i) => setState(() => _index = i),
+          //   destinations: [
+          //     for (final item in _items)
+          //       NavigationDestination(
+          //         icon: Icon(item.icon),
+          //         selectedIcon: Icon(item.selectedIcon),
+          //         label: item.label.split(' ').first,
+          //       ),
+          //   ],
+          // ),
         );
       },
     );

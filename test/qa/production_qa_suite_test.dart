@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:genexync/app/genexync_app.dart';
 import 'package:genexync/core/db/app_database.dart';
 import 'package:genexync/core/models/pos_sale.dart';
+// Gene - Dec, 25, 2026: import stock_node for node tree and tombstones regression tests
+import 'package:genexync/core/models/stock_node.dart';
 import 'package:genexync/core/models/stock_transfer.dart';
 import 'package:genexync/core/models/sync_event.dart';
 import 'package:genexync/core/repositories/catalog_repository.dart';
@@ -736,35 +738,56 @@ void main() {
     }
 
     for (final mode in [ThemeMode.light, ThemeMode.dark]) {
-      testWidgets('WCAG guidelines pass on entry and shell (${mode.name})', (
-        tester,
-      ) async {
-        await _setViewport(tester, const Size(1440, 900));
-        final db = AppDatabase.forTesting(NativeDatabase.memory());
-        await db.settingsDao.setThemeModeName(mode.name);
-        final session = WorkspaceSessionStore(
-          db: db,
-          isSupabaseConfigured: false,
-        );
+      // Gene - Dec, 25, 2026: verify WCAG guidelines across entry screen and all 6 workspace tabs
+      testWidgets(
+        'WCAG guidelines pass on entry and all 6 tabs (${mode.name})',
+        (tester) async {
+          await _setViewport(tester, const Size(1440, 900));
+          final db = AppDatabase.forTesting(NativeDatabase.memory());
+          await db.settingsDao.setThemeModeName(mode.name);
+          final session = WorkspaceSessionStore(
+            db: db,
+            isSupabaseConfigured: false,
+          );
 
-        await tester.pumpWidget(
-          GenexyncApp(database: db, sessionStore: session),
-        );
-        await tester.pump(const Duration(milliseconds: 150));
-        await _verifyA11y(tester);
+          await tester.pumpWidget(
+            GenexyncApp(database: db, sessionStore: session),
+          );
+          await tester.pump(const Duration(milliseconds: 150));
+          await _verifyA11y(tester);
 
-        await tester.tap(find.text('Open Local Demo Workspace'));
-        await tester.pump(const Duration(milliseconds: 300));
-        await _verifyA11y(tester);
+          await tester.tap(find.text('Open Local Demo Workspace'));
+          await tester.pump(const Duration(milliseconds: 300));
 
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.runAsync(() async {
-          await session.dispose();
-          await db.close();
-        });
-        await tester.pump(const Duration(milliseconds: 100));
-      });
+          for (final label in [
+            'Overview',
+            'POS',
+            'Receive & Adjust',
+            'Transfers',
+            'Catalog & Setup',
+            'Settings',
+          ]) {
+            await tester.tap(find.text(label).first);
+            await tester.pump(const Duration(milliseconds: 250));
+            await _verifyA11y(tester);
+          }
+
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(() async {
+            await session.dispose();
+            await db.close();
+          });
+          await tester.pump(const Duration(milliseconds: 100));
+        },
+      );
     }
+    // for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+    //   testWidgets('WCAG guidelines pass on entry and shell (${mode.name})', (
+    //     tester,
+    //   ) async {
+    //     ...
+    //   });
+    // }
   });
 
   group('Auth Validation & Role Gating UI QA', () {
@@ -867,6 +890,582 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.runAsync(() async {
           await ws.dispose();
+          await session.dispose();
+          await db.close();
+        });
+        await tester.pump(const Duration(milliseconds: 100));
+      },
+    );
+  });
+
+  // Gene - Dec, 25, 2026: regression tests for QA-001 through QA-019 production audit findings
+  group('Production QA Fix Regressions (Dec 25)', () {
+    test('QA-001: watchLocalPosSalesWithLines emits lines atomically on Online-Only sale', () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      final demo = LocalDemoBackend();
+      final connectivity = DemoConnectivityMonitor(initialOnline: true);
+      final ws = await _mountCustomRoleWorkspace(
+        db: db,
+        demo: demo,
+        connectivity: connectivity,
+        org: (await demo.listOrganizations()).first,
+      );
+
+      final emissions = <List<PosSale>>[];
+      final sub = db.transferDao
+          .watchLocalPosSalesWithLines(ws.org.id)
+          .listen(emissions.add);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final terminal =
+          (await db.catalogDao.watchTerminals(ws.org.id).first).first;
+      final sale = await ws.inventoryRepository.recordPosSale(
+        orgId: ws.org.id,
+        terminal: terminal,
+        deviceId: ws.deviceId,
+        lines: const [
+          PosSaleLineInput(
+            productId: LocalDemoBackend.prodWaterId,
+            productUomId: LocalDemoBackend.uomWaterPcsId,
+            inputQty: 2,
+          ),
+        ],
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await sub.cancel();
+
+      final matching = emissions
+          .expand((list) => list)
+          .where((s) => s.id == sale.id)
+          .toList();
+      expect(matching, isNotEmpty);
+      expect(matching.every((s) => s.lines.length == 1), isTrue);
+
+      await ws.dispose();
+      await db.close();
+    });
+
+    test(
+      'QA-006: applyPullPage deletes tombstoned barcodes and products',
+      () async {
+        final db = AppDatabase.forTesting(NativeDatabase.memory());
+        final demo = LocalDemoBackend();
+        final pull1 = await demo.pullChanges(
+          orgId: LocalDemoBackend.demoOrgId,
+          cursor: 0,
+        );
+        await db.syncOutboxDao.applyPullPage(
+          LocalDemoBackend.demoOrgId,
+          'org',
+          pull1,
+        );
+        expect(
+          await db.catalogDao.resolveBarcode(
+            LocalDemoBackend.demoOrgId,
+            '480000100001',
+          ),
+          isNotNull,
+        );
+
+        await db.syncOutboxDao.applyPullPage(
+          LocalDemoBackend.demoOrgId,
+          'org',
+          SyncPullResponse(
+            nextCursor: pull1.nextCursor + 1,
+            hasMore: false,
+            tombstones: const [
+              SyncTombstone(
+                tableName: 'product_barcodes',
+                recordId: 'bc-1',
+                syncSeq: 999999,
+              ),
+              SyncTombstone(
+                tableName: 'products',
+                recordId: LocalDemoBackend.prodChipsId,
+                syncSeq: 1000000,
+              ),
+            ],
+          ),
+        );
+
+        expect(
+          await db.catalogDao.resolveBarcode(
+            LocalDemoBackend.demoOrgId,
+            '480000100001',
+          ),
+          isNull,
+        );
+        expect(
+          await db.catalogDao.getProductById(
+            LocalDemoBackend.demoOrgId,
+            LocalDemoBackend.prodChipsId,
+          ),
+          isNull,
+        );
+        await db.close();
+      },
+    );
+
+    test('QA-007: demo blocks deactivating active parents/terminals and NodeTreeStore prevents orphaned subtrees', () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      final demo = LocalDemoBackend();
+
+      await expectLater(
+        demo.updateStockNode(
+          orgId: LocalDemoBackend.demoOrgId,
+          nodeId: LocalDemoBackend.whMainId,
+          name: 'Main Warehouse',
+          allowNegativeStock: false,
+          isActive: false,
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('NODE_HAS_ACTIVE_CHILDREN'),
+          ),
+        ),
+      );
+
+      await expectLater(
+        demo.updateStockNode(
+          orgId: LocalDemoBackend.demoOrgId,
+          nodeId: LocalDemoBackend.deptRetailId,
+          name: 'Retail Floor',
+          allowNegativeStock: false,
+          isActive: false,
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('NODE_HAS_ACTIVE_CHILDREN'),
+          ),
+        ),
+      );
+
+      await expectLater(
+        demo.updateStockNode(
+          orgId: LocalDemoBackend.demoOrgId,
+          nodeId: LocalDemoBackend.outlet2Id,
+          name: 'South Outlet 2',
+          allowNegativeStock: false,
+          isActive: false,
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('NODE_HAS_ACTIVE_TERMINALS'),
+          ),
+        ),
+      );
+
+      // If an inactive parent arrives in Drift, its active child must still appear in rootNodes.
+      await db.syncOutboxDao.applyPullPage(
+        LocalDemoBackend.demoOrgId,
+        'org',
+        const SyncPullResponse(
+          nextCursor: 10,
+          hasMore: false,
+          stockNodes: [
+            StockNode(
+              id: 'inactive-parent',
+              orgId: LocalDemoBackend.demoOrgId,
+              parentId: null,
+              nodeType: StockNodeType.warehouse,
+              code: 'OLD_WH',
+              name: 'Old Warehouse',
+              isSystem: false,
+              allowNegativeStock: false,
+              isActive: false,
+              syncSeq: 1,
+            ),
+            StockNode(
+              id: 'active-child',
+              orgId: LocalDemoBackend.demoOrgId,
+              parentId: 'inactive-parent',
+              nodeType: StockNodeType.location,
+              code: 'LIVE_BR',
+              name: 'Live Branch',
+              isSystem: false,
+              allowNegativeStock: false,
+              isActive: true,
+              syncSeq: 2,
+            ),
+          ],
+        ),
+      );
+      final treeStore = NodeTreeStore(
+        db: db,
+        orgId: LocalDemoBackend.demoOrgId,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(
+        treeStore.rootNodes.value.any((n) => n.id == 'active-child'),
+        isTrue,
+      );
+      await treeStore.dispose();
+      await db.close();
+    });
+
+    test('QA-008 & QA-009: clearAllOrgData wipes multiple orgs and rejected pos_return restores sale status', () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      await db.syncOutboxDao.applyPullPage(
+        'org-a',
+        'org',
+        const SyncPullResponse(
+          nextCursor: 1,
+          hasMore: false,
+          stockNodes: [
+            StockNode(
+              id: 'n-a',
+              orgId: 'org-a',
+              parentId: null,
+              nodeType: StockNodeType.warehouse,
+              code: 'WH_A',
+              name: 'Warehouse A',
+              isSystem: false,
+              allowNegativeStock: false,
+              isActive: true,
+              syncSeq: 1,
+            ),
+          ],
+        ),
+      );
+      await db.syncOutboxDao.applyPullPage(
+        'org-b',
+        'org',
+        const SyncPullResponse(
+          nextCursor: 1,
+          hasMore: false,
+          stockNodes: [
+            StockNode(
+              id: 'n-b',
+              orgId: 'org-b',
+              parentId: null,
+              nodeType: StockNodeType.warehouse,
+              code: 'WH_B',
+              name: 'Warehouse B',
+              isSystem: false,
+              allowNegativeStock: false,
+              isActive: true,
+              syncSeq: 1,
+            ),
+          ],
+        ),
+      );
+      await db.syncOutboxDao.clearAllOrgData();
+      expect(await db.catalogDao.getNodes('org-a'), isEmpty);
+      expect(await db.catalogDao.getNodes('org-b'), isEmpty);
+
+      // QA-009: rejected pos_return reverts refunded local sale back to completed.
+      final now = DateTime.now().toUtc();
+      await db.transferDao.saveLocalPosSale(
+        PosSale(
+          id: 'sale-ret-rollback',
+          orgId: LocalDemoBackend.demoOrgId,
+          posTerminalId: LocalDemoBackend.pos1Id,
+          locationNodeId: LocalDemoBackend.deptRetailId,
+          stockNodeId: LocalDemoBackend.deptRetailId,
+          receiptNo: 'RCP-ROLLBACK',
+          totalMinor: 150,
+          status: PosSaleStatus.completed,
+          idempotencyKey: 'idem-sale-rb',
+          soldAt: now,
+          lines: const [
+            PosSaleLine(
+              productId: LocalDemoBackend.prodWaterId,
+              productUomId: LocalDemoBackend.uomWaterPcsId,
+              inputQty: 1,
+              qtyBase: 1,
+              unitPriceMinor: 150,
+              lineTotalMinor: 150,
+            ),
+          ],
+        ),
+      );
+      await db.syncOutboxDao.enqueueEvent(
+        PosReturnEvent(
+          idempotencyKey: 'idem-ret-rb',
+          orgId: LocalDemoBackend.demoOrgId,
+          deviceId: 'dev-1',
+          occurredAt: now,
+          posTerminalId: LocalDemoBackend.pos1Id,
+          stockNodeId: LocalDemoBackend.deptRetailId,
+          originalSaleId: 'sale-ret-rollback',
+          markRefunded: true,
+          lines: const [
+            PosReturnLinePayload(
+              productId: LocalDemoBackend.prodWaterId,
+              productUomId: LocalDemoBackend.uomWaterPcsId,
+              inputQty: 1,
+              qtyBase: 1,
+              isDamaged: false,
+            ),
+          ],
+        ),
+        extraLocalWrites: () =>
+            db.transferDao.markLocalSaleRefunded('sale-ret-rollback'),
+      );
+      await db.syncOutboxDao.applyPushAcks(const [
+        SyncEventAck(
+          idempotencyKey: 'idem-ret-rb',
+          status: SyncAckStatus.rejected,
+          errorCode: 'RETURN_EXCEEDS_SOLD',
+          errorMessage: 'Rejected by server',
+        ),
+      ]);
+      final restored = await db.transferDao
+          .watchLocalPosSalesWithLines(LocalDemoBackend.demoOrgId)
+          .first;
+      expect(
+        restored.firstWhere((s) => s.id == 'sale-ret-rollback').status,
+        PosSaleStatus.completed,
+      );
+      await db.close();
+    });
+
+    test('QA-010, QA-011, QA-015, QA-017, QA-019: double-return guard, dark switch contrast, fail-closed scope, partial refund, and qty bounds', () async {
+      // QA-011: dark switch selected thumb uses dark ink onAnchor (#0F172A) for >7:1 contrast.
+      final darkThumb = AppTheme.darkTheme.switchTheme.thumbColor?.resolve({
+        WidgetState.selected,
+      });
+      expect(darkThumb, const Color(0xFF0F172A));
+      expect(
+        AppTheme.darkTheme.colorScheme.outline,
+        AppColors.controlBorderDark,
+      );
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      final demo = LocalDemoBackend();
+      final connectivity = DemoConnectivityMonitor(initialOnline: true);
+
+      // QA-015: null scopedNodeId on cashier fails closed.
+      final unscopedCashier = await _mountCustomRoleWorkspace(
+        db: db,
+        demo: demo,
+        connectivity: connectivity,
+        org: const OrgSummary(
+          id: LocalDemoBackend.demoOrgId,
+          name: 'Unscoped Cashier',
+          slug: 'unscoped-cashier',
+          role: 'cashier',
+          scopedNodeId: null,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(
+        unscopedCashier.canAccessNode(LocalDemoBackend.deptRetailId),
+        isFalse,
+      );
+      expect(unscopedCashier.accessiblePhysicalNodes, isEmpty);
+      expect(unscopedCashier.posCartStore.accessibleTerminals.value, isEmpty);
+      await unscopedCashier.dispose();
+
+      // QA-015: demo backend rejects assigning cashier with null scope.
+      await expectLater(
+        demo.updateOrgMember(
+          orgId: LocalDemoBackend.demoOrgId,
+          userId: 'demo-cashier',
+          role: 'cashier',
+          scopedNodeId: null,
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('SCOPE_REQUIRED'),
+          ),
+        ),
+      );
+
+      // QA-010 & QA-017 & QA-019 on owner workspace.
+      final ownerWs = await _mountCustomRoleWorkspace(
+        db: db,
+        demo: demo,
+        connectivity: connectivity,
+        org: (await demo.listOrganizations()).first,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final terminal = ownerWs.posCartStore.boundTerminal.value!;
+
+      // QA-010: double-submit guard on submitReturn.
+      ownerWs.posCartStore.isSubmitting.value = true;
+      await expectLater(
+        ownerWs.posCartStore.submitReturn(
+          deviceId: ownerWs.deviceId,
+          terminal: terminal,
+          lines: const [
+            PosReturnLineInput(
+              productId: LocalDemoBackend.prodWaterId,
+              productUomId: LocalDemoBackend.uomWaterPcsId,
+              inputQty: 1,
+            ),
+          ],
+        ),
+        throwsStateError,
+      );
+      ownerWs.posCartStore.isSubmitting.value = false;
+
+      // QA-017: partial return does not lock out remaining units on the sale.
+      final sale = await ownerWs.inventoryRepository.recordPosSale(
+        orgId: ownerWs.org.id,
+        terminal: terminal,
+        deviceId: ownerWs.deviceId,
+        lines: const [
+          PosSaleLineInput(
+            productId: LocalDemoBackend.prodWaterId,
+            productUomId: LocalDemoBackend.uomWaterPcsId,
+            inputQty: 2,
+          ),
+        ],
+      );
+      await ownerWs.posCartStore.submitReturn(
+        deviceId: ownerWs.deviceId,
+        terminal: terminal,
+        originalSaleId: sale.id,
+        markRefunded: true,
+        lines: const [
+          PosReturnLineInput(
+            productId: LocalDemoBackend.prodWaterId,
+            productUomId: LocalDemoBackend.uomWaterPcsId,
+            inputQty: 1,
+          ),
+        ],
+      );
+      final afterPartial = (await demo.listPosSales(
+        orgId: ownerWs.org.id,
+        terminalId: terminal.id,
+      )).firstWhere((s) => s.id == sale.id);
+      expect(afterPartial.status, PosSaleStatus.completed);
+
+      await ownerWs.posCartStore.submitReturn(
+        deviceId: ownerWs.deviceId,
+        terminal: terminal,
+        originalSaleId: sale.id,
+        markRefunded: true,
+        lines: const [
+          PosReturnLineInput(
+            productId: LocalDemoBackend.prodWaterId,
+            productUomId: LocalDemoBackend.uomWaterPcsId,
+            inputQty: 1,
+          ),
+        ],
+      );
+      final afterFull = (await demo.listPosSales(
+        orgId: ownerWs.org.id,
+        terminalId: terminal.id,
+      )).firstWhere((s) => s.id == sale.id);
+      expect(afterFull.status, PosSaleStatus.refunded);
+
+      // QA-019: quantity bounds reject overflow quantities.
+      await expectLater(
+        ownerWs.inventoryRepository.receiveStock(
+          orgId: ownerWs.org.id,
+          targetNodeId: LocalDemoBackend.whMainId,
+          deviceId: ownerWs.deviceId,
+          lines: const [
+            MovementLineInput(
+              productId: LocalDemoBackend.prodWaterId,
+              inputQty: InventoryRepository.maxInputQty + 1,
+            ),
+          ],
+        ),
+        throwsArgumentError,
+      );
+      await expectLater(
+        ownerWs.inventoryRepository.adjustStock(
+          orgId: ownerWs.org.id,
+          targetNodeId: LocalDemoBackend.whMainId,
+          productId: LocalDemoBackend.prodWaterId,
+          deltaBase: InventoryRepository.maxBaseQty + 1,
+          deviceId: ownerWs.deviceId,
+        ),
+        throwsArgumentError,
+      );
+
+      await ownerWs.dispose();
+      await db.close();
+    });
+
+    testWidgets(
+      'QA-007 & QA-008 UI: Show inactive surfaces deactivated products and sign-out warns on unsynced outbox',
+      (tester) async {
+        await _setViewport(tester, const Size(1440, 900));
+        final db = AppDatabase.forTesting(NativeDatabase.memory());
+        final demo = LocalDemoBackend();
+        final connectivity = DemoConnectivityMonitor(initialOnline: true);
+        final session = WorkspaceSessionStore(
+          db: db,
+          isSupabaseConfigured: false,
+        );
+        await tester.runAsync(() async {
+          await session.enterDemoWorkspace(
+            backend: demo,
+            demoConnectivity: connectivity,
+          );
+        });
+
+        await tester.pumpWidget(
+          GenexyncApp(database: db, sessionStore: session),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // Deactivate Chips via backend + pull, then toggle Show inactive in Catalog & Setup.
+        await tester.runAsync(() async {
+          await demo.updateProduct(
+            orgId: LocalDemoBackend.demoOrgId,
+            productId: LocalDemoBackend.prodChipsId,
+            name: 'Sea Salt Chips 100g',
+            costMinor: 110,
+            priceMinor: 220,
+            isActive: false,
+          );
+          await session.activeWorkspace.value!.syncEngine.pullNow();
+          await Future<void>.delayed(const Duration(milliseconds: 60));
+        });
+        await tester.tap(find.text('Catalog & Setup').first);
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.tap(find.text('Products & Packs'));
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.text('Sea Salt Chips 100g'), findsNothing);
+
+        await tester.tap(find.text('Show inactive'));
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.text('Sea Salt Chips 100g'), findsOneWidget);
+        expect(find.text('Inactive'), findsOneWidget);
+
+        // Queue an offline event, then tap Exit Demo in Settings and confirm warning dialog appears.
+        await tester.runAsync(() async {
+          final ws = session.activeWorkspace.value!;
+          await ws.settingsStore.setOfflineModeEnabled(true);
+          connectivity.setOnline(false);
+          await ws.inventoryRepository.receiveStock(
+            orgId: ws.org.id,
+            targetNodeId: LocalDemoBackend.whMainId,
+            deviceId: ws.deviceId,
+            lines: const [
+              MovementLineInput(
+                productId: LocalDemoBackend.prodWaterId,
+                inputQty: 1,
+              ),
+            ],
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 60));
+        });
+        await tester.tap(find.text('Settings').first);
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.ensureVisible(find.text('Exit Demo'));
+        await tester.tap(find.text('Exit Demo'));
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.text('Unsynced Offline Events'), findsOneWidget);
+        expect(find.text('Discard & Sign Out'), findsOneWidget);
+        await tester.tap(find.text('Cancel'));
+        await tester.pump(const Duration(milliseconds: 200));
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() async {
           await session.dispose();
           await db.close();
         });

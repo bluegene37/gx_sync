@@ -1,4 +1,6 @@
 import 'package:collection/collection.dart';
+// Gene - Dec, 25, 2026: import services for digits-only quantity input formatting
+import 'package:flutter/services.dart';
 // Gene - Dec, 8, 2026: switch package imports to genexync
 import 'package:genexync/core/models/product_catalog.dart';
 import 'package:genexync/core/models/stock_node.dart';
@@ -81,10 +83,20 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
 
   void _stageLine(Product product, ProductUom? uom) {
     final inputQty = int.tryParse(_qtyCtrl.text.trim());
-    if (inputQty == null || inputQty <= 0) {
-      setState(() => _qtyError = 'Enter a whole number greater than 0.');
+    // Gene - Dec, 25, 2026: reject out-of-range receive quantities before staging
+    if (inputQty == null ||
+        inputQty <= 0 ||
+        inputQty > InventoryRepository.maxInputQty) {
+      setState(
+        () => _qtyError =
+            'Enter a whole number between 1 and ${InventoryRepository.maxInputQty}.',
+      );
       return;
     }
+    // if (inputQty == null || inputQty <= 0) {
+    //   setState(() => _qtyError = 'Enter a whole number greater than 0.');
+    //   return;
+    // }
     setState(() {
       _qtyError = null;
       _stagedLines.add(
@@ -119,10 +131,19 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
         return;
       }
       final inputQty = int.tryParse(_qtyCtrl.text.trim());
-      if (inputQty == null || inputQty <= 0) {
-        setState(() => _qtyError = 'Enter a whole number greater than 0.');
+      if (inputQty == null ||
+          inputQty <= 0 ||
+          inputQty > InventoryRepository.maxInputQty) {
+        setState(
+          () => _qtyError =
+              'Enter a whole number between 1 and ${InventoryRepository.maxInputQty}.',
+        );
         return;
       }
+      // if (inputQty == null || inputQty <= 0) {
+      //   setState(() => _qtyError = 'Enter a whole number greater than 0.');
+      //   return;
+      // }
       linesToSend.add(
         MovementLineInput(
           productId: selectedProduct.id,
@@ -172,10 +193,19 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
     int currentEffective,
   ) async {
     final counted = int.tryParse(_countedCtrl.text.trim());
-    if (counted == null || counted < 0) {
-      setState(() => _countedError = 'Enter a whole number 0 or greater.');
+    if (counted == null ||
+        counted < 0 ||
+        counted > InventoryRepository.maxBaseQty) {
+      setState(
+        () => _countedError =
+            'Enter a whole number between 0 and ${InventoryRepository.maxBaseQty}.',
+      );
       return;
     }
+    // if (counted == null || counted < 0) {
+    //   setState(() => _countedError = 'Enter a whole number 0 or greater.');
+    //   return;
+    // }
     final delta = counted - currentEffective;
     if (delta == 0) {
       setState(() => _countedError = 'Matches current balance (0 variance).');
@@ -228,7 +258,9 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
 
     return SignalBuilder(
       builder: (context) {
-        final nodes = ws.nodeTreeStore.physicalNodes.value;
+        // Gene - Dec, 25, 2026: limit receive and adjust target nodes to the member's allowed subtree
+        final nodes = ws.accessiblePhysicalNodes;
+        // final nodes = ws.nodeTreeStore.physicalNodes.value;
         final products = ws.catalogStore.products.value;
         final allBalances = ws.inventoryStore.allBalances.value;
 
@@ -270,11 +302,14 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                           spacing: 12,
                           runSpacing: 12,
                           children: [
-                            Text(
-                              _tab == 0
-                                  ? 'Inbound Receiving (Supplier -> Node)'
-                                  : 'Stocktake & Inventory Adjustment',
-                              style: theme.textTheme.titleMedium,
+                            Semantics(
+                              header: true,
+                              child: Text(
+                                _tab == 0
+                                    ? 'Inbound Receiving (Supplier -> Node)'
+                                    : 'Stocktake & Inventory Adjustment',
+                                style: theme.textTheme.titleMedium,
+                              ),
                             ),
                             SegmentedButton<int>(
                               segments: const [
@@ -435,6 +470,10 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                                     TextField(
                                       controller: _qtyCtrl,
                                       keyboardType: TextInputType.number,
+                                      // Gene - Dec, 25, 2026: accept digits only for receive quantity
+                                      inputFormatters: [
+                                        FilteringTextInputFormatter.digitsOnly,
+                                      ],
                                       decoration: InputDecoration(
                                         labelText:
                                             'Quantity (${activeUom?.uomCode ?? selectedProduct?.baseUom ?? 'pcs'})',
@@ -626,6 +665,10 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                             TextField(
                               controller: _countedCtrl,
                               keyboardType: TextInputType.number,
+                              // Gene - Dec, 25, 2026: accept digits only for physical count input
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                              ],
                               decoration: InputDecoration(
                                 labelText:
                                     'Physical Counted Qty (${selectedProduct?.baseUom ?? 'pcs'})',

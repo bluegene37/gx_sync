@@ -303,53 +303,57 @@ class _OverviewScreenState extends State<OverviewScreen> {
                     borderRadius: BorderRadius.circular(AppTheme.controlRadius),
                     onTap: () =>
                         widget.workspace.nodeTreeStore.selectTerminal(pos.id),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 10,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.point_of_sale_outlined,
-                            size: 17,
-                            color: posSelected
-                                ? scheme.primary
-                                : statusColors.synced,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Wrap(
-                              alignment: WrapAlignment.spaceBetween,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              spacing: 8,
-                              runSpacing: 4,
-                              children: [
-                                Text(
-                                  '${pos.code} · ${pos.name}',
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: posSelected
-                                        ? scheme.primary
-                                        : scheme.onSurface,
-                                    fontWeight: posSelected
-                                        ? FontWeight.w700
-                                        : FontWeight.w600,
-                                  ),
-                                ),
-                                GenexyncStatusBadge(
-                                  label: pos.usesSharedPool
-                                      ? 'Shared'
-                                      : 'Dedicated',
-                                  color: pos.usesSharedPool
-                                      ? scheme.primary
-                                      : statusColors.warning,
-                                ),
-                              ],
+                    // Gene - Dec, 25, 2026: enforce 48dp minimum touch height on POS tree rows
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.point_of_sale_outlined,
+                              size: 17,
+                              color: posSelected
+                                  ? scheme.primary
+                                  : statusColors.synced,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Wrap(
+                                alignment: WrapAlignment.spaceBetween,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 8,
+                                runSpacing: 4,
+                                children: [
+                                  Text(
+                                    '${pos.code} · ${pos.name}',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: posSelected
+                                          ? scheme.primary
+                                          : scheme.onSurface,
+                                      fontWeight: posSelected
+                                          ? FontWeight.w700
+                                          : FontWeight.w600,
+                                    ),
+                                  ),
+                                  GenexyncStatusBadge(
+                                    label: pos.usesSharedPool
+                                        ? 'Shared'
+                                        : 'Dedicated',
+                                    color: pos.usesSharedPool
+                                        ? scheme.primary
+                                        : statusColors.warning,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -466,34 +470,53 @@ class _OverviewScreenState extends State<OverviewScreen> {
                 ),
                 SizedBox(
                   width: cardWidth,
-                  // Gene - Dec, 23, 2026: add button semantics and tooltip on clickable discrepancy KPI
+                  // Gene - Dec, 25, 2026: wire onTap inside KpiCard so focus border and ink ripple paint above surface
                   child: Tooltip(
                     message: 'Jump to open discrepancies',
                     child: Semantics(
-                      button: true,
-                      label: 'Open Discrepancies: ${discrepancies.length}',
                       hint: 'Activate to jump to discrepancies section',
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(
-                          AppTheme.cardRadius,
-                        ),
+                      child: KpiCard(
+                        label: 'Open Discrepancies',
+                        value: '${discrepancies.length}',
+                        subtitle: discrepancies.isEmpty
+                            ? 'All stock counts reconciled'
+                            : 'Needs manager review',
+                        icon: Icons.warning_amber_rounded,
+                        accentColor: discrepancies.isEmpty
+                            ? statusColors.synced
+                            : statusColors.critical,
                         onTap: _scrollToDiscrepancies,
-                        child: ExcludeSemantics(
-                          child: KpiCard(
-                            label: 'Open Discrepancies',
-                            value: '${discrepancies.length}',
-                            subtitle: discrepancies.isEmpty
-                                ? 'All stock counts reconciled'
-                                : 'Needs manager review',
-                            icon: Icons.warning_amber_rounded,
-                            accentColor: discrepancies.isEmpty
-                                ? statusColors.synced
-                                : statusColors.critical,
-                          ),
-                        ),
                       ),
                     ),
                   ),
+                  // // Gene - Dec, 23, 2026: add button semantics and tooltip on clickable discrepancy KPI
+                  // child: Tooltip(
+                  //   message: 'Jump to open discrepancies',
+                  //   child: Semantics(
+                  //     button: true,
+                  //     label: 'Open Discrepancies: ${discrepancies.length}',
+                  //     hint: 'Activate to jump to discrepancies section',
+                  //     child: InkWell(
+                  //       borderRadius: BorderRadius.circular(
+                  //         AppTheme.cardRadius,
+                  //       ),
+                  //       onTap: _scrollToDiscrepancies,
+                  //       child: ExcludeSemantics(
+                  //         child: KpiCard(
+                  //           label: 'Open Discrepancies',
+                  //           value: '${discrepancies.length}',
+                  //           subtitle: discrepancies.isEmpty
+                  //               ? 'All stock counts reconciled'
+                  //               : 'Needs manager review',
+                  //           icon: Icons.warning_amber_rounded,
+                  //           accentColor: discrepancies.isEmpty
+                  //               ? statusColors.synced
+                  //               : statusColors.critical,
+                  //         ),
+                  //       ),
+                  //     ),
+                  //   ),
+                  // ),
                 ),
               ],
             );
@@ -508,9 +531,12 @@ class _OverviewScreenState extends State<OverviewScreen> {
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      'Warehouse & Location Tree',
-                      style: theme.textTheme.titleMedium,
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        'Warehouse & Location Tree',
+                        style: theme.textTheme.titleMedium,
+                      ),
                     ),
                   ),
                   // Gene - Dec, 8, 2026: rename GxStatusBadge to GenexyncStatusBadge
@@ -558,13 +584,15 @@ class _OverviewScreenState extends State<OverviewScreen> {
           uomsByProduct: uomsByProduct,
         );
 
+        // Gene - Dec, 25, 2026: skip programmatic anchor in Tab order and stretch discrepancy rows full width
         final discrepancyCard = Focus(
           focusNode: _discrepancyFocusNode,
+          skipTraversal: true,
           child: NeumorphicSurface(
             key: _discrepancyCardKey,
             padding: const EdgeInsets.all(16),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Wrap(
                   alignment: WrapAlignment.spaceBetween,
@@ -572,11 +600,14 @@ class _OverviewScreenState extends State<OverviewScreen> {
                   spacing: 10,
                   runSpacing: 8,
                   children: [
-                    Text(
-                      _showResolvedDiscrepancies
-                          ? 'Resolved Discrepancies'
-                          : 'Open Stock Discrepancies',
-                      style: theme.textTheme.titleMedium,
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        _showResolvedDiscrepancies
+                            ? 'Resolved Discrepancies'
+                            : 'Open Stock Discrepancies',
+                        style: theme.textTheme.titleMedium,
+                      ),
                     ),
                     Wrap(
                       crossAxisAlignment: WrapCrossAlignment.center,
@@ -625,78 +656,93 @@ class _OverviewScreenState extends State<OverviewScreen> {
                           vertical: 10,
                         ),
                         // Gene - Dec, 23, 2026: wrap discrepancy details and Resolve CTA for large text scales
-                        child: Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 10,
-                          runSpacing: 8,
-                          children: [
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(
-                                minWidth: 180,
-                                maxWidth: 460,
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    d.isOpen
-                                        ? Icons.report_problem_outlined
-                                        : Icons.check_circle_outline,
-                                    size: 20,
-                                    color: d.isOpen
-                                        ? statusColors.critical
-                                        : statusColors.synced,
+                        child: SizedBox(
+                          width: double.infinity,
+                          child: Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 10,
+                            runSpacing: 8,
+                            children: [
+                              MergeSemantics(
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    minWidth: 180,
+                                    maxWidth: 460,
                                   ),
-                                  const SizedBox(width: 10),
-                                  Flexible(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          '${GxFormatters.discrepancyTypeLabel(d.discrepancyType)} · ${productById[d.productId]?.name ?? d.productId}',
-                                          style: theme.textTheme.bodyMedium
-                                              ?.copyWith(
-                                                fontWeight: FontWeight.w600,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        d.isOpen
+                                            ? Icons.report_problem_outlined
+                                            : Icons.check_circle_outline,
+                                        size: 20,
+                                        color: d.isOpen
+                                            ? statusColors.critical
+                                            : statusColors.synced,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Flexible(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              '${GxFormatters.discrepancyTypeLabel(d.discrepancyType)} · ${productById[d.productId]?.name ?? d.productId}',
+                                              style: theme.textTheme.bodyMedium
+                                                  ?.copyWith(
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                            ),
+                                            Text(
+                                              '${nodeById[d.nodeId]?.name ?? d.nodeId} · Variance: ${d.varianceBase} base units',
+                                              style: theme.textTheme.bodySmall
+                                                  ?.copyWith(
+                                                    color:
+                                                        scheme.onSurfaceVariant,
+                                                  ),
+                                            ),
+                                            if (!d.isOpen &&
+                                                d.resolutionNote != null &&
+                                                d.resolutionNote!.isNotEmpty)
+                                              Text(
+                                                'Resolution: ${d.resolutionNote}',
+                                                style: theme.textTheme.bodySmall
+                                                    ?.copyWith(
+                                                      color:
+                                                          statusColors.synced,
+                                                    ),
                                               ),
+                                          ],
                                         ),
-                                        Text(
-                                          '${nodeById[d.nodeId]?.name ?? d.nodeId} · Variance: ${d.varianceBase} base units',
-                                          style: theme.textTheme.bodySmall
-                                              ?.copyWith(
-                                                color: scheme.onSurfaceVariant,
-                                              ),
-                                        ),
-                                        if (!d.isOpen &&
-                                            d.resolutionNote != null &&
-                                            d.resolutionNote!.isNotEmpty)
-                                          Text(
-                                            'Resolution: ${d.resolutionNote}',
-                                            style: theme.textTheme.bodySmall
-                                                ?.copyWith(
-                                                  color: statusColors.synced,
-                                                ),
-                                          ),
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   ),
-                                ],
+                                ),
                               ),
-                            ),
-                            if (d.isOpen)
-                              FilledButton(
-                                onPressed: ws.canManageInventory
-                                    ? () => _showResolveDialog(
-                                        d,
-                                        nodeById[d.nodeId]?.name ?? d.nodeId,
-                                        productById[d.productId]?.name ??
-                                            d.productId,
-                                      )
-                                    : null,
-                                child: const Text('Resolve'),
-                              ),
-                          ],
+                              if (d.isOpen)
+                                FilledButton(
+                                  // Gene - Dec, 25, 2026: require node scope access before enabling Resolve
+                                  onPressed:
+                                      (ws.canManageInventory &&
+                                          ws.canAccessNode(d.nodeId))
+                                      ? () => _showResolveDialog(
+                                          d,
+                                          nodeById[d.nodeId]?.name ?? d.nodeId,
+                                          productById[d.productId]?.name ??
+                                              d.productId,
+                                        )
+                                      : null,
+                                  child: Semantics(
+                                    label:
+                                        'Resolve ${productById[d.productId]?.name ?? d.productId} discrepancy at ${nodeById[d.nodeId]?.name ?? d.nodeId}',
+                                    excludeSemantics: true,
+                                    child: const Text('Resolve'),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -704,6 +750,17 @@ class _OverviewScreenState extends State<OverviewScreen> {
             ),
           ),
         );
+        // final discrepancyCard = Focus(
+        //   focusNode: _discrepancyFocusNode,
+        //   child: NeumorphicSurface(
+        //     key: _discrepancyCardKey,
+        //     padding: const EdgeInsets.all(16),
+        //     child: Column(
+        //       crossAxisAlignment: CrossAxisAlignment.start,
+        // ...
+        //     ),
+        //   ),
+        // );
 
         final ledgerCard = _buildLedgerCard(
           context: context,
@@ -813,7 +870,13 @@ class _OverviewScreenState extends State<OverviewScreen> {
             spacing: 12,
             runSpacing: 10,
             children: [
-              Text('Stock Movement Ledger', style: theme.textTheme.titleMedium),
+              Semantics(
+                header: true,
+                child: Text(
+                  'Stock Movement Ledger',
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
               OutlinedButton.icon(
                 onPressed: _loadingLedger ? null : _loadLedger,
                 icon: const Icon(Icons.refresh_rounded, size: 16),
@@ -1056,7 +1119,9 @@ class _OverviewScreenState extends State<OverviewScreen> {
     return NeumorphicSurface(
       padding: const EdgeInsets.all(16),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        // Gene - Dec, 25, 2026: stretch inventory rows full width inside the card
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        // crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Wrap(
             alignment: WrapAlignment.spaceBetween,
@@ -1067,7 +1132,10 @@ class _OverviewScreenState extends State<OverviewScreen> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: theme.textTheme.titleMedium),
+                  Semantics(
+                    header: true,
+                    child: Text(title, style: theme.textTheme.titleMedium),
+                  ),
                   if (activeNode != null)
                     Text(
                       'Stock Node: ${activeNode.name} (${activeNode.code})',
@@ -1124,89 +1192,96 @@ class _OverviewScreenState extends State<OverviewScreen> {
 
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: NeumorphicSurface(
-                      recessed: true,
-                      borderRadius: AppTheme.controlRadius,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                      child: Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 10,
-                        runSpacing: 6,
-                        children: [
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(
-                              minWidth: 160,
-                              maxWidth: 420,
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  row.name,
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                Text(
-                                  row.sku,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    fontFamily: 'monospace',
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Wrap(
+                    child: MergeSemantics(
+                      child: NeumorphicSurface(
+                        recessed: true,
+                        borderRadius: AppTheme.controlRadius,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        child: SizedBox(
+                          width: double.infinity,
+                          child: Wrap(
+                            alignment: WrapAlignment.spaceBetween,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             spacing: 10,
-                            runSpacing: 4,
+                            runSpacing: 6,
                             children: [
-                              if (row.pendingDelta != 0)
-                                GenexyncStatusBadge(
-                                  label:
-                                      '${row.pendingDelta > 0 ? '+' : ''}${row.pendingDelta} pending',
-                                  color: statusColors.warning,
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minWidth: 160,
+                                  maxWidth: 420,
                                 ),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Text(
-                                    '${row.effectiveQty} ${row.baseUom}',
-                                    style: theme.textTheme.titleMedium
-                                        ?.copyWith(
-                                          fontWeight: FontWeight.w800,
-                                          fontFeatures: const [
-                                            FontFeature.tabularFigures(),
-                                          ],
-                                          color: row.effectiveQty < 0
-                                              ? statusColors.critical
-                                              : scheme.onSurface,
-                                        ),
-                                  ),
-                                  if (showPackHint)
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
                                     Text(
-                                      packText.replaceFirst(
-                                        '${row.effectiveQty} ${row.baseUom} ',
-                                        '',
-                                      ),
-                                      style: theme.textTheme.labelSmall
+                                      row.name,
+                                      style: theme.textTheme.bodyMedium
                                           ?.copyWith(
-                                            color: scheme.onSurfaceVariant,
-                                            fontFeatures: const [
-                                              FontFeature.tabularFigures(),
-                                            ],
+                                            fontWeight: FontWeight.w600,
                                           ),
                                     ),
+                                    Text(
+                                      row.sku,
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            fontFamily: 'monospace',
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Wrap(
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 10,
+                                runSpacing: 4,
+                                children: [
+                                  if (row.pendingDelta != 0)
+                                    GenexyncStatusBadge(
+                                      label:
+                                          '${row.pendingDelta > 0 ? '+' : ''}${row.pendingDelta} pending',
+                                      color: statusColors.warning,
+                                    ),
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Text(
+                                        '${row.effectiveQty} ${row.baseUom}',
+                                        style: theme.textTheme.titleMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w800,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                              color: row.effectiveQty < 0
+                                                  ? statusColors.critical
+                                                  : scheme.onSurface,
+                                            ),
+                                      ),
+                                      if (showPackHint)
+                                        Text(
+                                          packText.replaceFirst(
+                                            '${row.effectiveQty} ${row.baseUom} ',
+                                            '',
+                                          ),
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                                color: scheme.onSurfaceVariant,
+                                                fontFeatures: const [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
+                                        ),
+                                    ],
+                                  ),
                                 ],
                               ),
                             ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   );

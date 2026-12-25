@@ -15,6 +15,8 @@ class CatalogStore {
   }) : _catalogRepo = catalogRepository,
        _orgId = orgId {
     products = signal<List<Product>>(const []);
+    // Gene - Dec, 25, 2026: track active and inactive products so setup can reactivate items
+    allProducts = signal<List<Product>>(const []);
     // Gene - Dec, 20, 2026: keep org UOMs and barcodes cached in memory instead of per-card streams
     allUoms = signal<List<ProductUom>>(const []);
     allBarcodes = signal<List<ProductBarcode>>(const []);
@@ -59,6 +61,9 @@ class CatalogStore {
     _productsSub = catalogRepository.watchProducts(orgId).listen((list) {
       products.value = list;
     });
+    _allProductsSub = catalogRepository.watchAllProducts(orgId).listen((list) {
+      allProducts.value = list;
+    });
     _uomsSub = catalogRepository.watchAllUoms(orgId).listen((list) {
       allUoms.value = list;
     });
@@ -71,6 +76,7 @@ class CatalogStore {
   final String _orgId;
 
   late final Signal<List<Product>> products;
+  late final Signal<List<Product>> allProducts;
   late final Signal<List<ProductUom>> allUoms;
   late final Signal<List<ProductBarcode>> allBarcodes;
   late final Signal<String> searchQuery;
@@ -80,6 +86,7 @@ class CatalogStore {
   late final Computed<Map<String, List<ProductBarcode>>> barcodesByUomId;
 
   StreamSubscription<List<Product>>? _productsSub;
+  StreamSubscription<List<Product>>? _allProductsSub;
   StreamSubscription<List<ProductUom>>? _uomsSub;
   StreamSubscription<List<ProductBarcode>>? _barcodesSub;
 
@@ -88,6 +95,7 @@ class CatalogStore {
 
   Future<void> dispose() async {
     await _productsSub?.cancel();
+    await _allProductsSub?.cancel();
     await _uomsSub?.cancel();
     await _barcodesSub?.cancel();
   }

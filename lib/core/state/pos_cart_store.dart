@@ -62,7 +62,12 @@ class PosCartStore {
         'admin',
         'warehouse_manager',
       }.contains(orgRole);
-      if (scope == null || orgWide) return terminals;
+      // Gene - Dec, 25, 2026: fail closed when a scoped role has no assigned branch
+      if (orgWide) return terminals;
+      if (scope == null) {
+        return orgRole == null ? terminals : const [];
+      }
+      // if (scope == null || orgWide) return terminals;
       final subtree = _nodeTreeStore.subtreeIdsOf(scope);
       return terminals
           .where(
@@ -272,6 +277,10 @@ class PosCartStore {
     String? originalSaleId,
     bool markRefunded = false,
   }) async {
+    // Gene - Dec, 25, 2026: guard against double-submit return calls
+    if (isSubmitting.value) {
+      throw StateError('Return is already in progress.');
+    }
     isSubmitting.value = true;
     try {
       return await _inventoryRepository.recordPosReturn(

@@ -32,6 +32,14 @@ class CatalogDao extends DatabaseAccessor<AppDatabase> with _$CatalogDaoMixin {
     return query.watch().map((rows) => rows.map(_mapNode).toList());
   }
 
+  // Gene - Dec, 25, 2026: include inactive records so admins can view and reactivate them in Catalog & Setup
+  Stream<List<StockNode>> watchAllNodes(String orgId) {
+    final query = select(stockNodesTable)
+      ..where((t) => t.orgId.equals(orgId))
+      ..orderBy([(t) => OrderingTerm.asc(t.name)]);
+    return query.watch().map((rows) => rows.map(_mapNode).toList());
+  }
+
   Future<List<StockNode>> getNodes(String orgId) async {
     final rows =
         await (select(stockNodesTable)
@@ -48,6 +56,13 @@ class CatalogDao extends DatabaseAccessor<AppDatabase> with _$CatalogDaoMixin {
     return query.watch().map((rows) => rows.map(_mapTerminal).toList());
   }
 
+  Stream<List<PosTerminal>> watchAllTerminals(String orgId) {
+    final query = select(posTerminalsTable)
+      ..where((t) => t.orgId.equals(orgId))
+      ..orderBy([(t) => OrderingTerm.asc(t.code)]);
+    return query.watch().map((rows) => rows.map(_mapTerminal).toList());
+  }
+
   Future<PosTerminal?> getTerminalById(String orgId, String terminalId) async {
     final row =
         await (select(posTerminalsTable)
@@ -59,6 +74,13 @@ class CatalogDao extends DatabaseAccessor<AppDatabase> with _$CatalogDaoMixin {
   Stream<List<Product>> watchProducts(String orgId) {
     final query = select(productsTable)
       ..where((t) => t.orgId.equals(orgId) & t.isActive.equals(true))
+      ..orderBy([(t) => OrderingTerm.asc(t.name)]);
+    return query.watch().map((rows) => rows.map(_mapProduct).toList());
+  }
+
+  Stream<List<Product>> watchAllProducts(String orgId) {
+    final query = select(productsTable)
+      ..where((t) => t.orgId.equals(orgId))
       ..orderBy([(t) => OrderingTerm.asc(t.name)]);
     return query.watch().map((rows) => rows.map(_mapProduct).toList());
   }

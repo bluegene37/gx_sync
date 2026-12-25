@@ -187,12 +187,19 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
         )..where((t) => t.id.equals(row.id))).go();
       } else if (eventType == 'transfer_cancel' ||
           eventType == 'transfer_dispatch') {
+        // Gene - Dec, 25, 2026: keep dispatched status if a cancel failed on an already-dispatched transfer
+        final restoreStatus =
+            (eventType == 'transfer_cancel' && row.dispatchedAt != null)
+            ? TransferStatus.dispatched
+            : TransferStatus.requested;
         await (update(
           stockTransfersTable,
         )..where((t) => t.id.equals(row.id))).write(
           StockTransfersTableCompanion(
-            status: Value(TransferStatus.requested.wire),
-            dispatchedAt: const Value(null),
+            status: Value(restoreStatus.wire),
+            dispatchedAt: restoreStatus == TransferStatus.dispatched
+                ? Value(row.dispatchedAt)
+                : const Value(null),
             pendingOutboxKey: const Value(null),
           ),
         );
@@ -203,6 +210,22 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
             const StockTransferLinesTableCompanion(dispatchedBase: Value(0)),
           );
         }
+        // await (update(
+        //   stockTransfersTable,
+        // )..where((t) => t.id.equals(row.id))).write(
+        //   StockTransfersTableCompanion(
+        //     status: Value(TransferStatus.requested.wire),
+        //     dispatchedAt: const Value(null),
+        //     pendingOutboxKey: const Value(null),
+        //   ),
+        // );
+        // if (eventType == 'transfer_dispatch') {
+        //   await (update(
+        //     stockTransferLinesTable,
+        //   )..where((t) => t.transferId.equals(row.id))).write(
+        //     const StockTransferLinesTableCompanion(dispatchedBase: Value(0)),
+        //   );
+        // }
       } else {
         await (update(
           stockTransfersTable,
@@ -290,39 +313,75 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
   //   }
   // }
 
+  // Gene - Dec, 25, 2026: wrap header and line inserts in one transaction so watchers never see 0-line sales
   Future<void> saveLocalPosSale(PosSale sale) async {
-    await into(localPosSalesTable).insertOnConflictUpdate(
-      LocalPosSalesTableCompanion(
-        id: Value(sale.id),
-        orgId: Value(sale.orgId),
-        posTerminalId: Value(sale.posTerminalId),
-        locationNodeId: Value(sale.locationNodeId),
-        stockNodeId: Value(sale.stockNodeId),
-        receiptNo: Value(sale.receiptNo),
-        totalMinor: Value(sale.totalMinor),
-        status: Value(sale.status.wire),
-        idempotencyKey: Value(sale.idempotencyKey),
-        soldAt: Value(sale.soldAt),
-      ),
-    );
-    await (delete(
-      localPosSaleLinesTable,
-    )..where((t) => t.saleId.equals(sale.id))).go();
-    await batch((b) {
-      b.insertAll(localPosSaleLinesTable, [
-        for (final line in sale.lines)
-          LocalPosSaleLinesTableCompanion.insert(
-            saleId: sale.id,
-            productId: line.productId,
-            productUomId: Value(line.productUomId),
-            inputQty: line.inputQty,
-            qtyBase: line.qtyBase,
-            unitPriceMinor: line.unitPriceMinor,
-            lineTotalMinor: line.lineTotalMinor,
-          ),
-      ]);
+    await transaction(() async {
+      await into(localPosSalesTable).insertOnConflictUpdate(
+        LocalPosSalesTableCompanion(
+          id: Value(sale.id),
+          orgId: Value(sale.orgId),
+          posTerminalId: Value(sale.posTerminalId),
+          locationNodeId: Value(sale.locationNodeId),
+          stockNodeId: Value(sale.stockNodeId),
+          receiptNo: Value(sale.receiptNo),
+          totalMinor: Value(sale.totalMinor),
+          status: Value(sale.status.wire),
+          idempotencyKey: Value(sale.idempotencyKey),
+          soldAt: Value(sale.soldAt),
+        ),
+      );
+      await (delete(
+        localPosSaleLinesTable,
+      )..where((t) => t.saleId.equals(sale.id))).go();
+      await batch((b) {
+        b.insertAll(localPosSaleLinesTable, [
+          for (final line in sale.lines)
+            LocalPosSaleLinesTableCompanion.insert(
+              saleId: sale.id,
+              productId: line.productId,
+              productUomId: Value(line.productUomId),
+              inputQty: line.inputQty,
+              qtyBase: line.qtyBase,
+              unitPriceMinor: line.unitPriceMinor,
+              lineTotalMinor: line.lineTotalMinor,
+            ),
+        ]);
+      });
     });
   }
+  // Future<void> saveLocalPosSale(PosSale sale) async {
+  //   await into(localPosSalesTable).insertOnConflictUpdate(
+  //     LocalPosSalesTableCompanion(
+  //       id: Value(sale.id),
+  //       orgId: Value(sale.orgId),
+  //       posTerminalId: Value(sale.posTerminalId),
+  //       locationNodeId: Value(sale.locationNodeId),
+  //       stockNodeId: Value(sale.stockNodeId),
+  //       receiptNo: Value(sale.receiptNo),
+  //       totalMinor: Value(sale.totalMinor),
+  //       status: Value(sale.status.wire),
+  //       idempotencyKey: Value(sale.idempotencyKey),
+  //       soldAt: Value(sale.soldAt),
+  //     ),
+  //   );
+  //   await (delete(
+  //     localPosSaleLinesTable,
+  //   )..where((t) => t.saleId.equals(sale.id))).go();
+  //   await batch((b) {
+  //     b.insertAll(localPosSaleLinesTable, [
+  //       for (final line in sale.lines)
+  //         LocalPosSaleLinesTableCompanion.insert(
+  //           saleId: sale.id,
+  //           productId: line.productId,
+  //           productUomId: Value(line.productUomId),
+  //           inputQty: line.inputQty,
+  //           qtyBase: line.qtyBase,
+  //           unitPriceMinor: line.unitPriceMinor,
+  //           lineTotalMinor: line.lineTotalMinor,
+  //         ),
+  //     ]);
+  //   });
+  // }
 
   Stream<List<LocalPosSaleRow>> watchLocalSales(
     String orgId, {
@@ -338,60 +397,96 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
     return query.watch();
   }
 
-  // Gene - Dec, 20, 2026: watch local POS sales together with their lines for Phase 3 receipts screen
+  // Gene - Dec, 25, 2026: join local_pos_sale_lines in the watched query so line inserts always trigger updates
   Stream<List<PosSale>> watchLocalPosSalesWithLines(
     String orgId, {
     String? posTerminalId,
   }) {
-    final query = select(localPosSalesTable)
-      ..where((t) {
-        final orgMatch = t.orgId.equals(orgId);
-        if (posTerminalId == null) return orgMatch;
-        return orgMatch & t.posTerminalId.equals(posTerminalId);
-      })
-      ..orderBy([(t) => OrderingTerm.desc(t.soldAt)]);
-    return query.watch().asyncMap((sales) async {
-      if (sales.isEmpty) return const <PosSale>[];
-      final saleIds = sales.map((s) => s.id).toList();
-      final lines = await (select(
-        localPosSaleLinesTable,
-      )..where((t) => t.saleId.isIn(saleIds))).get();
-      final linesBySale = <String, List<PosSaleLine>>{};
-      for (final l in lines) {
-        linesBySale
-            .putIfAbsent(l.saleId, () => [])
-            .add(
-              PosSaleLine(
-                productId: l.productId,
-                productUomId: l.productUomId,
-                inputQty: l.inputQty,
-                qtyBase: l.qtyBase,
-                unitPriceMinor: l.unitPriceMinor,
-                lineTotalMinor: l.lineTotalMinor,
-              ),
-            );
-      }
-      return [
-        for (final s in sales)
-          PosSale(
-            id: s.id,
-            orgId: s.orgId,
-            posTerminalId: s.posTerminalId,
-            locationNodeId: s.locationNodeId,
-            stockNodeId: s.stockNodeId,
-            receiptNo: s.receiptNo,
-            totalMinor: s.totalMinor,
-            status: PosSaleStatus.values.firstWhere(
-              (v) => v.wire == s.status,
-              orElse: () => PosSaleStatus.completed,
+    final query =
+        select(localPosSalesTable).join([
+            leftOuterJoin(
+              localPosSaleLinesTable,
+              localPosSaleLinesTable.saleId.equalsExp(localPosSalesTable.id),
             ),
-            idempotencyKey: s.idempotencyKey,
-            soldAt: s.soldAt,
-            lines: linesBySale[s.id] ?? const [],
-          ),
+          ])
+          ..where(
+            posTerminalId == null
+                ? localPosSalesTable.orgId.equals(orgId)
+                : localPosSalesTable.orgId.equals(orgId) &
+                      localPosSalesTable.posTerminalId.equals(posTerminalId),
+          )
+          ..orderBy([
+            OrderingTerm.desc(localPosSalesTable.soldAt),
+            OrderingTerm.asc(localPosSaleLinesTable.id),
+          ]);
+
+    return query.watch().map((rows) {
+      if (rows.isEmpty) return const <PosSale>[];
+      final salesOrder = <String>[];
+      final salesById = <String, LocalPosSaleRow>{};
+      final linesBySale = <String, List<PosSaleLine>>{};
+
+      for (final row in rows) {
+        final sale = row.readTable(localPosSalesTable);
+        if (!salesById.containsKey(sale.id)) {
+          salesOrder.add(sale.id);
+          salesById[sale.id] = sale;
+        }
+        final line = row.readTableOrNull(localPosSaleLinesTable);
+        if (line != null) {
+          linesBySale
+              .putIfAbsent(sale.id, () => [])
+              .add(
+                PosSaleLine(
+                  productId: line.productId,
+                  productUomId: line.productUomId,
+                  inputQty: line.inputQty,
+                  qtyBase: line.qtyBase,
+                  unitPriceMinor: line.unitPriceMinor,
+                  lineTotalMinor: line.lineTotalMinor,
+                ),
+              );
+        }
+      }
+
+      return [
+        for (final id in salesOrder)
+          () {
+            final s = salesById[id]!;
+            return PosSale(
+              id: s.id,
+              orgId: s.orgId,
+              posTerminalId: s.posTerminalId,
+              locationNodeId: s.locationNodeId,
+              stockNodeId: s.stockNodeId,
+              receiptNo: s.receiptNo,
+              totalMinor: s.totalMinor,
+              status: PosSaleStatus.values.firstWhere(
+                (v) => v.wire == s.status,
+                orElse: () => PosSaleStatus.completed,
+              ),
+              idempotencyKey: s.idempotencyKey,
+              soldAt: s.soldAt,
+              lines: linesBySale[s.id] ?? const [],
+            );
+          }(),
       ];
     });
   }
+  // // Gene - Dec, 20, 2026: watch local POS sales together with their lines for Phase 3 receipts screen
+  // Stream<List<PosSale>> watchLocalPosSalesWithLines(
+  //   String orgId, {
+  //   String? posTerminalId,
+  // }) {
+  //   final query = select(localPosSalesTable)
+  //     ..where((t) {
+  //       final orgMatch = t.orgId.equals(orgId);
+  //       if (posTerminalId == null) return orgMatch;
+  //       return orgMatch & t.posTerminalId.equals(posTerminalId);
+  //     })
+  //     ..orderBy([(t) => OrderingTerm.desc(t.soldAt)]);
+  //   return query.watch().asyncMap((sales) async { ... });
+  // }
 
   Future<void> markLocalSaleStatus(String idempotencyKey, String status) async {
     await (update(localPosSalesTable)
@@ -417,6 +512,20 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
     await (update(localPosSalesTable)..where((t) => t.id.equals(saleId))).write(
       LocalPosSalesTableCompanion(status: Value(PosSaleStatus.refunded.wire)),
     );
+  }
+
+  // Gene - Dec, 25, 2026: revert a local sale back to completed when an offline pos_return is rejected
+  Future<void> restoreRefundedLocalSale(String saleId) async {
+    await (update(localPosSalesTable)..where(
+          (t) =>
+              t.id.equals(saleId) &
+              t.status.equals(PosSaleStatus.refunded.wire),
+        ))
+        .write(
+          LocalPosSalesTableCompanion(
+            status: Value(PosSaleStatus.completed.wire),
+          ),
+        );
   }
 
   StockTransfer _mapTransfer(StockTransferRow row) => StockTransfer(

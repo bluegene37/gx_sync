@@ -65,6 +65,14 @@ declare
   v_sale_wh_id uuid := '88888888-8888-4888-8888-888888888888';
   v_policy_overlap_count int;
   v_rls_off_count int;
+  -- Gene - Dec, 25, 2026: variables for QA hardening assertions 31-37
+  v_prod_b uuid;
+  v_uom_b uuid;
+  v_temp_barcode_id uuid;
+  v_sale_multi_id uuid := '77777777-7777-4777-8777-777777777777';
+  v_sale_status text;
+  v_pull_cursor bigint;
+  v_tombstone_count int;
 begin
   -- Act as authenticated User A
   perform set_config('request.jwt.claim.sub', v_user_a::text, true);
@@ -1060,7 +1068,188 @@ begin
   ) policy_overlaps;
   assert v_policy_overlap_count = 0, format('Found %s public tables with overlapping SELECT policies', v_policy_overlap_count);
 
-  raise notice 'ALL 30 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
+  -- Gene - Dec, 25, 2026: assertions 31-37 for UOM isolation, POS price guard, tombstones, scoped fail-closed, partial refunds, and node deactivation checks
+  -- 31. Cross-org product_uom_id rejected even when input_qty is omitted
+  perform set_config('request.jwt.claim.sub', v_user_b::text, true);
+  insert into public.products (org_id, sku, name, base_uom, cost_minor, price_minor)
+  values (v_org_b_id, 'BETA-1', 'Beta Item', 'pcs', 10, 50)
+  returning id into v_prod_b;
+
+  insert into public.product_uoms (org_id, product_id, uom_code, name, multiplier_to_base, sell_price_minor)
+  values (v_org_b_id, v_prod_b, 'pcs', 'Beta Single', 1, 50)
+  returning id into v_uom_b;
+
+  perform set_config('request.jwt.claim.sub', v_user_a::text, true);
+  v_res := public.sync_push_batch(
+    v_org_a_id,
+    'dev-qa',
+    jsonb_build_array(
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000033',
+        'event_type', 'receive_stock',
+        'payload', jsonb_build_object(
+          'target_node_id', v_wh_main,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_water, 'input_uom_id', v_uom_b, 'qty_base', 1)
+          )
+        )
+      ),
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000034',
+        'event_type', 'pos_sale',
+        'payload', jsonb_build_object(
+          'pos_terminal_id', v_pos1_id,
+          'total_minor', 150,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_water, 'input_qty', 1, 'qty_base', 10, 'unit_price_minor', 150, 'line_total_minor', 150)
+          )
+        )
+      )
+    )
+  );
+  assert (v_res -> 0 ->> 'status') = 'rejected' and (v_res -> 0 ->> 'error_message') like '%UOM_NOT_FOUND%',
+    format('Cross-org UOM with null input_qty must reject: %s', v_res -> 0);
+  assert (v_res -> 1 ->> 'status') = 'rejected' and (v_res -> 1 ->> 'error_message') like '%QTY_MISMATCH%',
+    format('Mismatched input_qty vs qty_base without UOM must reject: %s', v_res -> 1);
+
+  -- 32. Cashier cannot override catalog price to $0 in pos_sale
+  perform set_config('request.jwt.claim.sub', v_user_cashier::text, true);
+  v_res := public.sync_push_batch(
+    v_org_a_id,
+    'dev-cashier',
+    jsonb_build_array(
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000035',
+        'event_type', 'pos_sale',
+        'payload', jsonb_build_object(
+          'pos_terminal_id', v_pos1_id,
+          'total_minor', 0,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 1, 'unit_price_minor', 0, 'line_total_minor', 0)
+          )
+        )
+      )
+    )
+  );
+  assert (v_res -> 0 ->> 'status') = 'rejected' and (v_res -> 0 ->> 'error_message') like '%FORBIDDEN%',
+    format('Cashier $0 price override must reject: %s', v_res -> 0);
+
+  -- 33. Partial POS return keeps sale completed until all units are returned, then auto-marks refunded
+  perform set_config('request.jwt.claim.sub', v_user_a::text, true);
+  v_res := public.sync_push_batch(
+    v_org_a_id,
+    'dev-admin',
+    jsonb_build_array(
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000036',
+        'event_type', 'pos_sale',
+        'payload', jsonb_build_object(
+          'sale_id', v_sale_multi_id,
+          'pos_terminal_id', v_pos1_id,
+          'total_minor', 450,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 3, 'unit_price_minor', 150, 'line_total_minor', 450)
+          )
+        )
+      ),
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000037',
+        'event_type', 'pos_return',
+        'payload', jsonb_build_object(
+          'pos_terminal_id', v_pos1_id,
+          'original_sale_id', v_sale_multi_id,
+          'mark_refunded', true,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 1, 'is_damaged', false)
+          )
+        )
+      )
+    )
+  );
+  assert (v_res -> 0 ->> 'status') = 'applied' and (v_res -> 1 ->> 'status') = 'applied',
+    format('Partial return setup failed: %s', v_res);
+
+  select status into v_sale_status from public.pos_sales where id = v_sale_multi_id;
+  assert v_sale_status = 'completed', format('Partial return should keep status completed, got %s', v_sale_status);
+
+  v_res := public.sync_push_batch(
+    v_org_a_id,
+    'dev-admin',
+    jsonb_build_array(
+      jsonb_build_object(
+        'idempotency_key', '10000000-0000-4000-8000-000000000038',
+        'event_type', 'pos_return',
+        'payload', jsonb_build_object(
+          'pos_terminal_id', v_pos1_id,
+          'original_sale_id', v_sale_multi_id,
+          'lines', jsonb_build_array(
+            jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 2, 'is_damaged', false)
+          )
+        )
+      )
+    )
+  );
+  assert (v_res -> 0 ->> 'status') = 'applied', format('Remaining return failed: %s', v_res -> 0);
+
+  select status into v_sale_status from public.pos_sales where id = v_sale_multi_id;
+  assert v_sale_status = 'refunded', format('Full return should auto-mark refunded, got %s', v_sale_status);
+
+  -- 34. Hard delete on product_barcodes emits a tombstone in sync_pull_changes
+  v_pull := public.sync_pull_changes(v_org_a_id, 0, null, 1000);
+  v_pull_cursor := (v_pull ->> 'next_cursor')::bigint;
+
+  insert into public.product_barcodes (org_id, product_id, product_uom_id, barcode)
+  values (v_org_a_id, v_prod_water, v_uom_pcs, '480000777777')
+  returning id into v_temp_barcode_id;
+
+  delete from public.product_barcodes where id = v_temp_barcode_id;
+
+  v_pull_2 := public.sync_pull_changes(v_org_a_id, v_pull_cursor, null, 1000);
+  select count(*) into v_tombstone_count
+  from jsonb_array_elements(v_pull_2 -> 'changes' -> 'tombstones') elem
+  where elem ->> 'table_name' = 'product_barcodes'
+    and (elem ->> 'record_id')::uuid = v_temp_barcode_id;
+  assert v_tombstone_count = 1, format('Expected 1 barcode tombstone, got %s', v_tombstone_count);
+
+  -- 35. Scoped roles require non-null scoped_node_id
+  v_failed_guard := false;
+  begin
+    insert into public.org_members (org_id, user_id, role, scoped_node_id)
+    values (v_org_a_id, '77777777-7777-4777-8777-000000000001', 'cashier', null);
+  exception when others then
+    v_failed_guard := sqlerrm like '%INVALID_SCOPE%';
+  end;
+  assert v_failed_guard, 'Cashier with null scoped_node_id must fail with INVALID_SCOPE';
+
+  -- 36. Deactivating a node with active children or active terminals is blocked
+  v_failed_guard := false;
+  begin
+    update public.stock_nodes set is_active = false where id = v_sub_wh;
+  exception when others then
+    v_failed_guard := sqlerrm like '%NODE_HAS_ACTIVE_CHILDREN%';
+  end;
+  assert v_failed_guard, 'Deactivating node with active children must fail';
+
+  v_failed_guard := false;
+  begin
+    update public.stock_nodes set is_active = false where id = v_pos2_station;
+  exception when others then
+    v_failed_guard := sqlerrm like '%NODE_HAS_ACTIVE_TERMINALS%';
+  end;
+  assert v_failed_guard, 'Deactivating node with active POS terminal must fail';
+
+  -- 37. Updating multiplier_to_base on a referenced UOM is blocked
+  v_failed_guard := false;
+  begin
+    update public.product_uoms set multiplier_to_base = 12 where id = v_uom_case;
+  exception when others then
+    v_failed_guard := sqlerrm like '%IMMUTABLE_UOM_MULTIPLIER%';
+  end;
+  assert v_failed_guard, 'Changing multiplier_to_base on referenced UOM must fail';
+
+  raise notice 'ALL 37 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
+  -- -- Gene - Dec, 24, 2026: previous pass notice
+  -- raise notice 'ALL 30 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
   -- -- Gene - Dec, 23, 2026: previous pass notice
   -- raise notice 'ALL 22 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
   -- -- Gene - Dec, 20, 2026: previous pass notice

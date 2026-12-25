@@ -49,8 +49,9 @@ Migrations live under `supabase/migrations/` and run in chronological order:
 4. `20261220174000_hardening_phase2_phase3.sql`
 5. `20261223180000_production_hardening.sql`
 6. `20261224160000_supabase_security_hardening.sql`
+7. `20261225172000_qa_production_fixes.sql`
 
-Push pending migrations to a linked Supabase project with `supabase db push`. Verify all 30 SQL integration assertions by running `supabase/tests/inventory_sync_test.sql` against a test Postgres 17 database with Supabase `anon`/`authenticated` roles and `auth.uid()` configured.
+Push pending migrations to a linked Supabase project with `supabase db push`. Verify all 37 SQL integration assertions by running `supabase/tests/inventory_sync_test.sql` against a test Postgres 17 database with Supabase `anon`/`authenticated` roles and `auth.uid()` configured (also automated in the `postgres-tests` CI job).
 
 ## Checks and CI
 
@@ -65,8 +66,8 @@ bash tool/vercel_build.sh
 
 ## Platform notes
 
-- Android: `android/app/src/main/AndroidManifest.xml` declares `INTERNET` and `ACCESS_NETWORK_STATE`. Configure a release keystore before publishing; `android/app/build.gradle.kts` currently uses debug signing for local release builds.
-- iOS: Keep `CFBundleShortVersionString` pinned during TestFlight testing and bump only the build number until App Store release.
+- Android: `android/app/src/main/AndroidManifest.xml` declares `INTERNET` and `ACCESS_NETWORK_STATE`. Release builds enable R8 shrinking (`android/app/proguard-rules.pro`) and read signing credentials from a gitignored `android/key.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) or environment variables (`KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`), falling back to debug signing only for local dev runs.
+- iOS: `Info.plist` sets `ITSAppUsesNonExemptEncryption = false` and `ios/Runner/PrivacyInfo.xcprivacy` declares required-reason API usage. Keep `CFBundleShortVersionString` pinned during TestFlight testing and bump only the build number until App Store release.
 - macOS: Both `DebugProfile.entitlements` and `Release.entitlements` grant `com.apple.security.network.client` for outbound HTTPS to Supabase inside the app sandbox.
 
 ## Web admin (Vercel)
@@ -91,7 +92,7 @@ Never add `SUPABASE_SERVICE_ROLE_KEY` to client environment variables. If `SUPAB
 In Supabase Dashboard (Authentication -> URL Configuration):
 - Set Site URL to your production Vercel domain (`https://<your-project>.vercel.app`).
 - Add project-scoped Redirect URLs: `https://<your-project>.vercel.app/**` and `https://<your-project>-*-<your-vercel-team>.vercel.app/**` (plus any custom domain). Do not add `https://*.vercel.app/**`, because that lets any Vercel app act as an open redirect target.
-- Under Authentication -> Providers -> Email and Authentication -> MFA: keep Email Confirmations, Secure Password Change, and TOTP MFA enabled, and turn on Leaked Password Protection (HIBP) in the dashboard.
+- Under Authentication -> Providers -> Email and Authentication -> MFA: keep Email Confirmations, Secure Password Change, and TOTP MFA enabled, configure a custom production SMTP provider, turn on CAPTCHA bot protection and Leaked Password Protection (HIBP), and set idle/absolute session timeouts in the dashboard.
 
 ### 4. Local web build check
 ```bash
@@ -105,4 +106,4 @@ bash tool/vercel_build.sh
 ```
 
 ### 5. Cross-origin isolation and headers
-`vercel.json` sets `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`, `Strict-Transport-Security`, `Permissions-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `X-Frame-Options: DENY`, and `Content-Type: application/wasm` for `.wasm` files alongside local CanvasKit bundling (`--no-web-resources-cdn`). After deploying, run `window.crossOriginIsolated` in browser DevTools and confirm it returns `true` so Drift uses OPFS storage.
+`vercel.json` sets `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`, `Content-Security-Policy`, `Strict-Transport-Security`, `Permissions-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `X-Frame-Options: DENY`, and `Content-Type: application/wasm` for `.wasm` files alongside local CanvasKit and Roboto font bundling (`--no-web-resources-cdn`). After deploying, run `window.crossOriginIsolated` in browser DevTools and confirm it returns `true` so Drift uses OPFS storage.

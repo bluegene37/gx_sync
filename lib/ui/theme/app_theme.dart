@@ -241,7 +241,9 @@ class AppTheme {
       surfaceContainerHigh: surfaceHigh,
       surfaceContainerHighest: surfaceHigh,
       onSurfaceVariant: textSecondary,
-      outline: border,
+      // Gene - Dec, 25, 2026: use 3:1 controlBorder for outline while keeping hairline on outlineVariant
+      outline: controlBorder,
+      // outline: border,
       outlineVariant: border,
       error: isDark ? AppColors.criticalDark : AppColors.critical,
       errorContainer: AppColors.alertDeep,
@@ -258,6 +260,8 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
+      // Gene - Dec, 25, 2026: use bundled Roboto so peso and other currency glyphs render offline
+      fontFamily: 'Roboto',
       // Gene - Dec, 23, 2026: keep padded 48dp hit targets across desktop and web too
       materialTapTargetSize: MaterialTapTargetSize.padded,
       colorScheme: colorScheme,
@@ -290,7 +294,9 @@ class AppTheme {
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) return Colors.white;
+          // Gene - Dec, 25, 2026: use onAccent for selected switch thumb so dark mode meets 3:1 contrast
+          if (states.contains(WidgetState.selected)) return onAccent;
+          // if (states.contains(WidgetState.selected)) return Colors.white;
           return isDark ? AppColors.textDarkMuted : AppColors.inkMuted;
         }),
         trackColor: WidgetStateProperty.resolveWith((states) {
@@ -302,6 +308,18 @@ class AppTheme {
           return controlBorder;
         }),
       ),
+      // Gene - Dec, 25, 2026: give ChoiceChips a 3:1 border in both light and dark modes
+      chipTheme: ChipThemeData(
+        side: WidgetStateBorderSide.resolveWith((states) {
+          if (states.contains(WidgetState.focused)) {
+            return BorderSide(color: textPrimary, width: 2.0);
+          }
+          if (states.contains(WidgetState.selected)) {
+            return BorderSide(color: accent, width: 1.2);
+          }
+          return BorderSide(color: controlBorder, width: 1.0);
+        }),
+      ),
       segmentedButtonTheme: SegmentedButtonThemeData(
         style: ButtonStyle(
           backgroundColor: WidgetStateProperty.resolveWith((states) {
@@ -309,6 +327,10 @@ class AppTheme {
             return recess;
           }),
           foregroundColor: WidgetStateProperty.resolveWith((states) {
+            // Gene - Dec, 25, 2026: dim disabled segments instead of painting them active
+            if (states.contains(WidgetState.disabled)) {
+              return textSecondary.withValues(alpha: 0.45);
+            }
             if (states.contains(WidgetState.selected)) return onAccent;
             return textSecondary;
           }),
@@ -317,9 +339,16 @@ class AppTheme {
           padding: const WidgetStatePropertyAll(
             EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           ),
-          side: WidgetStatePropertyAll(
-            BorderSide(color: controlBorder, width: 1.0),
-          ),
+          // Gene - Dec, 25, 2026: draw a clear 2px focus ring on keyboard focus
+          side: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.focused)) {
+              return BorderSide(color: textPrimary, width: 2.0);
+            }
+            return BorderSide(color: controlBorder, width: 1.0);
+          }),
+          // side: WidgetStatePropertyAll(
+          //   BorderSide(color: controlBorder, width: 1.0),
+          // ),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(controlRadius),
@@ -327,39 +356,99 @@ class AppTheme {
           ),
         ),
       ),
+      // Gene - Dec, 25, 2026: add 2px focus borders across filled, outlined, and text buttons
       filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          backgroundColor: accent,
-          foregroundColor: onAccent,
-          elevation: 0,
-          minimumSize: const Size(48, 48),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(controlRadius),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-        ),
+        style:
+            FilledButton.styleFrom(
+              backgroundColor: accent,
+              foregroundColor: onAccent,
+              elevation: 0,
+              minimumSize: const Size(48, 48),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(controlRadius),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              textStyle: const TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+              ),
+            ).copyWith(
+              side: WidgetStateProperty.resolveWith((states) {
+                if (states.contains(WidgetState.focused)) {
+                  return BorderSide(color: textPrimary, width: 2.0);
+                }
+                return BorderSide.none;
+              }),
+            ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size(48, 48),
-          side: BorderSide(color: controlBorder, width: 1.0),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(controlRadius),
-          ),
-        ),
+        style:
+            OutlinedButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              side: BorderSide(color: controlBorder, width: 1.0),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(controlRadius),
+              ),
+            ).copyWith(
+              side: WidgetStateProperty.resolveWith((states) {
+                if (states.contains(WidgetState.focused)) {
+                  return BorderSide(color: accent, width: 2.0);
+                }
+                return BorderSide(color: controlBorder, width: 1.0);
+              }),
+            ),
       ),
       textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(
-          minimumSize: const Size(48, 48),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(controlRadius),
-          ),
-        ),
+        style:
+            TextButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(controlRadius),
+              ),
+            ).copyWith(
+              side: WidgetStateProperty.resolveWith((states) {
+                if (states.contains(WidgetState.focused)) {
+                  return BorderSide(color: accent, width: 2.0);
+                }
+                return BorderSide.none;
+              }),
+            ),
       ),
+      // filledButtonTheme: FilledButtonThemeData(
+      //   style: FilledButton.styleFrom(
+      //     backgroundColor: accent,
+      //     foregroundColor: onAccent,
+      //     elevation: 0,
+      //     minimumSize: const Size(48, 48),
+      //     shape: RoundedRectangleBorder(
+      //       borderRadius: BorderRadius.circular(controlRadius),
+      //     ),
+      //     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      //     textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+      //   ),
+      // ),
+      // outlinedButtonTheme: OutlinedButtonThemeData(
+      //   style: OutlinedButton.styleFrom(
+      //     minimumSize: const Size(48, 48),
+      //     side: BorderSide(color: controlBorder, width: 1.0),
+      //     shape: RoundedRectangleBorder(
+      //       borderRadius: BorderRadius.circular(controlRadius),
+      //     ),
+      //   ),
+      // ),
+      // textButtonTheme: TextButtonThemeData(
+      //   style: TextButton.styleFrom(
+      //     minimumSize: const Size(48, 48),
+      //     shape: RoundedRectangleBorder(
+      //       borderRadius: BorderRadius.circular(controlRadius),
+      //     ),
+      //   ),
+      // ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: recess,
+        // Gene - Dec, 25, 2026: keep form inputs at least 48dp tall for touch accessibility
+        constraints: const BoxConstraints(minHeight: 48),
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 12,
           vertical: 10,

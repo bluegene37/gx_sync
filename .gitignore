@@ -58,6 +58,9 @@ app.*.map.json
 *.crt
 *.keystore
 *.jks
+# Gene - Dec, 25, 2026: keep local Android release signing config out of git
+android/key.properties
+key.properties
 config.ini
 supabase/.temp/
 .agents/

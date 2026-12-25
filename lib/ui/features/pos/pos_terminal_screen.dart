@@ -1,4 +1,6 @@
 import 'package:collection/collection.dart';
+// Gene - Dec, 25, 2026: import services for digits-only quantity input formatting
+import 'package:flutter/services.dart';
 import 'package:genexync/core/models/pos_sale.dart';
 import 'package:genexync/core/models/product_catalog.dart';
 import 'package:genexync/core/models/stock_node.dart';
@@ -279,6 +281,8 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                   TextFormField(
                     initialValue: qtyText,
                     keyboardType: TextInputType.number,
+                    // Gene - Dec, 25, 2026: restrict replenish qty to positive digits within safe bounds
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     onChanged: (v) {
                       qtyText = v;
                       if (qtyError != null) {
@@ -301,9 +305,10 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
               FilledButton(
                 onPressed: () {
                   final qty = int.tryParse(qtyText.trim()) ?? 0;
-                  if (qty <= 0) {
+                  if (qty <= 0 || qty > InventoryRepository.maxInputQty) {
                     setDialogState(
-                      () => qtyError = 'Enter a whole number greater than 0.',
+                      () => qtyError =
+                          'Enter a whole number between 1 and ${InventoryRepository.maxInputQty}.',
                     );
                     return;
                   }
@@ -412,6 +417,10 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                                 key: ValueKey('ret-qty-$i'),
                                 initialValue: qtyText[i],
                                 keyboardType: TextInputType.number,
+                                // Gene - Dec, 25, 2026: restrict return qty input to digits
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.digitsOnly,
+                                ],
                                 // Gene - Dec, 23, 2026: attach valid return range error directly to the field
                                 decoration: InputDecoration(
                                   labelText: 'Return Qty',
@@ -472,8 +481,13 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
     if (confirmed != true) return;
 
     final returnLines = <PosReturnLineInput>[];
+    // Gene - Dec, 25, 2026: only mark local sale refunded when every sold unit is included in this return
+    var allSoldReturned = sale.lines.isNotEmpty;
     for (var i = 0; i < sale.lines.length; i++) {
       final q = int.tryParse(qtyText[i]!.trim()) ?? 0;
+      if (q < sale.lines[i].inputQty) {
+        allSoldReturned = false;
+      }
       if (q > 0) {
         returnLines.add(
           PosReturnLineInput(
@@ -492,9 +506,16 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
         deviceId: widget.workspace.deviceId,
         terminal: terminal,
         originalSaleId: sale.id,
-        markRefunded: markRefunded,
+        markRefunded: markRefunded && allSoldReturned,
         lines: returnLines,
       );
+      // await widget.workspace.posCartStore.submitReturn(
+      //   deviceId: widget.workspace.deviceId,
+      //   terminal: terminal,
+      //   originalSaleId: sale.id,
+      //   markRefunded: markRefunded,
+      //   lines: returnLines,
+      // );
       _showSnack('Return posted for ${sale.receiptNo}.');
       if (_mode == 1) await _loadCloudSales(terminal.id);
     } on OfflineModeDisabledException catch (e) {
@@ -759,15 +780,25 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                                   FilledButton.tonal(
                                     onPressed: () =>
                                         ws.posCartStore.addProduct(prod),
-                                    child: Text('+ ${prod.baseUom}'),
+                                    child: Semantics(
+                                      label:
+                                          'Add ${prod.name} ${prod.baseUom} to cart',
+                                      excludeSemantics: true,
+                                      child: Text('+ ${prod.baseUom}'),
+                                    ),
                                   )
                                 else
                                   for (final u in uoms)
                                     OutlinedButton(
                                       onPressed: () => ws.posCartStore
                                           .addProduct(prod, uom: u),
-                                      child: Text(
-                                        '+ ${u.uomCode} (${GxFormatters.formatMinor(u.sellPriceMinor ?? prod.priceMinor * u.multiplierToBase, symbol: currency)})',
+                                      child: Semantics(
+                                        label:
+                                            'Add ${prod.name} ${u.name} (${GxFormatters.formatMinor(u.sellPriceMinor ?? prod.priceMinor * u.multiplierToBase, symbol: currency)}) to cart',
+                                        excludeSemantics: true,
+                                        child: Text(
+                                          '+ ${u.uomCode} (${GxFormatters.formatMinor(u.sellPriceMinor ?? prod.priceMinor * u.multiplierToBase, symbol: currency)})',
+                                        ),
                                       ),
                                     ),
                               ],
@@ -790,9 +821,12 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      'Cart (${ws.posCartStore.totalItems.value})',
-                      style: theme.textTheme.titleMedium,
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        'Cart (${ws.posCartStore.totalItems.value})',
+                        style: theme.textTheme.titleMedium,
+                      ),
                     ),
                   ),
                   if (cartLines.isNotEmpty)
@@ -932,24 +966,28 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                     },
                   ),
               const Divider(height: 20),
-              // Gene - Dec, 23, 2026: wrap cart total row to avoid 0.55px overflow at 375px with 1.5x text
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  Text('Total', style: theme.textTheme.titleMedium),
-                  Text(
-                    GxFormatters.formatMinor(
-                      ws.posCartStore.subtotalMinor.value,
-                      symbol: currency,
+              // Gene - Dec, 25, 2026: announce live cart total updates to screen readers
+              Semantics(
+                container: true,
+                liveRegion: true,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    Text('Total', style: theme.textTheme.titleMedium),
+                    Text(
+                      GxFormatters.formatMinor(
+                        ws.posCartStore.subtotalMinor.value,
+                        symbol: currency,
+                      ),
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
-                    style: theme.textTheme.headlineSmall?.copyWith(
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
               // Row(
               //   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -984,10 +1022,18 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
           ),
         );
 
+        // Gene - Dec, 25, 2026: filter local sales to the active terminal and let server sales win on merge
+        final localForTerminal = ws.posCartStore.recentSales.value.where(
+          (s) => s.posTerminalId == terminal.id,
+        );
         final mergedSales = <String, PosSale>{
+          for (final s in localForTerminal) s.id: s,
           for (final s in _cloudSales) s.id: s,
-          for (final s in ws.posCartStore.recentSales.value) s.id: s,
         }.values.toList()..sort((a, b) => b.soldAt.compareTo(a.soldAt));
+        // final mergedSales = <String, PosSale>{
+        //   for (final s in _cloudSales) s.id: s,
+        //   for (final s in ws.posCartStore.recentSales.value) s.id: s,
+        // }.values.toList()..sort((a, b) => b.soldAt.compareTo(a.soldAt));
 
         final receiptsPane = NeumorphicSurface(
           padding: const EdgeInsets.all(16),
@@ -1000,9 +1046,12 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  Text(
-                    'Recent Receipts & Returns',
-                    style: theme.textTheme.titleMedium,
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      'Recent Receipts & Returns',
+                      style: theme.textTheme.titleMedium,
+                    ),
                   ),
                   OutlinedButton.icon(
                     onPressed: _loadingCloudSales
@@ -1052,8 +1101,11 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                               ),
                             ],
                           ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
+                          // Gene - Dec, 25, 2026: wrap status badge and Return button for narrow screens and large text
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               GenexyncStatusBadge(
                                 label: sale.status.wire,
@@ -1061,8 +1113,7 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                                     ? statusColors.synced
                                     : statusColors.warning,
                               ),
-                              if (sale.status == PosSaleStatus.completed) ...[
-                                const SizedBox(width: 8),
+                              if (sale.status == PosSaleStatus.completed)
                                 OutlinedButton(
                                   onPressed: () => _openReturnDialog(
                                     sale,
@@ -1072,11 +1123,39 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                                         terminal,
                                     productById,
                                   ),
-                                  child: const Text('Return'),
+                                  child: Semantics(
+                                    label: 'Return items for ${sale.receiptNo}',
+                                    excludeSemantics: true,
+                                    child: const Text('Return'),
+                                  ),
                                 ),
-                              ],
                             ],
                           ),
+                          // Row(
+                          //   mainAxisSize: MainAxisSize.min,
+                          //   children: [
+                          //     GenexyncStatusBadge(
+                          //       label: sale.status.wire,
+                          //       color: sale.status == PosSaleStatus.completed
+                          //           ? statusColors.synced
+                          //           : statusColors.warning,
+                          //     ),
+                          //     if (sale.status == PosSaleStatus.completed) ...[
+                          //       const SizedBox(width: 8),
+                          //       OutlinedButton(
+                          //         onPressed: () => _openReturnDialog(
+                          //           sale,
+                          //           terminals.firstWhereOrNull(
+                          //                 (t) => t.id == sale.posTerminalId,
+                          //               ) ??
+                          //               terminal,
+                          //           productById,
+                          //         ),
+                          //         child: const Text('Return'),
+                          //       ),
+                          //     ],
+                          //   ],
+                          // ),
                         ],
                       ),
                     ),
@@ -1088,6 +1167,45 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
         return LayoutBuilder(
           builder: (context, constraints) {
             final isWide = constraints.maxWidth >= 860;
+            // Gene - Dec, 25, 2026: keep POS terminal/mode header visible on wide screens while panes scroll
+            if (isWide) {
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    headerCard,
+                    const SizedBox(height: 16),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        // Gene - Dec, 25, 2026: reset scroll position when switching between Register and Receipts
+                        key: ValueKey('pos-scroll-$_mode'),
+                        padding: const EdgeInsets.only(bottom: 20),
+                        child: _mode == 1
+                            ? receiptsPane
+                            : Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  // Gene - Dec, 23, 2026: group catalog and cart panes for keyboard navigation
+                                  Expanded(
+                                    flex: 3,
+                                    child: FocusTraversalGroup(
+                                      child: catalogPane,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 16),
+                                  Expanded(
+                                    flex: 2,
+                                    child: FocusTraversalGroup(child: cartPane),
+                                  ),
+                                ],
+                              ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }
             return SingleChildScrollView(
               padding: const EdgeInsets.all(20),
               child: Column(
@@ -1097,22 +1215,6 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
                   const SizedBox(height: 16),
                   if (_mode == 1)
                     receiptsPane
-                  else if (isWide)
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // Gene - Dec, 23, 2026: group catalog and cart panes for keyboard navigation
-                        Expanded(
-                          flex: 3,
-                          child: FocusTraversalGroup(child: catalogPane),
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          flex: 2,
-                          child: FocusTraversalGroup(child: cartPane),
-                        ),
-                      ],
-                    )
                   else ...[
                     catalogPane,
                     const SizedBox(height: 16),
@@ -1123,6 +1225,30 @@ class _PosTerminalScreenState extends State<PosTerminalScreen> {
             );
           },
         );
+        // return LayoutBuilder(
+        //   builder: (context, constraints) {
+        //     final isWide = constraints.maxWidth >= 860;
+        //     return SingleChildScrollView(
+        //       padding: const EdgeInsets.all(20),
+        //       child: Column(
+        //         crossAxisAlignment: CrossAxisAlignment.stretch,
+        //         children: [
+        //           headerCard,
+        //           const SizedBox(height: 16),
+        //           if (_mode == 1)
+        //             receiptsPane
+        //           else if (isWide)
+        //             Row(...)
+        //           else ...[
+        //             catalogPane,
+        //             const SizedBox(height: 16),
+        //             cartPane,
+        //           ],
+        //         ],
+        //       ),
+        //     );
+        //   },
+        // );
       },
     );
   }

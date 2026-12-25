@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 // import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
 
 class KpiCard extends StatelessWidget {
+  // Gene - Dec, 25, 2026: accept optional onTap so clickable KPI cards paint visible focus and ripple
   const KpiCard({
     super.key,
     required this.label,
@@ -12,6 +13,7 @@ class KpiCard extends StatelessWidget {
     required this.icon,
     this.accentColor,
     this.subtitle,
+    this.onTap,
   });
 
   final String label;
@@ -19,6 +21,7 @@ class KpiCard extends StatelessWidget {
   final IconData icon;
   final Color? accentColor;
   final String? subtitle;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -30,6 +33,7 @@ class KpiCard extends StatelessWidget {
     return MergeSemantics(
       child: NeumorphicSurface(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        onTap: onTap,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,

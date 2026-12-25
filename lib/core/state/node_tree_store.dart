@@ -14,6 +14,9 @@ class NodeTreeStore {
   NodeTreeStore({required AppDatabase db, required String orgId}) {
     nodes = signal<List<StockNode>>(const []);
     terminals = signal<List<PosTerminal>>(const []);
+    // Gene - Dec, 25, 2026: keep unfiltered node and terminal lists for setup reactivation
+    allNodes = signal<List<StockNode>>(const []);
+    allTerminals = signal<List<PosTerminal>>(const []);
     selectedNodeId = signal<String?>(null);
     activeTerminalId = signal<String?>(null);
 
@@ -21,9 +24,21 @@ class NodeTreeStore {
       () => nodes.value.where((n) => !n.isSystem && n.isActive).toList(),
     );
 
-    rootNodes = computed(
-      () => physicalNodes.value.where((n) => n.parentId == null).toList(),
+    allPhysicalNodes = computed(
+      () => allNodes.value.where((n) => !n.isSystem).toList(),
     );
+
+    // Gene - Dec, 25, 2026: surface active nodes as roots when their parent is missing or inactive
+    rootNodes = computed(() {
+      final active = physicalNodes.value;
+      final activeIds = {for (final n in active) n.id};
+      return active
+          .where((n) => n.parentId == null || !activeIds.contains(n.parentId))
+          .toList();
+    });
+    // rootNodes = computed(
+    //   () => physicalNodes.value.where((n) => n.parentId == null).toList(),
+    // );
 
     childrenByParent = computed(() {
       final map = <String, List<StockNode>>{};
@@ -53,14 +68,23 @@ class NodeTreeStore {
     _terminalsSub = db.catalogDao.watchTerminals(orgId).listen((list) {
       terminals.value = list;
     });
+    _allNodesSub = db.catalogDao.watchAllNodes(orgId).listen((list) {
+      allNodes.value = list;
+    });
+    _allTerminalsSub = db.catalogDao.watchAllTerminals(orgId).listen((list) {
+      allTerminals.value = list;
+    });
   }
 
   late final Signal<List<StockNode>> nodes;
   late final Signal<List<PosTerminal>> terminals;
+  late final Signal<List<StockNode>> allNodes;
+  late final Signal<List<PosTerminal>> allTerminals;
   late final Signal<String?> selectedNodeId;
   late final Signal<String?> activeTerminalId;
 
   late final Computed<List<StockNode>> physicalNodes;
+  late final Computed<List<StockNode>> allPhysicalNodes;
   late final Computed<List<StockNode>> rootNodes;
   late final Computed<Map<String, List<StockNode>>> childrenByParent;
   late final Computed<PosTerminal?> activeTerminal;
@@ -68,6 +92,8 @@ class NodeTreeStore {
 
   StreamSubscription<List<StockNode>>? _nodesSub;
   StreamSubscription<List<PosTerminal>>? _terminalsSub;
+  StreamSubscription<List<StockNode>>? _allNodesSub;
+  StreamSubscription<List<PosTerminal>>? _allTerminalsSub;
 
   void selectNode(String? nodeId) {
     batch(() {
@@ -98,5 +124,7 @@ class NodeTreeStore {
   Future<void> dispose() async {
     await _nodesSub?.cancel();
     await _terminalsSub?.cancel();
+    await _allNodesSub?.cancel();
+    await _allTerminalsSub?.cancel();
   }
 }

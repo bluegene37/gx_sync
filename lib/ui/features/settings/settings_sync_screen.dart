@@ -38,6 +38,60 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
     }
   }
 
+  // Gene - Dec, 25, 2026: warn before signing out while offline outbox events are still unsynced
+  Future<void> _handleSignOut() async {
+    final ws = widget.workspace;
+    final pending = ws.syncStatusStore.pendingCount.value;
+    if (pending <= 0) {
+      await widget.sessionStore.signOut();
+      return;
+    }
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Unsynced Offline Events'),
+        content: Text(
+          'You have $pending queued offline event(s) not synced yet. '
+          'Signing out will clear local cached data on this device.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop('cancel'),
+            child: const Text('Cancel'),
+          ),
+          OutlinedButton(
+            onPressed: () => Navigator.of(context).pop('discard'),
+            child: const Text('Discard & Sign Out'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop('sync'),
+            child: const Text('Sync & Sign Out'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || action == null || action == 'cancel') return;
+
+    if (action == 'sync') {
+      await ws.syncStatusStore.syncNow();
+      if (!mounted) return;
+      final remaining = ws.syncStatusStore.pendingCount.value;
+      if (remaining > 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Still $remaining unsynced event(s). Connect to the internet or choose Discard & Sign Out.',
+            ),
+          ),
+        );
+        return;
+      }
+    }
+
+    await widget.sessionStore.signOut();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -72,27 +126,33 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Gene - Dec, 23, 2026: wrap header so large text scale doesn't squeeze Sync Now button
-                        Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 12,
-                          runSpacing: 8,
-                          children: [
-                            Text(
-                              'Sync Engine & Outbox',
-                              style: theme.textTheme.titleMedium,
-                            ),
-                            FilledButton.icon(
-                              onPressed: isSyncing
-                                  ? null
-                                  : () => ws.syncStatusStore.syncNow(),
-                              icon: const Icon(Icons.sync_rounded, size: 16),
-                              label: Text(
-                                isSyncing ? 'Syncing...' : 'Sync Now',
+                        // Gene - Dec, 25, 2026: stretch header Wrap so Sync Now right-aligns cleanly across the card
+                        SizedBox(
+                          width: double.infinity,
+                          child: Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 12,
+                            runSpacing: 8,
+                            children: [
+                              Semantics(
+                                header: true,
+                                child: Text(
+                                  'Sync Engine & Outbox',
+                                  style: theme.textTheme.titleMedium,
+                                ),
                               ),
-                            ),
-                          ],
+                              FilledButton.icon(
+                                onPressed: isSyncing
+                                    ? null
+                                    : () => ws.syncStatusStore.syncNow(),
+                                icon: const Icon(Icons.sync_rounded, size: 16),
+                                label: Text(
+                                  isSyncing ? 'Syncing...' : 'Sync Now',
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                         const SizedBox(height: 12),
                         Semantics(
@@ -226,9 +286,12 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'Device Settings',
-                          style: theme.textTheme.titleMedium,
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            'Device Settings',
+                            style: theme.textTheme.titleMedium,
+                          ),
                         ),
                         const SizedBox(height: 8),
                         SwitchListTile(
@@ -250,31 +313,76 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                           ),
                         ),
                         const SizedBox(height: 10),
-                        SegmentedButton<ThemeMode>(
-                          segments: const [
-                            ButtonSegment(
-                              value: ThemeMode.system,
-                              label: Text('System'),
-                              icon: Icon(
-                                Icons.brightness_auto_outlined,
-                                size: 16,
-                              ),
-                            ),
-                            ButtonSegment(
-                              value: ThemeMode.light,
-                              label: Text('Light'),
-                              icon: Icon(Icons.light_mode_outlined, size: 16),
-                            ),
-                            ButtonSegment(
-                              value: ThemeMode.dark,
-                              label: Text('Dark'),
-                              icon: Icon(Icons.dark_mode_outlined, size: 16),
-                            ),
-                          ],
-                          selected: {mode},
-                          onSelectionChanged: (sel) =>
-                              ws.settingsStore.setThemeMode(sel.first),
+                        // Gene - Dec, 25, 2026: omit segment icons on compact phones so System never breaks mid-word
+                        Builder(
+                          builder: (context) {
+                            final isCompact =
+                                MediaQuery.sizeOf(context).width < 480;
+                            return SegmentedButton<ThemeMode>(
+                              showSelectedIcon: !isCompact,
+                              segments: [
+                                ButtonSegment(
+                                  value: ThemeMode.system,
+                                  label: const Text('System'),
+                                  icon: isCompact
+                                      ? null
+                                      : const Icon(
+                                          Icons.brightness_auto_outlined,
+                                          size: 16,
+                                        ),
+                                ),
+                                ButtonSegment(
+                                  value: ThemeMode.light,
+                                  label: const Text('Light'),
+                                  icon: isCompact
+                                      ? null
+                                      : const Icon(
+                                          Icons.light_mode_outlined,
+                                          size: 16,
+                                        ),
+                                ),
+                                ButtonSegment(
+                                  value: ThemeMode.dark,
+                                  label: const Text('Dark'),
+                                  icon: isCompact
+                                      ? null
+                                      : const Icon(
+                                          Icons.dark_mode_outlined,
+                                          size: 16,
+                                        ),
+                                ),
+                              ],
+                              selected: {mode},
+                              onSelectionChanged: (sel) =>
+                                  ws.settingsStore.setThemeMode(sel.first),
+                            );
+                          },
                         ),
+                        // SegmentedButton<ThemeMode>(
+                        //   segments: const [
+                        //     ButtonSegment(
+                        //       value: ThemeMode.system,
+                        //       label: Text('System'),
+                        //       icon: Icon(
+                        //         Icons.brightness_auto_outlined,
+                        //         size: 16,
+                        //       ),
+                        //     ),
+                        //     ButtonSegment(
+                        //       value: ThemeMode.light,
+                        //       label: Text('Light'),
+                        //       icon: Icon(Icons.light_mode_outlined, size: 16),
+                        //     ),
+                        //     ButtonSegment(
+                        //       value: ThemeMode.dark,
+                        //       label: Text('Dark'),
+                        //       icon: Icon(Icons.dark_mode_outlined, size: 16),
+                        //     ),
+                        //   ],
+                        //   selected: {mode},
+                        //   onSelectionChanged: (sel) =>
+                        //       ws.settingsStore.setThemeMode(sel.first),
+                        // ),
                         // Gene - Dec, 20, 2026: add currency symbol selector and show persistent device id
                         const Divider(height: 22),
                         Text(
@@ -284,7 +392,7 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                           ),
                         ),
                         const SizedBox(height: 10),
-                        // Gene - Dec, 23, 2026: give currency chips descriptive labels for screen readers
+                        // Gene - Dec, 25, 2026: replace chip label semantics cleanly without double announcement
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
@@ -296,17 +404,18 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                               ('£', 'British Pound (£)'),
                               ('¥', 'Japanese Yen (¥)'),
                             ])
-                              Semantics(
-                                label: entry.$2,
-                                child: ChoiceChip(
-                                  label: Text(entry.$1),
-                                  tooltip: entry.$2,
-                                  selected:
-                                      ws.settingsStore.currencySymbol.value ==
-                                      entry.$1,
-                                  onSelected: (_) => ws.settingsStore
-                                      .setCurrencySymbol(entry.$1),
+                              ChoiceChip(
+                                label: Semantics(
+                                  label: entry.$2,
+                                  excludeSemantics: true,
+                                  child: Text(entry.$1),
                                 ),
+                                tooltip: entry.$2,
+                                selected:
+                                    ws.settingsStore.currencySymbol.value ==
+                                    entry.$1,
+                                onSelected: (_) => ws.settingsStore
+                                    .setCurrencySymbol(entry.$1),
                               ),
                           ],
                         ),
@@ -336,9 +445,12 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  ws.org.name,
-                                  style: theme.textTheme.titleMedium,
+                                Semantics(
+                                  header: true,
+                                  child: Text(
+                                    ws.org.name,
+                                    style: theme.textTheme.titleMedium,
+                                  ),
                                 ),
                                 Text(
                                   '${ws.isDemoMode ? 'Local Demo Workspace' : 'Supabase Cloud'} · Role: ${ws.org.role}',
@@ -349,7 +461,8 @@ class _SettingsSyncScreenState extends State<SettingsSyncScreen> {
                               ],
                             ),
                             OutlinedButton.icon(
-                              onPressed: widget.sessionStore.signOut,
+                              onPressed: _handleSignOut,
+                              // onPressed: widget.sessionStore.signOut,
                               icon: const Icon(Icons.logout_rounded, size: 16),
                               label: Text(
                                 ws.isDemoMode ? 'Exit Demo' : 'Sign Out',

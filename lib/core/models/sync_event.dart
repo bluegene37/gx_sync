@@ -626,7 +626,29 @@ class ServerStockBalance {
   }
 }
 
+// Gene - Dec, 25, 2026: model deleted master rows emitted by sync_pull_changes
+class SyncTombstone {
+  const SyncTombstone({
+    required this.tableName,
+    required this.recordId,
+    required this.syncSeq,
+  });
+
+  final String tableName;
+  final String recordId;
+  final int syncSeq;
+
+  factory SyncTombstone.fromJson(Map<String, dynamic> json) {
+    return SyncTombstone(
+      tableName: json['table_name'] as String,
+      recordId: json['record_id'] as String,
+      syncSeq: (json['sync_seq'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 class SyncPullResponse {
+  // Gene - Dec, 25, 2026: include tombstones list so offline Drift caches drop deleted rows
   const SyncPullResponse({
     required this.nextCursor,
     required this.hasMore,
@@ -639,6 +661,7 @@ class SyncPullResponse {
     this.stockTransfers = const [],
     this.stockTransferLines = const [],
     this.stockDiscrepancies = const [],
+    this.tombstones = const [],
   });
 
   final int nextCursor;
@@ -652,6 +675,7 @@ class SyncPullResponse {
   final List<StockTransfer> stockTransfers;
   final List<StockTransferLine> stockTransferLines;
   final List<StockDiscrepancy> stockDiscrepancies;
+  final List<SyncTombstone> tombstones;
 
   factory SyncPullResponse.fromJson(Map<String, dynamic> json) {
     final changes = (json['changes'] as Map<String, dynamic>?) ?? const {};
@@ -683,6 +707,23 @@ class SyncPullResponse {
         'stock_discrepancies',
         StockDiscrepancy.fromJson,
       ),
+      tombstones: parseList('tombstones', SyncTombstone.fromJson),
     );
   }
 }
+// class SyncPullResponse {
+//   const SyncPullResponse({
+//     required this.nextCursor,
+//     required this.hasMore,
+//     this.stockNodes = const [],
+//     this.posTerminals = const [],
+//     this.products = const [],
+//     this.productUoms = const [],
+//     this.productBarcodes = const [],
+//     this.stockBalances = const [],
+//     this.stockTransfers = const [],
+//     this.stockTransferLines = const [],
+//     this.stockDiscrepancies = const [],
+//   });
+//   ...
+// }

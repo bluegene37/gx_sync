@@ -188,6 +188,23 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
               ack.idempotencyKey,
               'voided',
             );
+            // Gene - Dec, 25, 2026: undo optimistic refunded flag if a pos_return is rejected
+          } else if (outboxRow.eventType == 'pos_return') {
+            try {
+              final raw = jsonDecode(outboxRow.payloadJson);
+              if (raw is Map) {
+                final payload = raw['payload'];
+                if (payload is Map &&
+                    payload['mark_refunded'] == true &&
+                    payload['original_sale_id'] is String) {
+                  await db.transferDao.restoreRefundedLocalSale(
+                    payload['original_sale_id'] as String,
+                  );
+                }
+              }
+            } catch (_) {
+              // Ignore malformed payload JSON during rollback.
+            }
           }
         }
         // // Gene - Dec, 20, 2026: look up rejected event type so optimistic transfers and sales roll back
@@ -424,6 +441,37 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
               ),
           ]);
         }
+
+        // Gene - Dec, 25, 2026: remove locally cached master rows deleted on the server
+        for (final tomb in page.tombstones) {
+          switch (tomb.tableName) {
+            case 'stock_nodes':
+              b.deleteWhere(
+                stockNodesTable,
+                (t) => t.orgId.equals(orgId) & t.id.equals(tomb.recordId),
+              );
+            case 'pos_terminals':
+              b.deleteWhere(
+                posTerminalsTable,
+                (t) => t.orgId.equals(orgId) & t.id.equals(tomb.recordId),
+              );
+            case 'products':
+              b.deleteWhere(
+                productsTable,
+                (t) => t.orgId.equals(orgId) & t.id.equals(tomb.recordId),
+              );
+            case 'product_uoms':
+              b.deleteWhere(
+                productUomsTable,
+                (t) => t.orgId.equals(orgId) & t.id.equals(tomb.recordId),
+              );
+            case 'product_barcodes':
+              b.deleteWhere(
+                productBarcodesTable,
+                (t) => t.orgId.equals(orgId) & t.id.equals(tomb.recordId),
+              );
+          }
+        }
       });
 
       await into(syncCursorsTable).insertOnConflictUpdate(
@@ -507,6 +555,26 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
       await (delete(
         syncCursorsTable,
       )..where((t) => t.orgId.equals(orgId))).go();
+    });
+  }
+
+  // Gene - Dec, 25, 2026: wipe all cached tenant tables on sign-out or user switch so multi-org devices never leak data
+  Future<void> clearAllOrgData() async {
+    await transaction(() async {
+      await delete(localPosSaleLinesTable).go();
+      await delete(localPosSalesTable).go();
+      await delete(stockTransferLinesTable).go();
+      await delete(stockTransfersTable).go();
+      await delete(stockDiscrepanciesTable).go();
+      await delete(stockBalancesTable).go();
+      await delete(productBarcodesTable).go();
+      await delete(productUomsTable).go();
+      await delete(productsTable).go();
+      await delete(posTerminalsTable).go();
+      await delete(stockNodesTable).go();
+      await delete(localPendingDeltasTable).go();
+      await delete(syncOutboxTable).go();
+      await delete(syncCursorsTable).go();
     });
   }
 }

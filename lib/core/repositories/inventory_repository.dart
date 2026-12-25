@@ -122,6 +122,10 @@ class InventoryRepository {
   // })  : _uuid = uuid ?? const Uuid(),
   //       _isOfflineModeEnabled = isOfflineModeEnabled;
 
+  // Gene - Dec, 25, 2026: cap input and base quantities so JS/int math never overflows
+  static const int maxInputQty = 1000000000;
+  static const int maxBaseQty = 1000000000000;
+
   final AppDatabase _db;
   final Uuid _uuid;
   final void Function()? onLocalMutation;
@@ -197,6 +201,7 @@ class InventoryRepository {
   //     this.onLocalMutation,
   //   }) : _uuid = uuid ?? const Uuid();
   //
+  //   // Gene - Dec, 25, 2026: cap input and base quantities so JS/int math never overflows
   //   final AppDatabase _db;
   //   final Uuid _uuid;
   //   final void Function()? onLocalMutation;
@@ -462,11 +467,22 @@ class InventoryRepository {
         'At least one line is required',
       );
     }
+    // Gene - Dec, 25, 2026: reject overflow quantities on transfer receive
     for (final line in lines) {
       if (line.receivedBase < 0 || line.damagedBase < 0) {
         throw ArgumentError('receivedBase and damagedBase must be >= 0');
       }
+      if (line.receivedBase > maxBaseQty ||
+          line.damagedBase > maxBaseQty ||
+          line.receivedBase + line.damagedBase > maxBaseQty) {
+        throw ArgumentError('receivedBase + damagedBase exceeds max limit');
+      }
     }
+    // for (final line in lines) {
+    //   if (line.receivedBase < 0 || line.damagedBase < 0) {
+    //     throw ArgumentError('receivedBase and damagedBase must be >= 0');
+    //   }
+    // }
 
     final existingLines = await _db.transferDao.getTransferLines(
       orgId,
@@ -640,13 +656,34 @@ class InventoryRepository {
         uomPriceMinor = uom.sellPriceMinor;
       }
 
-      final qtyBase = input.inputQty * multiplier;
+      // Gene - Dec, 25, 2026: validate quantity and line-total bounds before building POS sale
+      final qtyBase = _validatePositiveQty(input.inputQty, multiplier);
       final unitPriceMinor =
           input.unitPriceMinorOverride ??
           uomPriceMinor ??
           (product.priceMinor * multiplier);
+      if (unitPriceMinor < 0) {
+        throw ArgumentError.value(
+          unitPriceMinor,
+          'unitPriceMinor',
+          'Must be >= 0',
+        );
+      }
+      if (unitPriceMinor > 0 && input.inputQty > maxBaseQty ~/ unitPriceMinor) {
+        throw ArgumentError('Sale line total exceeds safe limit');
+      }
       final lineTotalMinor = unitPriceMinor * input.inputQty;
+      if (totalMinor > maxBaseQty - lineTotalMinor) {
+        throw ArgumentError('Sale total exceeds safe limit');
+      }
       totalMinor += lineTotalMinor;
+      // final qtyBase = input.inputQty * multiplier;
+      // final unitPriceMinor =
+      //     input.unitPriceMinorOverride ??
+      //     uomPriceMinor ??
+      //     (product.priceMinor * multiplier);
+      // final lineTotalMinor = unitPriceMinor * input.inputQty;
+      // totalMinor += lineTotalMinor;
 
       resolvedLines.add(
         PosSaleLine(
@@ -736,23 +773,39 @@ class InventoryRepository {
 
     final payloads = <PosReturnLinePayload>[];
     for (final input in lines) {
-      if (input.inputQty <= 0) {
-        throw ArgumentError.value(input.inputQty, 'inputQty', 'Must be > 0');
-      }
+      // Gene - Dec, 25, 2026: enforce max quantity bounds on POS returns
       final multiplier = await _resolveMultiplier(
         orgId,
         input.productId,
         input.productUomId,
       );
+      final qtyBase = _validatePositiveQty(input.inputQty, multiplier);
       payloads.add(
         PosReturnLinePayload(
           productId: input.productId,
           productUomId: input.productUomId,
           inputQty: input.inputQty,
-          qtyBase: input.inputQty * multiplier,
+          qtyBase: qtyBase,
           isDamaged: input.isDamaged,
         ),
       );
+      // if (input.inputQty <= 0) {
+      //   throw ArgumentError.value(input.inputQty, 'inputQty', 'Must be > 0');
+      // }
+      // final multiplier = await _resolveMultiplier(
+      //   orgId,
+      //   input.productId,
+      //   input.productUomId,
+      // );
+      // payloads.add(
+      //   PosReturnLinePayload(
+      //     productId: input.productId,
+      //     productUomId: input.productUomId,
+      //     inputQty: input.inputQty,
+      //     qtyBase: input.inputQty * multiplier,
+      //     isDamaged: input.isDamaged,
+      //   ),
+      // );
     }
 
     final idemKey = _uuid.v7();
@@ -798,9 +851,17 @@ class InventoryRepository {
     String? note,
     DateTime? occurredAt,
   }) async {
-    if (deltaBase == 0) {
-      throw ArgumentError.value(deltaBase, 'deltaBase', 'Must be non-zero');
+    // Gene - Dec, 25, 2026: cap adjustment delta to stay within safe integer bounds
+    if (deltaBase == 0 || deltaBase.abs() > maxBaseQty) {
+      throw ArgumentError.value(
+        deltaBase,
+        'deltaBase',
+        'Must be non-zero and within safe limits',
+      );
     }
+    // if (deltaBase == 0) {
+    //   throw ArgumentError.value(deltaBase, 'deltaBase', 'Must be non-zero');
+    // }
 
     final idemKey = _uuid.v7();
     // Gene - Dec, 6, 2026: route stock adjustment through _dispatchEvent
@@ -848,24 +909,57 @@ class InventoryRepository {
 
     final result = <MovementLinePayload>[];
     for (final input in inputs) {
-      if (input.inputQty <= 0) {
-        throw ArgumentError.value(input.inputQty, 'inputQty', 'Must be > 0');
-      }
+      // Gene - Dec, 25, 2026: enforce safe upper bounds on movement quantities
       final multiplier = await _resolveMultiplier(
         orgId,
         input.productId,
         input.uomId,
       );
+      final qtyBase = _validatePositiveQty(input.inputQty, multiplier);
       result.add(
         MovementLinePayload(
           productId: input.productId,
           inputUomId: input.uomId,
           inputQty: input.inputQty,
-          qtyBase: input.inputQty * multiplier,
+          qtyBase: qtyBase,
         ),
       );
+      // if (input.inputQty <= 0) {
+      //   throw ArgumentError.value(input.inputQty, 'inputQty', 'Must be > 0');
+      // }
+      // final multiplier = await _resolveMultiplier(
+      //   orgId,
+      //   input.productId,
+      //   input.uomId,
+      // );
+      // result.add(
+      //   MovementLinePayload(
+      //     productId: input.productId,
+      //     inputUomId: input.uomId,
+      //     inputQty: input.inputQty,
+      //     qtyBase: input.inputQty * multiplier,
+      //   ),
+      // );
     }
     return result;
+  }
+
+  int _validatePositiveQty(int inputQty, int multiplier) {
+    if (inputQty <= 0 || inputQty > maxInputQty) {
+      throw ArgumentError.value(
+        inputQty,
+        'inputQty',
+        'Must be between 1 and $maxInputQty',
+      );
+    }
+    if (multiplier <= 0 || inputQty > maxBaseQty ~/ multiplier) {
+      throw ArgumentError.value(
+        inputQty,
+        'inputQty',
+        'Base quantity exceeds safe limit of $maxBaseQty',
+      );
+    }
+    return inputQty * multiplier;
   }
 
   Future<int> _resolveMultiplier(

@@ -700,6 +700,28 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     if (existing == null || existing.orgId != orgId) {
       throw StateError('Stock node not found.');
     }
+    // Gene - Dec, 25, 2026: block deactivating a node while active children or POS terminals depend on it
+    if (!isActive) {
+      final hasActiveChild = _nodes.values.any(
+        (n) => n.orgId == orgId && n.parentId == nodeId && n.isActive,
+      );
+      if (hasActiveChild) {
+        throw StateError(
+          'NODE_HAS_ACTIVE_CHILDREN: deactivate or move child locations first.',
+        );
+      }
+      final hasActiveTerminal = _terminals.values.any(
+        (t) =>
+            t.orgId == orgId &&
+            t.isActive &&
+            (t.locationNodeId == nodeId || t.stockNodeId == nodeId),
+      );
+      if (hasActiveTerminal) {
+        throw StateError(
+          'NODE_HAS_ACTIVE_TERMINALS: deactivate attached POS terminals first.',
+        );
+      }
+    }
     final updated = StockNode(
       id: existing.id,
       orgId: existing.orgId,
@@ -991,6 +1013,13 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     final existing = _members[userId];
     if (existing == null || existing.orgId != orgId) {
       throw StateError('Member not found.');
+    }
+    // Gene - Dec, 25, 2026: require a branch scope for location_manager and cashier roles
+    if ((role == 'location_manager' || role == 'cashier') &&
+        scopedNodeId == null) {
+      throw StateError(
+        'SCOPE_REQUIRED: $role must be assigned a branch or location node.',
+      );
     }
     // Gene - Dec, 23, 2026: enforce valid scope node and protect last owner in demo mode
     if (scopedNodeId != null) {
@@ -1352,9 +1381,18 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
           ));
         }
 
+        // Gene - Dec, 25, 2026: count only dispatched lines when verifying complete transfer receipt
         final expectedCount = _transferLines.values
-            .where((l) => l.transferId == transferId && l.orgId == orgId)
+            .where(
+              (l) =>
+                  l.transferId == transferId &&
+                  l.orgId == orgId &&
+                  l.dispatchedBase > 0,
+            )
             .length;
+        // final expectedCount = _transferLines.values
+        //     .where((l) => l.transferId == transferId && l.orgId == orgId)
+        //     .length;
         if (seenProducts.length != expectedCount) {
           throw StateError(
             'INCOMPLETE_TRANSFER_RECEIVE: received ${seenProducts.length} of $expectedCount lines',
@@ -1680,25 +1718,60 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
             deviceId: deviceId,
           );
         }
-        if ((payload['mark_refunded'] as bool? ?? false) &&
-            origSaleId != null) {
+        // Gene - Dec, 25, 2026: mark sale refunded only after all sold units are returned
+        if (origSaleId != null) {
           final existing = _sales[origSaleId];
           if (existing != null && existing.status == PosSaleStatus.completed) {
-            _sales[origSaleId] = PosSale(
-              id: existing.id,
-              orgId: existing.orgId,
-              posTerminalId: existing.posTerminalId,
-              locationNodeId: existing.locationNodeId,
-              stockNodeId: existing.stockNodeId,
-              receiptNo: existing.receiptNo,
-              totalMinor: existing.totalMinor,
-              status: PosSaleStatus.refunded,
-              idempotencyKey: existing.idempotencyKey,
-              soldAt: existing.soldAt,
-              lines: existing.lines,
+            final totalSoldBase = existing.lines.fold<int>(
+              0,
+              (sum, l) => sum + l.qtyBase,
             );
+            final totalReturnedBase = _ledger
+                .where(
+                  (e) =>
+                      e.orgId == orgId &&
+                      e.referenceType == 'pos_sale' &&
+                      e.referenceId == origSaleId &&
+                      e.reason == 'pos_return' &&
+                      e.deltaBase > 0,
+                )
+                .fold<int>(0, (sum, e) => sum + e.deltaBase);
+            if (totalSoldBase > 0 && totalReturnedBase >= totalSoldBase) {
+              _sales[origSaleId] = PosSale(
+                id: existing.id,
+                orgId: existing.orgId,
+                posTerminalId: existing.posTerminalId,
+                locationNodeId: existing.locationNodeId,
+                stockNodeId: existing.stockNodeId,
+                receiptNo: existing.receiptNo,
+                totalMinor: existing.totalMinor,
+                status: PosSaleStatus.refunded,
+                idempotencyKey: existing.idempotencyKey,
+                soldAt: existing.soldAt,
+                lines: existing.lines,
+              );
+            }
           }
         }
+      // if ((payload['mark_refunded'] as bool? ?? false) &&
+      //     origSaleId != null) {
+      //   final existing = _sales[origSaleId];
+      //   if (existing != null && existing.status == PosSaleStatus.completed) {
+      //     _sales[origSaleId] = PosSale(
+      //       id: existing.id,
+      //       orgId: existing.orgId,
+      //       posTerminalId: existing.posTerminalId,
+      //       locationNodeId: existing.locationNodeId,
+      //       stockNodeId: existing.stockNodeId,
+      //       receiptNo: existing.receiptNo,
+      //       totalMinor: existing.totalMinor,
+      //       status: PosSaleStatus.refunded,
+      //       idempotencyKey: existing.idempotencyKey,
+      //       soldAt: existing.soldAt,
+      //       lines: existing.lines,
+      //     );
+      //   }
+      // }
 
       case 'stock_adjustment':
         final target = payload['target_node_id'] as String;

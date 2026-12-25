@@ -28,6 +28,8 @@ class CatalogSetupScreen extends StatefulWidget {
 
 class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
   int _tab = 0; // 0 = Nodes & POS, 1 = Products & Packs, 2 = Team & Roles
+  // Gene - Dec, 25, 2026: toggle to view and reactivate inactive nodes, terminals, and products
+  bool _showInactive = false;
   final _searchCtrl = TextEditingController();
   // Gene - Dec, 20, 2026: track org member list for Team & Roles tab
   List<OrgMember> _members = const [];
@@ -1148,80 +1150,115 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
     }
   }
 
+  // Gene - Dec, 25, 2026: require branch scope for scoped roles, hide owner option from admins, and route through runAdminAction
   Future<void> _openEditMemberDialog(
     OrgMember member,
     List<StockNode> nodes,
   ) async {
-    var role = member.role;
+    final isOwner = widget.workspace.org.role == 'owner';
+    final allowedRoles = isOwner
+        ? OrgMember.supportedRoles
+        : OrgMember.supportedRoles.where((r) => r != 'owner').toList();
+    var role = allowedRoles.contains(member.role)
+        ? member.role
+        : allowedRoles.first;
     String? scopedNodeId = member.scopedNodeId;
+    String? scopeError;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text('Update ${member.displayLabel ?? member.userId}'),
-          content: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<String>(
-                  initialValue: role,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Role'),
-                  items: [
-                    for (final r in OrgMember.supportedRoles)
-                      DropdownMenuItem(value: r, child: Text(r)),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setDialogState(() => role = v);
-                  },
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String?>(
-                  initialValue: scopedNodeId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Scoped Node (optional)',
+        builder: (context, setDialogState) {
+          final requiresScope = role == 'location_manager' || role == 'cashier';
+          return AlertDialog(
+            title: Text('Update ${member.displayLabel ?? member.userId}'),
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<String>(
+                    initialValue: role,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Role'),
+                    items: [
+                      for (final r in allowedRoles)
+                        DropdownMenuItem(value: r, child: Text(r)),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) {
+                        setDialogState(() {
+                          role = v;
+                          if (v != 'location_manager' && v != 'cashier') {
+                            scopeError = null;
+                          }
+                        });
+                      }
+                    },
                   ),
-                  items: [
-                    const DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text('All Nodes (Org-wide)'),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String?>(
+                    initialValue: scopedNodeId,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: requiresScope
+                          ? 'Scoped Node (required)'
+                          : 'Scoped Node (optional)',
+                      errorText: scopeError,
                     ),
-                    for (final n in nodes)
-                      DropdownMenuItem<String?>(
-                        value: n.id,
-                        child: Text(
-                          '${n.name} (${GxFormatters.nodeTypeLabel(n.nodeType)})',
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('All Nodes (Org-wide)'),
                       ),
-                  ],
-                  onChanged: (v) => setDialogState(() => scopedNodeId = v),
-                ),
-              ],
+                      for (final n in nodes)
+                        DropdownMenuItem<String?>(
+                          value: n.id,
+                          child: Text(
+                            '${n.name} (${GxFormatters.nodeTypeLabel(n.nodeType)})',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (v) => setDialogState(() {
+                      scopedNodeId = v;
+                      if (v != null) scopeError = null;
+                    }),
+                  ),
+                ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Save'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  if (requiresScope && scopedNodeId == null) {
+                    setDialogState(
+                      () => scopeError =
+                          'Assign a branch or location node for $role.',
+                    );
+                    return;
+                  }
+                  Navigator.of(context).pop(true);
+                },
+                child: const Text('Save'),
+              ),
+            ],
+          );
+        },
       ),
     );
     if (confirmed != true) return;
     try {
-      await widget.workspace.adminService.updateOrgMember(
-        orgId: widget.workspace.org.id,
-        userId: member.userId,
-        role: role,
-        scopedNodeId: scopedNodeId,
+      await widget.workspace.runAdminAction(
+        (admin) => admin.updateOrgMember(
+          orgId: widget.workspace.org.id,
+          userId: member.userId,
+          role: role,
+          scopedNodeId: scopedNodeId,
+        ),
       );
       _showSnack('Updated member role.');
       await _loadMembers();
@@ -1229,6 +1266,13 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
       _showSnack('Failed to update member: ${GxFormatters.friendlyError(err)}');
     }
   }
+  // Future<void> _openEditMemberDialog(
+  //   OrgMember member,
+  //   List<StockNode> nodes,
+  // ) async {
+  //   ...
+  //   await widget.workspace.adminService.updateOrgMember(...);
+  // }
 
   @override
   Widget build(BuildContext context) {
@@ -1241,13 +1285,29 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
 
     return SignalBuilder(
       builder: (context) {
-        final nodes = ws.nodeTreeStore.physicalNodes.value;
-        final terminals = ws.nodeTreeStore.terminals.value;
-        final products = ws.catalogStore.filteredProducts.value;
+        final activeNodes = ws.nodeTreeStore.physicalNodes.value;
+        final allNodes = ws.nodeTreeStore.allPhysicalNodes.value;
+        final nodes = _showInactive ? allNodes : activeNodes;
+        final accessibleNodes = ws.accessiblePhysicalNodes;
+        final activeTerminals = ws.nodeTreeStore.terminals.value;
+        final allTerminals = ws.nodeTreeStore.allTerminals.value;
+        final terminals = _showInactive ? allTerminals : activeTerminals;
+        final searchQ = ws.catalogStore.searchQuery.value.trim().toLowerCase();
+        final products = _showInactive
+            ? ws.catalogStore.allProducts.value
+                  .where(
+                    (p) =>
+                        searchQ.isEmpty ||
+                        p.name.toLowerCase().contains(searchQ) ||
+                        p.sku.toLowerCase().contains(searchQ),
+                  )
+                  .toList()
+            : ws.catalogStore.filteredProducts.value;
         final uomsByProduct = ws.catalogStore.uomsByProductId.value;
         final barcodesByProduct = ws.catalogStore.barcodesByProductId.value;
         final currency = ws.settingsStore.currencySymbol.value;
-        final nodeById = {for (final n in nodes) n.id: n};
+        final nodeById = {for (final n in allNodes) n.id: n};
+        final isCompact = MediaQuery.sizeOf(context).width < 480;
 
         return SingleChildScrollView(
           padding: const EdgeInsets.all(20),
@@ -1264,21 +1324,31 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                     runSpacing: 12,
                     children: [
                       SegmentedButton<int>(
-                        segments: const [
+                        showSelectedIcon: !isCompact,
+                        segments: [
                           ButtonSegment(
                             value: 0,
-                            label: Text('Nodes & POS'),
-                            icon: Icon(Icons.account_tree_outlined, size: 16),
+                            label: const Text('Nodes & POS'),
+                            icon: isCompact
+                                ? null
+                                : const Icon(
+                                    Icons.account_tree_outlined,
+                                    size: 16,
+                                  ),
                           ),
                           ButtonSegment(
                             value: 1,
-                            label: Text('Products & Packs'),
-                            icon: Icon(Icons.category_outlined, size: 16),
+                            label: const Text('Products & Packs'),
+                            icon: isCompact
+                                ? null
+                                : const Icon(Icons.category_outlined, size: 16),
                           ),
                           ButtonSegment(
                             value: 2,
-                            label: Text('Team & Roles'),
-                            icon: Icon(Icons.group_outlined, size: 16),
+                            label: const Text('Team & Roles'),
+                            icon: isCompact
+                                ? null
+                                : const Icon(Icons.group_outlined, size: 16),
                           ),
                         ],
                         selected: {_tab},
@@ -1292,11 +1362,18 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                         Wrap(
                           spacing: 10,
                           runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
+                            FilterChip(
+                              label: const Text('Show inactive'),
+                              selected: _showInactive,
+                              onSelected: (v) =>
+                                  setState(() => _showInactive = v),
+                            ),
                             // Gene - Dec, 23, 2026: match button gating to Postgres role policies
                             OutlinedButton.icon(
                               onPressed: ws.canManageCatalog
-                                  ? () => _openAddNodeDialog(nodes)
+                                  ? () => _openAddNodeDialog(activeNodes)
                                   : null,
                               icon: const Icon(
                                 Icons.add_business_outlined,
@@ -1305,8 +1382,10 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                               label: const Text('Add Node'),
                             ),
                             FilledButton.icon(
-                              onPressed: ws.canManagePosTerminals
-                                  ? () => _openAddPosDialog(nodes)
+                              onPressed:
+                                  (ws.canManagePosTerminals &&
+                                      accessibleNodes.isNotEmpty)
+                                  ? () => _openAddPosDialog(accessibleNodes)
                                   : null,
                               icon: const Icon(
                                 Icons.point_of_sale_outlined,
@@ -1317,12 +1396,25 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                           ],
                         )
                       else if (_tab == 1)
-                        FilledButton.icon(
-                          onPressed: ws.canManageCatalog
-                              ? _openAddProductDialog
-                              : null,
-                          icon: const Icon(Icons.add_rounded, size: 18),
-                          label: const Text('Add Product'),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            FilterChip(
+                              label: const Text('Show inactive'),
+                              selected: _showInactive,
+                              onSelected: (v) =>
+                                  setState(() => _showInactive = v),
+                            ),
+                            FilledButton.icon(
+                              onPressed: ws.canManageCatalog
+                                  ? _openAddProductDialog
+                                  : null,
+                              icon: const Icon(Icons.add_rounded, size: 18),
+                              label: const Text('Add Product'),
+                            ),
+                          ],
                         )
                       else
                         OutlinedButton.icon(
@@ -1339,9 +1431,12 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            'Physical Stock Nodes (${nodes.length})',
-                            style: theme.textTheme.titleMedium,
+                          Semantics(
+                            header: true,
+                            child: Text(
+                              'Physical Stock Nodes (${nodes.length})',
+                              style: theme.textTheme.titleMedium,
+                            ),
                           ),
                           const SizedBox(height: 12),
                           for (final n in nodes)
@@ -1387,16 +1482,22 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                           ),
                                         ],
                                       ),
-                                      Row(
-                                        mainAxisSize: MainAxisSize.min,
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 4,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
                                         children: [
-                                          Flexible(
-                                            child: GenexyncStatusBadge(
-                                              label: GxFormatters.nodeTypeLabel(
-                                                n.nodeType,
-                                              ),
-                                              color: scheme.primary,
+                                          if (!n.isActive)
+                                            GenexyncStatusBadge(
+                                              label: 'Inactive',
+                                              color: statusColors.critical,
                                             ),
+                                          GenexyncStatusBadge(
+                                            label: GxFormatters.nodeTypeLabel(
+                                              n.nodeType,
+                                            ),
+                                            color: scheme.primary,
                                           ),
                                           if (ws.canManageCatalog)
                                             IconButton(
@@ -1413,50 +1514,6 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                     ],
                                   ),
                                 ),
-                                // child: Row(
-                                //   children: [
-                                //     Expanded(
-                                //       child: Column(
-                                //         crossAxisAlignment:
-                                //             CrossAxisAlignment.start,
-                                //         children: [
-                                //           Text(
-                                //             '${n.name} (${n.code})',
-                                //             style: theme.textTheme.bodyMedium
-                                //                 ?.copyWith(
-                                //                   fontWeight: FontWeight.w600,
-                                //                 ),
-                                //           ),
-                                //           Text(
-                                //             n.parentId == null
-                                //                 ? 'Root node'
-                                //                 : 'Parent: ${nodeById[n.parentId]?.name ?? n.parentId}',
-                                //             style: theme.textTheme.bodySmall
-                                //                 ?.copyWith(
-                                //                   color:
-                                //                       scheme.onSurfaceVariant,
-                                //                 ),
-                                //           ),
-                                //         ],
-                                //       ),
-                                //     ),
-                                //     GenexyncStatusBadge(
-                                //       label: GxFormatters.nodeTypeLabel(
-                                //         n.nodeType,
-                                //       ),
-                                //       color: scheme.primary,
-                                //     ),
-                                //     if (ws.canManageCatalog)
-                                //       IconButton(
-                                //         tooltip: 'Edit ${n.name}',
-                                //         icon: const Icon(
-                                //           Icons.edit_outlined,
-                                //           size: 18,
-                                //         ),
-                                //         onPressed: () => _openEditNodeDialog(n),
-                                //       ),
-                                //   ],
-                                // ),
                               ),
                             ),
                         ],
@@ -1468,9 +1525,12 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            'POS Terminals (${terminals.length})',
-                            style: theme.textTheme.titleMedium,
+                          Semantics(
+                            header: true,
+                            child: Text(
+                              'POS Terminals (${terminals.length})',
+                              style: theme.textTheme.titleMedium,
+                            ),
                           ),
                           const SizedBox(height: 12),
                           for (final pos in terminals)
@@ -1514,20 +1574,30 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                           ),
                                         ],
                                       ),
-                                      Row(
-                                        mainAxisSize: MainAxisSize.min,
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 4,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
                                         children: [
-                                          Flexible(
-                                            child: GenexyncStatusBadge(
-                                              label: pos.usesSharedPool
-                                                  ? 'Shared Pool'
-                                                  : 'Dedicated Stock',
-                                              color: pos.usesSharedPool
-                                                  ? scheme.primary
-                                                  : statusColors.warning,
+                                          if (!pos.isActive)
+                                            GenexyncStatusBadge(
+                                              label: 'Inactive',
+                                              color: statusColors.critical,
                                             ),
+                                          GenexyncStatusBadge(
+                                            label: pos.usesSharedPool
+                                                ? 'Shared Pool'
+                                                : 'Dedicated Stock',
+                                            color: pos.usesSharedPool
+                                                ? scheme.primary
+                                                : statusColors.warning,
                                           ),
-                                          if (ws.canManagePosTerminals)
+                                          if (ws.canManagePosTerminals &&
+                                              ws.canAccessNode(
+                                                pos.locationNodeId,
+                                              ) &&
+                                              ws.canAccessNode(pos.stockNodeId))
                                             IconButton(
                                               tooltip: 'Edit ${pos.name}',
                                               icon: const Icon(
@@ -1542,51 +1612,6 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                     ],
                                   ),
                                 ),
-                                // child: Row(
-                                //   children: [
-                                //     Expanded(
-                                //       child: Column(
-                                //         crossAxisAlignment:
-                                //             CrossAxisAlignment.start,
-                                //         children: [
-                                //           Text(
-                                //             '${pos.code} · ${pos.name}',
-                                //             style: theme.textTheme.bodyMedium
-                                //                 ?.copyWith(
-                                //                   fontWeight: FontWeight.w600,
-                                //                 ),
-                                //           ),
-                                //           Text(
-                                //             'Location: ${nodeById[pos.locationNodeId]?.name ?? pos.locationNodeId} · Deducts from: ${nodeById[pos.stockNodeId]?.name ?? pos.stockNodeId}',
-                                //             style: theme.textTheme.bodySmall
-                                //                 ?.copyWith(
-                                //                   color:
-                                //                       scheme.onSurfaceVariant,
-                                //                 ),
-                                //           ),
-                                //         ],
-                                //       ),
-                                //     ),
-                                //     GenexyncStatusBadge(
-                                //       label: pos.usesSharedPool
-                                //           ? 'Shared Pool'
-                                //           : 'Dedicated Stock',
-                                //       color: pos.usesSharedPool
-                                //           ? scheme.primary
-                                //           : statusColors.warning,
-                                //     ),
-                                //     if (ws.canManagePosTerminals)
-                                //       IconButton(
-                                //         tooltip: 'Edit ${pos.name}',
-                                //         icon: const Icon(
-                                //           Icons.edit_outlined,
-                                //           size: 18,
-                                //         ),
-                                //         onPressed: () =>
-                                //             _openEditPosDialog(pos),
-                                //       ),
-                                //   ],
-                                // ),
                               ),
                             ),
                         ],
@@ -1648,7 +1673,14 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                       Wrap(
                                         spacing: 8,
                                         runSpacing: 6,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
                                         children: [
+                                          if (!prod.isActive)
+                                            GenexyncStatusBadge(
+                                              label: 'Inactive',
+                                              color: statusColors.critical,
+                                            ),
                                           if (ws.canManageCatalog)
                                             IconButton(
                                               tooltip: 'Edit ${prod.name}',
@@ -1659,27 +1691,29 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                               onPressed: () =>
                                                   _openEditProductDialog(prod),
                                             ),
-                                          Semantics(
-                                            label:
-                                                'Add pack UOM for ${prod.name}',
-                                            child: OutlinedButton(
-                                              onPressed: ws.canManageCatalog
-                                                  ? () =>
-                                                        _openAddUomDialog(prod)
-                                                  : null,
+                                          // Gene - Dec, 25, 2026: replace button text semantics cleanly without double announcement
+                                          OutlinedButton(
+                                            onPressed: ws.canManageCatalog
+                                                ? () => _openAddUomDialog(prod)
+                                                : null,
+                                            child: Semantics(
+                                              label:
+                                                  'Add pack UOM for ${prod.name}',
+                                              excludeSemantics: true,
                                               child: const Text('+ Pack UOM'),
                                             ),
                                           ),
-                                          Semantics(
-                                            label:
-                                                'Add barcode for ${prod.name}',
-                                            child: OutlinedButton(
-                                              onPressed: ws.canManageCatalog
-                                                  ? () => _openAddBarcodeDialog(
-                                                      prod,
-                                                      uoms,
-                                                    )
-                                                  : null,
+                                          OutlinedButton(
+                                            onPressed: ws.canManageCatalog
+                                                ? () => _openAddBarcodeDialog(
+                                                    prod,
+                                                    uoms,
+                                                  )
+                                                : null,
+                                            child: Semantics(
+                                              label:
+                                                  'Add barcode for ${prod.name}',
+                                              excludeSemantics: true,
                                               child: const Text('+ Barcode'),
                                             ),
                                           ),
@@ -1694,9 +1728,13 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                       runSpacing: 6,
                                       children: [
                                         for (final u in uoms)
+                                          // Gene - Dec, 25, 2026: add icon and Default text so default receive UOM is not color-only
                                           GenexyncStatusBadge(
+                                            icon: u.isDefaultReceive
+                                                ? Icons.download_done_rounded
+                                                : null,
                                             label:
-                                                '${u.uomCode} (x${u.multiplierToBase})${u.sellPriceMinor != null ? ' · ${GxFormatters.formatMinor(u.sellPriceMinor!, symbol: currency)}' : ''}',
+                                                '${u.uomCode} (x${u.multiplierToBase})${u.sellPriceMinor != null ? ' · ${GxFormatters.formatMinor(u.sellPriceMinor!, symbol: currency)}' : ''}${u.isDefaultReceive ? ' · Default' : ''}',
                                             color: u.isDefaultReceive
                                                 ? statusColors.synced
                                                 : scheme.primary,
@@ -1718,11 +1756,17 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                               Icons.qr_code_2_outlined,
                                               size: 15,
                                             ),
-                                            label: Text(
-                                              '${bc.barcode} (${uomCodeById[bc.productUomId] ?? 'uom'})',
-                                              style: const TextStyle(
-                                                fontFamily: 'monospace',
-                                                fontSize: 12,
+                                            // Gene - Dec, 25, 2026: space barcode digits in semantics so screen readers spell them out
+                                            label: Semantics(
+                                              label:
+                                                  'Barcode ${bc.barcode.split('').join(' ')}, pack ${uomCodeById[bc.productUomId] ?? 'uom'}',
+                                              excludeSemantics: true,
+                                              child: Text(
+                                                '${bc.barcode} (${uomCodeById[bc.productUomId] ?? 'uom'})',
+                                                style: const TextStyle(
+                                                  fontFamily: 'monospace',
+                                                  fontSize: 12,
+                                                ),
                                               ),
                                             ),
                                           ),
@@ -1741,9 +1785,12 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            'Team Members & Scoped Access',
-                            style: theme.textTheme.titleMedium,
+                          Semantics(
+                            header: true,
+                            child: Text(
+                              'Team Members & Scoped Access',
+                              style: theme.textTheme.titleMedium,
+                            ),
                           ),
                           const SizedBox(height: 6),
                           Text(
@@ -1835,7 +1882,10 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                                     : scheme.primary,
                                               ),
                                             ),
-                                            if (_canManageRoles)
+                                            // Gene - Dec, 25, 2026: only owners may edit existing owner accounts
+                                            if (_canManageRoles &&
+                                                (m.role != 'owner' ||
+                                                    ws.org.role == 'owner'))
                                               IconButton(
                                                 tooltip:
                                                     'Edit role for ${m.displayLabel ?? m.userId}',
@@ -1846,7 +1896,7 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                                 onPressed: () =>
                                                     _openEditMemberDialog(
                                                       m,
-                                                      nodes,
+                                                      activeNodes,
                                                     ),
                                               ),
                                           ],

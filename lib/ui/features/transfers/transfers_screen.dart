@@ -1,4 +1,6 @@
 import 'package:collection/collection.dart';
+// Gene - Dec, 25, 2026: import services for digits-only quantity inputs
+import 'package:flutter/services.dart';
 // Gene - Dec, 8, 2026: switch package imports to genexync
 import 'package:genexync/core/models/product_catalog.dart';
 import 'package:genexync/core/models/stock_node.dart';
@@ -52,19 +54,48 @@ class _TransfersScreenState extends State<TransfersScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
-  // Gene - Dec, 20, 2026: unify multi-line dispatch and request dialog using cached UOMs
+  // Gene - Dec, 25, 2026: filter dispatch source or request destination to accessible nodes
   Future<void> _openDispatchDialog(
     List<StockNode> nodes,
+    List<StockNode> accessibleNodes,
     List<Product> products, {
     bool isRequest = false,
   }) async {
-    if (nodes.length < 2 || products.isEmpty) {
-      _showSnack('Need at least 2 stock nodes and 1 product.');
+    final fromOptions = isRequest ? nodes : accessibleNodes;
+    final toPool = isRequest ? accessibleNodes : nodes;
+    if (nodes.length < 2 ||
+        fromOptions.isEmpty ||
+        toPool.isEmpty ||
+        products.isEmpty) {
+      _showSnack('Need at least 2 accessible stock nodes and 1 product.');
       return;
     }
 
-    var fromId = nodes.first.id;
-    var toId = nodes[1].id;
+    var fromId = fromOptions.first.id;
+    final initialToOptions = toPool.where((n) => n.id != fromId).toList();
+    if (initialToOptions.isEmpty) {
+      // Flip starting source so destination can land inside the accessible subtree.
+      final altFrom = fromOptions.firstWhereOrNull(
+        (n) => toPool.any((t) => t.id != n.id),
+      );
+      if (altFrom == null) {
+        _showSnack('Need distinct source and destination nodes.');
+        return;
+      }
+      fromId = altFrom.id;
+    }
+    var toId = toPool.firstWhere((n) => n.id != fromId).id;
+    // Future<void> _openDispatchDialog(
+    //   List<StockNode> nodes,
+    //   List<Product> products, {
+    //   bool isRequest = false,
+    // }) async {
+    //   if (nodes.length < 2 || products.isEmpty) {
+    //     _showSnack('Need at least 2 stock nodes and 1 product.');
+    //     return;
+    //   }
+    //   var fromId = nodes.first.id;
+    //   var toId = nodes[1].id;
     var prodId = products.first.id;
     String? uomId;
     var qtyText = '1';
@@ -102,7 +133,9 @@ class _TransfersScreenState extends State<TransfersScreen> {
                         labelText: 'From Node (Source)',
                       ),
                       items: [
-                        for (final n in nodes)
+                        for (final n in fromOptions.where(
+                          (f) => toPool.any((t) => t.id != f.id),
+                        ))
                           DropdownMenuItem(
                             value: n.id,
                             child: Text(
@@ -116,7 +149,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
                         setDialogState(() {
                           fromId = v;
                           if (toId == fromId) {
-                            toId = nodes.firstWhere((n) => n.id != fromId).id;
+                            toId = toPool.firstWhere((n) => n.id != fromId).id;
                           }
                         });
                       },
@@ -129,7 +162,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
                         labelText: 'To Node (Destination)',
                       ),
                       items: [
-                        for (final n in nodes.where((n) => n.id != fromId))
+                        for (final n in toPool.where((n) => n.id != fromId))
                           DropdownMenuItem(
                             value: n.id,
                             child: Text(
@@ -200,6 +233,10 @@ class _TransfersScreenState extends State<TransfersScreen> {
                           child: TextFormField(
                             initialValue: qtyText,
                             keyboardType: TextInputType.number,
+                            // Gene - Dec, 25, 2026: digits-only transfer qty input
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                            ],
                             onChanged: (v) {
                               qtyText = v;
                               if (qtyError != null) {
@@ -216,10 +253,10 @@ class _TransfersScreenState extends State<TransfersScreen> {
                         OutlinedButton.icon(
                           onPressed: () {
                             final q = int.tryParse(qtyText.trim()) ?? 0;
-                            if (q <= 0) {
+                            if (q <= 0 || q > InventoryRepository.maxInputQty) {
                               setDialogState(
                                 () => qtyError =
-                                    'Enter a whole number greater than 0.',
+                                    'Enter a whole number between 1 and ${InventoryRepository.maxInputQty}.',
                               );
                               return;
                             }
@@ -309,9 +346,10 @@ class _TransfersScreenState extends State<TransfersScreen> {
                 onPressed: () {
                   if (staged.isEmpty) {
                     final q = int.tryParse(qtyText.trim()) ?? 0;
-                    if (q <= 0) {
+                    if (q <= 0 || q > InventoryRepository.maxInputQty) {
                       setDialogState(
-                        () => qtyError = 'Enter a whole number greater than 0.',
+                        () => qtyError =
+                            'Enter a whole number between 1 and ${InventoryRepository.maxInputQty}.',
                       );
                       return;
                     }
@@ -524,6 +562,11 @@ class _TransfersScreenState extends State<TransfersScreen> {
                                           initialValue:
                                               receivedText[line.productId],
                                           keyboardType: TextInputType.number,
+                                          // Gene - Dec, 25, 2026: digits-only inputs and shorter Damaged label so mobile fits
+                                          inputFormatters: [
+                                            FilteringTextInputFormatter
+                                                .digitsOnly,
+                                          ],
                                           decoration: InputDecoration(
                                             labelText: 'Good Received',
                                             errorText:
@@ -548,8 +591,13 @@ class _TransfersScreenState extends State<TransfersScreen> {
                                           initialValue:
                                               damagedText[line.productId],
                                           keyboardType: TextInputType.number,
+                                          inputFormatters: [
+                                            FilteringTextInputFormatter
+                                                .digitsOnly,
+                                          ],
                                           decoration: InputDecoration(
-                                            labelText: 'Damaged (Quarantine)',
+                                            labelText: 'Damaged Qty',
+                                            // labelText: 'Damaged (Quarantine)',
                                             errorText:
                                                 (dmg < 0 ||
                                                     (rec >= 0 &&
@@ -666,10 +714,18 @@ class _TransfersScreenState extends State<TransfersScreen> {
     ProductUom? uom,
   ) async {
     final qty = int.tryParse(_directQtyCtrl.text.trim()) ?? 0;
-    if (qty <= 0) {
-      setState(() => _directQtyError = 'Enter a whole number greater than 0.');
+    // Gene - Dec, 25, 2026: enforce upper bound on direct transfer quantity
+    if (qty <= 0 || qty > InventoryRepository.maxInputQty) {
+      setState(
+        () => _directQtyError =
+            'Enter a whole number between 1 and ${InventoryRepository.maxInputQty}.',
+      );
       return;
     }
+    // if (qty <= 0) {
+    //   setState(() => _directQtyError = 'Enter a whole number greater than 0.');
+    //   return;
+    // }
     setState(() {
       _directQtyError = null;
       _submittingDirect = true;
@@ -709,12 +765,15 @@ class _TransfersScreenState extends State<TransfersScreen> {
     return SignalBuilder(
       builder: (context) {
         final nodes = ws.nodeTreeStore.physicalNodes.value;
+        final accessibleNodes = ws.accessiblePhysicalNodes;
         final products = ws.catalogStore.products.value;
         final transfers = ws.transferStore.filteredTransfers.value;
         final linesByTransfer = ws.transferStore.linesByTransferId.value;
         final filter = ws.transferStore.statusFilter.value;
         final nodeById = {for (final n in nodes) n.id: n};
         final productById = {for (final p in products) p.id: p};
+        // Gene - Dec, 25, 2026: use compact segment labels on narrow mobile widths so buttons don't clip
+        final isCompact = MediaQuery.sizeOf(context).width < 480;
 
         return SingleChildScrollView(
           padding: const EdgeInsets.all(20),
@@ -731,16 +790,33 @@ class _TransfersScreenState extends State<TransfersScreen> {
                     runSpacing: 12,
                     children: [
                       SegmentedButton<int>(
-                        segments: const [
+                        showSelectedIcon: !isCompact,
+                        segments: [
                           ButtonSegment(
                             value: 0,
-                            label: Text('2-Step Transfers'),
-                            icon: Icon(Icons.local_shipping_outlined, size: 16),
+                            label: Text(
+                              isCompact ? '2-Step' : '2-Step Transfers',
+                            ),
+                            icon: isCompact
+                                ? null
+                                : const Icon(
+                                    Icons.local_shipping_outlined,
+                                    size: 16,
+                                  ),
                           ),
                           ButtonSegment(
                             value: 1,
-                            label: Text('Direct Internal Move'),
-                            icon: Icon(Icons.swap_horiz_rounded, size: 16),
+                            label: Text(
+                              isCompact
+                                  ? 'Direct Move'
+                                  : 'Direct Internal Move',
+                            ),
+                            icon: isCompact
+                                ? null
+                                : const Icon(
+                                    Icons.swap_horiz_rounded,
+                                    size: 16,
+                                  ),
                           ),
                         ],
                         selected: {_mode},
@@ -753,9 +829,12 @@ class _TransfersScreenState extends State<TransfersScreen> {
                           runSpacing: 8,
                           children: [
                             OutlinedButton.icon(
-                              onPressed: ws.canManageInventory
+                              onPressed:
+                                  (ws.canManageInventory &&
+                                      accessibleNodes.isNotEmpty)
                                   ? () => _openDispatchDialog(
                                       nodes,
+                                      accessibleNodes,
                                       products,
                                       isRequest: true,
                                     )
@@ -767,8 +846,14 @@ class _TransfersScreenState extends State<TransfersScreen> {
                               label: const Text('Request Transfer'),
                             ),
                             FilledButton.icon(
-                              onPressed: ws.canManageInventory
-                                  ? () => _openDispatchDialog(nodes, products)
+                              onPressed:
+                                  (ws.canManageInventory &&
+                                      accessibleNodes.isNotEmpty)
+                                  ? () => _openDispatchDialog(
+                                      nodes,
+                                      accessibleNodes,
+                                      products,
+                                    )
                                   : null,
                               icon: const Icon(Icons.add_rounded, size: 18),
                               label: const Text('Dispatch Transfer'),
@@ -877,73 +962,77 @@ class _TransfersScreenState extends State<TransfersScreen> {
                                 if ((linesByTransfer[trf.id] ?? const [])
                                     .isNotEmpty) ...[
                                   const SizedBox(height: 10),
-                                  NeumorphicSurface(
-                                    recessed: true,
-                                    borderRadius: AppTheme.controlRadius,
-                                    padding: const EdgeInsets.all(10),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        for (final line
-                                            in linesByTransfer[trf.id]!)
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              bottom: 4,
-                                            ),
-                                            child: Wrap(
-                                              spacing: 8,
-                                              runSpacing: 4,
-                                              children: [
-                                                Text(
-                                                  productById[line.productId]
-                                                          ?.name ??
-                                                      line.productId,
-                                                  style: theme
-                                                      .textTheme
-                                                      .bodySmall
-                                                      ?.copyWith(
-                                                        fontWeight:
-                                                            FontWeight.w600,
-                                                      ),
-                                                ),
-                                                Semantics(
-                                                  label:
-                                                      trf.status ==
-                                                          TransferStatus
-                                                              .requested
-                                                      ? 'Requested ${line.requestedBase}'
-                                                      : 'Dispatched ${line.dispatchedBase}, Received ${line.receivedBase}'
-                                                            '${line.damagedBase > 0 ? ', Damaged ${line.damagedBase}' : ''}'
-                                                            '${(trf.status == TransferStatus.partiallyReceived && line.shortageBase > 0) ? ', Shortage ${line.shortageBase}' : ''}',
-                                                  excludeSemantics: true,
-                                                  child: Text(
-                                                    trf.status ==
-                                                            TransferStatus
-                                                                .requested
-                                                        ? 'Req: ${line.requestedBase}'
-                                                        : 'Disp: ${line.dispatchedBase} · Recv: ${line.receivedBase}'
-                                                              '${line.damagedBase > 0 ? ' · Dmg: ${line.damagedBase}' : ''}'
-                                                              '${(trf.status == TransferStatus.partiallyReceived && line.shortageBase > 0) ? ' · Short: ${line.shortageBase}' : ''}',
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: NeumorphicSurface(
+                                      recessed: true,
+                                      borderRadius: AppTheme.controlRadius,
+                                      padding: const EdgeInsets.all(10),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          for (final line
+                                              in linesByTransfer[trf.id]!)
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                bottom: 4,
+                                              ),
+                                              child: Wrap(
+                                                spacing: 8,
+                                                runSpacing: 4,
+                                                children: [
+                                                  Text(
+                                                    productById[line.productId]
+                                                            ?.name ??
+                                                        line.productId,
                                                     style: theme
                                                         .textTheme
-                                                        .labelSmall
+                                                        .bodySmall
                                                         ?.copyWith(
-                                                          color: scheme
-                                                              .onSurfaceVariant,
-                                                          fontFeatures: const [
-                                                            FontFeature.tabularFigures(),
-                                                          ],
+                                                          fontWeight:
+                                                              FontWeight.w600,
                                                         ),
                                                   ),
-                                                ),
-                                              ],
+                                                  Semantics(
+                                                    label:
+                                                        trf.status ==
+                                                            TransferStatus
+                                                                .requested
+                                                        ? 'Requested ${line.requestedBase}'
+                                                        : 'Dispatched ${line.dispatchedBase}, Received ${line.receivedBase}'
+                                                              '${line.damagedBase > 0 ? ', Damaged ${line.damagedBase}' : ''}'
+                                                              '${(trf.status == TransferStatus.partiallyReceived && line.shortageBase > 0) ? ', Shortage ${line.shortageBase}' : ''}',
+                                                    excludeSemantics: true,
+                                                    child: Text(
+                                                      trf.status ==
+                                                              TransferStatus
+                                                                  .requested
+                                                          ? 'Req: ${line.requestedBase}'
+                                                          : 'Disp: ${line.dispatchedBase} · Recv: ${line.receivedBase}'
+                                                                '${line.damagedBase > 0 ? ' · Dmg: ${line.damagedBase}' : ''}'
+                                                                '${(trf.status == TransferStatus.partiallyReceived && line.shortageBase > 0) ? ' · Short: ${line.shortageBase}' : ''}',
+                                                      style: theme
+                                                          .textTheme
+                                                          .labelSmall
+                                                          ?.copyWith(
+                                                            color: scheme
+                                                                .onSurfaceVariant,
+                                                            fontFeatures: const [
+                                                              FontFeature.tabularFigures(),
+                                                            ],
+                                                          ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
                                             ),
-                                          ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ],
+                                // Gene - Dec, 25, 2026: gate transfer actions by node scope and include transfer number in semantics
                                 if (trf.status == TransferStatus.requested &&
                                     ws.canManageInventory) ...[
                                   const SizedBox(height: 12),
@@ -952,17 +1041,35 @@ class _TransfersScreenState extends State<TransfersScreen> {
                                     runSpacing: 8,
                                     children: [
                                       FilledButton.icon(
-                                        onPressed: () =>
-                                            _dispatchRequestedTransfer(trf),
+                                        onPressed:
+                                            ws.canAccessNode(trf.fromNodeId)
+                                            ? () => _dispatchRequestedTransfer(
+                                                trf,
+                                              )
+                                            : null,
                                         icon: const Icon(
                                           Icons.local_shipping_outlined,
                                           size: 16,
                                         ),
-                                        label: const Text('Dispatch Request'),
+                                        label: Semantics(
+                                          label:
+                                              'Dispatch request ${trf.transferNo}',
+                                          excludeSemantics: true,
+                                          child: const Text('Dispatch Request'),
+                                        ),
                                       ),
                                       OutlinedButton(
-                                        onPressed: () => _cancelTransfer(trf),
-                                        child: const Text('Cancel'),
+                                        onPressed:
+                                            (ws.canAccessNode(trf.fromNodeId) ||
+                                                ws.canAccessNode(trf.toNodeId))
+                                            ? () => _cancelTransfer(trf)
+                                            : null,
+                                        child: Semantics(
+                                          label:
+                                              'Cancel transfer ${trf.transferNo}',
+                                          excludeSemantics: true,
+                                          child: const Text('Cancel'),
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -971,7 +1078,9 @@ class _TransfersScreenState extends State<TransfersScreen> {
                                     TransferStatus.dispatched) ...[
                                   const SizedBox(height: 12),
                                   FilledButton.icon(
-                                    onPressed: ws.canManageInventory
+                                    onPressed:
+                                        (ws.canManageInventory &&
+                                            ws.canAccessNode(trf.toNodeId))
                                         ? () => _openReceiveVerifyDialog(
                                             trf,
                                             productById,
@@ -981,7 +1090,12 @@ class _TransfersScreenState extends State<TransfersScreen> {
                                       Icons.inventory_outlined,
                                       size: 16,
                                     ),
-                                    label: const Text('Receive & Verify'),
+                                    label: Semantics(
+                                      label:
+                                          'Receive and verify ${trf.transferNo}',
+                                      excludeSemantics: true,
+                                      child: const Text('Receive & Verify'),
+                                    ),
                                   ),
                                 ],
                               ],
@@ -989,7 +1103,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
                           ),
                         ),
                   ] else
-                    _buildDirectMoveCard(context, nodes, products),
+                    _buildDirectMoveCard(context, accessibleNodes, products),
                 ],
               ),
             ),
@@ -1028,9 +1142,12 @@ class _TransfersScreenState extends State<TransfersScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'Direct Internal Move (Single-Step)',
-            style: theme.textTheme.titleMedium,
+          Semantics(
+            header: true,
+            child: Text(
+              'Direct Internal Move (Single-Step)',
+              style: theme.textTheme.titleMedium,
+            ),
           ),
           const SizedBox(height: 4),
           Text(
@@ -1132,6 +1249,8 @@ class _TransfersScreenState extends State<TransfersScreen> {
                   TextField(
                     controller: _directQtyCtrl,
                     keyboardType: TextInputType.number,
+                    // Gene - Dec, 25, 2026: digits-only direct move qty input
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     onChanged: (_) {
                       if (_directQtyError != null) {
                         setState(() => _directQtyError = null);

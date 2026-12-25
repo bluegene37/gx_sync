@@ -23,6 +23,10 @@ class CatalogRepository {
   Stream<List<Product>> watchProducts(String orgId) =>
       _db.catalogDao.watchProducts(orgId);
 
+  // Gene - Dec, 25, 2026: expose unfiltered product stream for Catalog & Setup inactive toggle
+  Stream<List<Product>> watchAllProducts(String orgId) =>
+      _db.catalogDao.watchAllProducts(orgId);
+
   Stream<List<ProductUom>> watchUomsForProduct(
     String orgId,
     String productId,
