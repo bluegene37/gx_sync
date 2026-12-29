@@ -1267,7 +1267,9 @@ begin
     v_shrinkage jsonb;
   begin
     -- 38. Org settings, invitations, and Realtime watermark bump
-    select coalesce(max_sync_seq, 0) into v_wm_before
+    -- Gene - Dec, 29, 2026: query latest_sync_seq to match org_sync_watermarks schema
+    -- select coalesce(max_sync_seq, 0) into v_wm_before
+    select coalesce(latest_sync_seq, 0) into v_wm_before
     from public.org_sync_watermarks where org_id = v_org_a_id;
 
     v_settings := public.upsert_org_settings(
@@ -1275,7 +1277,9 @@ begin
     );
     assert (v_settings ->> 'default_tax_rate_bps')::int = 800, 'Expected 800 bps tax rate';
 
-    select coalesce(max_sync_seq, 0) into v_wm_after
+    -- Gene - Dec, 29, 2026: query latest_sync_seq to match org_sync_watermarks schema
+    -- select coalesce(max_sync_seq, 0) into v_wm_after
+    select coalesce(latest_sync_seq, 0) into v_wm_after
     from public.org_sync_watermarks where org_id = v_org_a_id;
     assert v_wm_after > v_wm_before, 'org_sync_watermarks must advance on org writes';
 

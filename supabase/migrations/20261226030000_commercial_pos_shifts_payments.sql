@@ -520,7 +520,9 @@ declare
   v_terminal record;
   v_sale_id uuid;
   v_shift_id uuid;
-  v_shift record;
+  -- Gene - Dec, 29, 2026: use rowtype so v_shift.status is null instead of unassigned when shift_id is omitted
+  -- v_shift record;
+  v_shift public.pos_shifts%rowtype;
   v_line jsonb;
   v_prod_id uuid;
   v_uom_id uuid;
@@ -777,10 +779,18 @@ begin
     change_minor = v_change_minor
   where id = v_sale_id and org_id = p_org_id;
 
-  if v_shift_id is not null and v_shift.status = 'open' then
-    update public.pos_shifts
-    set expected_cash_minor = expected_cash_minor + (v_cash_paid_minor - v_change_minor)
-    where id = v_shift_id and org_id = p_org_id;
+  -- Gene - Dec, 29, 2026: check shift status in a nested if so PL/pgSQL skips v_shift when shift_id is null
+  -- if v_shift_id is not null and v_shift.status = 'open' then
+  --   update public.pos_shifts
+  --   set expected_cash_minor = expected_cash_minor + (v_cash_paid_minor - v_change_minor)
+  --   where id = v_shift_id and org_id = p_org_id;
+  -- end if;
+  if v_shift_id is not null then
+    if v_shift.status = 'open' then
+      update public.pos_shifts
+      set expected_cash_minor = expected_cash_minor + (v_cash_paid_minor - v_change_minor)
+      where id = v_shift_id and org_id = p_org_id;
+    end if;
   end if;
 end;
 $$;
