@@ -5,6 +5,12 @@ import 'package:drift/drift.dart';
 // Gene - Dec, 8, 2026: switch package imports to genexync
 import 'package:genexync/core/db/app_database.dart';
 import 'package:genexync/core/db/tables/catalog_tables.dart';
+// Gene - Dec, 30, 2026: import v11 AP tables for sync hydration and wipe
+import 'package:genexync/core/db/tables/ap_tables.dart';
+// Gene - Dec, 30, 2026: import v10 serial, BOM, PIN, and audit tables for sync hydration and wipe
+import 'package:genexync/core/db/tables/serial_kit_tables.dart';
+// Gene - Dec, 30, 2026: import CRM tables for sync pull hydration and org wipe
+import 'package:genexync/core/db/tables/crm_tables.dart';
 import 'package:genexync/core/db/tables/inventory_tables.dart';
 import 'package:genexync/core/db/tables/org_settings_tables.dart';
 import 'package:genexync/core/db/tables/pos_sale_tables.dart';
@@ -43,6 +49,9 @@ part 'sync_outbox_dao.g.dart';
     LocalPosSalesTable,
     LocalPosSaleLinesTable,
     LocalHeldCartsTable,
+    // Gene - Dec, 30, 2026: add shift tables so pull hydration and wipe include shifts
+    PosShiftsTable,
+    PosShiftCashMovementsTable,
     NodeReorderPoliciesTable,
     StocktakeSessionsTable,
     StocktakeLinesTable,
@@ -51,6 +60,18 @@ part 'sync_outbox_dao.g.dart';
     PurchaseOrderLinesTable,
     InventoryLotsTable,
     LotBalancesTable,
+    CustomersTable,
+    CustomerCreditLedgerTable,
+    CustomerLoyaltyLedgerTable,
+    ProductTierPricesTable,
+    PromotionsTable,
+    InventorySerialsTable,
+    ProductBomComponentsTable,
+    OrgMemberPinsTable,
+    AuditLogsTable,
+    SupplierInvoicesTable,
+    SupplierInvoiceLinesTable,
+    SupplierPaymentsTable,
   ],
 )
 class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
@@ -210,18 +231,121 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
               ack.idempotencyKey,
               'voided',
             );
+            // Gene - Dec, 30, 2026: roll back optimistic CRM store credit and loyalty updates when pos_sale is rejected
+            try {
+              final raw = jsonDecode(outboxRow.payloadJson);
+              if (raw is Map && raw['payload'] is Map) {
+                final payload = raw['payload'] as Map;
+                final custId = payload['customer_id'] as String?;
+                final saleId = payload['sale_id'] as String?;
+                if (custId != null && saleId != null) {
+                  final localSale = await db.transferDao.getLocalPosSale(
+                    outboxRow.orgId,
+                    saleId,
+                  );
+                  final rawPays = payload['payments'] as List? ?? const [];
+                  var scUsed = 0;
+                  for (final p in rawPays) {
+                    if (p is Map && p['payment_method'] == 'store_credit') {
+                      scUsed += (p['amount_minor'] as num?)?.toInt() ?? 0;
+                    }
+                  }
+                  await db.crmDao.rollbackLocalSaleCrmUpdates(
+                    orgId: outboxRow.orgId,
+                    saleId: saleId,
+                    customerId: custId,
+                    storeCreditUsedMinor: scUsed,
+                    loyaltyRedeemed:
+                        (payload['loyalty_points_redeemed'] as num?)?.toInt() ??
+                        0,
+                    loyaltyEarned: localSale?.loyaltyPointsEarned ?? 0,
+                  );
+                }
+              }
+            } catch (_) {}
             // Gene - Dec, 25, 2026: undo optimistic refunded flag if a pos_return is rejected
           } else if (outboxRow.eventType == 'pos_return') {
             try {
               final raw = jsonDecode(outboxRow.payloadJson);
               if (raw is Map) {
                 final payload = raw['payload'];
-                if (payload is Map &&
-                    payload['mark_refunded'] == true &&
-                    payload['original_sale_id'] is String) {
-                  await db.transferDao.restoreRefundedLocalSale(
-                    payload['original_sale_id'] as String,
+                // Gene - Dec, 30, 2026: roll back returnedBase counts and status when pos_return fails
+                if (payload is Map && payload['original_sale_id'] is String) {
+                  final origSaleId = payload['original_sale_id'] as String;
+                  final rawLines = payload['lines'] as List? ?? const [];
+                  final revertLines = [
+                    for (final item in rawLines)
+                      if (item is Map &&
+                          item['product_id'] is String &&
+                          item['qty_base'] is num)
+                        (
+                          productId: item['product_id'] as String,
+                          qtyBase: (item['qty_base'] as num).toInt(),
+                        ),
+                  ];
+                  if (revertLines.isNotEmpty) {
+                    await db.transferDao.rollbackLocalPosReturn(
+                      orgId: outboxRow.orgId,
+                      saleId: origSaleId,
+                      lines: revertLines,
+                    );
+                  } else if (payload['mark_refunded'] == true) {
+                    await db.transferDao.restoreRefundedLocalSale(origSaleId);
+                  }
+                  final origSale = await db.transferDao.getLocalPosSale(
+                    outboxRow.orgId,
+                    origSaleId,
                   );
+                  final custId =
+                      (payload['customer_id'] as String?) ??
+                      origSale?.customerId;
+                  if (custId != null) {
+                    await db.crmDao.rollbackLocalReturnCrmUpdates(
+                      orgId: outboxRow.orgId,
+                      returnEventKey: ack.idempotencyKey,
+                      customerId: custId,
+                    );
+                  }
+                } else if (payload is Map && payload['customer_id'] is String) {
+                  await db.crmDao.rollbackLocalReturnCrmUpdates(
+                    orgId: outboxRow.orgId,
+                    returnEventKey: ack.idempotencyKey,
+                    customerId: payload['customer_id'] as String,
+                  );
+                }
+                // if (payload is Map &&
+                //     payload['mark_refunded'] == true &&
+                //     payload['original_sale_id'] is String) {
+                //   await db.transferDao.restoreRefundedLocalSale(
+                //     payload['original_sale_id'] as String,
+                //   );
+                // }
+              }
+            } catch (_) {
+              // Ignore malformed payload JSON during rollback.
+            }
+          } else if (outboxRow.eventType == 'pos_void') {
+            try {
+              final raw = jsonDecode(outboxRow.payloadJson);
+              if (raw is Map) {
+                final payload = raw['payload'];
+                if (payload is Map && payload['sale_id'] is String) {
+                  final saleId = payload['sale_id'] as String;
+                  await db.transferDao.rollbackLocalPosVoid(
+                    outboxRow.orgId,
+                    saleId,
+                  );
+                  final localSale = await db.transferDao.getLocalPosSale(
+                    outboxRow.orgId,
+                    saleId,
+                  );
+                  if (localSale?.customerId != null) {
+                    await db.crmDao.rollbackLocalVoidCrmUpdates(
+                      orgId: outboxRow.orgId,
+                      saleId: saleId,
+                      customerId: localSale!.customerId!,
+                    );
+                  }
                 }
               }
             } catch (_) {
@@ -320,6 +444,9 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
                 receiptFooter: Value(s.receiptFooter),
                 lowStockDefaultThreshold: Value(s.lowStockDefaultThreshold),
                 skuPrefix: Value(s.skuPrefix),
+                // Gene - Dec, 30, 2026: hydrate loyalty settings on pull
+                loyaltyEarnPtsPerMajor: Value(s.loyaltyEarnPtsPerMajor),
+                loyaltyPointValueMinor: Value(s.loyaltyPointValueMinor),
                 updatedAt: Value(s.updatedAt),
                 syncSeq: Value(s.syncSeq),
               ),
@@ -391,6 +518,9 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
                 categoryId: Value(p.categoryId),
                 taxRateBps: Value(p.taxRateBps),
                 trackLots: Value(p.trackLots),
+                trackSerials: Value(p.trackSerials),
+                kitMode: Value(p.kitMode.wire),
+                preferredSupplierId: Value(p.preferredSupplierId),
                 reorderPointBase: Value(p.reorderPointBase),
                 reorderQtyBase: Value(p.reorderQtyBase),
                 description: Value(p.description),
@@ -487,6 +617,7 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
                 dispatchedBase: Value(line.dispatchedBase),
                 receivedBase: Value(line.receivedBase),
                 damagedBase: Value(line.damagedBase),
+                serialNosJson: Value(jsonEncode(line.serialNos)),
                 syncSeq: Value(line.syncSeq),
               ),
           ]);
@@ -670,6 +801,368 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
           ]);
         }
 
+        // Gene - Dec, 30, 2026: hydrate pulled POS shifts, drawer movements, and sales into Drift
+        if (page.posShifts.isNotEmpty) {
+          b.insertAllOnConflictUpdate(posShiftsTable, [
+            for (final sh in page.posShifts)
+              PosShiftsTableCompanion(
+                id: Value(sh.id),
+                orgId: Value(sh.orgId),
+                posTerminalId: Value(sh.posTerminalId),
+                cashierUserId: Value(sh.cashierUserId),
+                status: Value(sh.status.wire),
+                openingFloatMinor: Value(sh.openingFloatMinor),
+                expectedCashMinor: Value(sh.expectedCashMinor),
+                countedCashMinor: Value(sh.countedCashMinor),
+                cashVarianceMinor: Value(sh.cashVarianceMinor),
+                openedAt: Value(sh.openedAt.toUtc()),
+                closedAt: Value(sh.closedAt?.toUtc()),
+                notes: Value(sh.notes),
+                syncSeq: Value(sh.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.posShiftCashMovements.isNotEmpty) {
+          b.insertAllOnConflictUpdate(posShiftCashMovementsTable, [
+            for (final m in page.posShiftCashMovements)
+              PosShiftCashMovementsTableCompanion(
+                id: Value(m.id),
+                orgId: Value(m.orgId),
+                shiftId: Value(m.shiftId),
+                movementType: Value(m.movementType.wire),
+                amountMinor: Value(m.amountMinor),
+                reason: Value(m.reason),
+                occurredAt: Value(m.occurredAt.toUtc()),
+                syncSeq: Value(m.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.posSales.isNotEmpty) {
+          b.insertAllOnConflictUpdate(localPosSalesTable, [
+            for (final sale in page.posSales)
+              LocalPosSalesTableCompanion(
+                id: Value(sale.id),
+                orgId: Value(sale.orgId),
+                posTerminalId: Value(sale.posTerminalId),
+                locationNodeId: Value(sale.locationNodeId),
+                stockNodeId: Value(sale.stockNodeId),
+                receiptNo: Value(sale.receiptNo),
+                totalMinor: Value(sale.totalMinor),
+                status: Value(sale.status.wire),
+                idempotencyKey: Value(sale.idempotencyKey),
+                soldAt: Value(sale.soldAt.toUtc()),
+                shiftId: Value(sale.shiftId),
+                subtotalMinor: Value(sale.subtotalMinor),
+                discountMinor: Value(sale.discountMinor),
+                taxMinor: Value(sale.taxMinor),
+                taxInclusive: Value(sale.taxInclusive),
+                tenderedMinor: Value(sale.tenderedMinor),
+                changeMinor: Value(sale.changeMinor),
+                customerId: Value(sale.customerId),
+                customerName: Value(sale.customerName),
+                promoCode: Value(sale.promoCode),
+                loyaltyPointsEarned: Value(sale.loyaltyPointsEarned),
+                loyaltyPointsRedeemed: Value(sale.loyaltyPointsRedeemed),
+                authorizerUserId: Value(sale.authorizerUserId),
+                notes: Value(sale.notes),
+                voidReason: Value(sale.voidReason),
+                voidedAt: Value(sale.voidedAt?.toUtc()),
+                paymentsJson: Value(
+                  jsonEncode(sale.payments.map((p) => p.toRpcJson()).toList()),
+                ),
+              ),
+          ]);
+          for (final sale in page.posSales) {
+            b.deleteWhere(
+              localPosSaleLinesTable,
+              (t) => t.saleId.equals(sale.id),
+            );
+            if (sale.lines.isNotEmpty) {
+              b.insertAll(localPosSaleLinesTable, [
+                for (final line in sale.lines)
+                  LocalPosSaleLinesTableCompanion.insert(
+                    saleId: sale.id,
+                    productId: line.productId,
+                    productUomId: Value(line.productUomId),
+                    inputQty: line.inputQty,
+                    qtyBase: line.qtyBase,
+                    unitPriceMinor: line.unitPriceMinor,
+                    lineTotalMinor: line.lineTotalMinor,
+                    discountMinor: Value(line.discountMinor),
+                    taxMinor: Value(line.taxMinor),
+                    unitCostMinor: Value(line.unitCostMinor),
+                    returnedBase: Value(line.returnedBase),
+                    serialNosJson: Value(jsonEncode(line.serialNos)),
+                  ),
+              ]);
+            }
+          }
+        }
+
+        // Gene - Dec, 30, 2026: hydrate CRM, credit/loyalty ledgers, tier prices, and promotions
+        if (page.customers.isNotEmpty) {
+          b.insertAllOnConflictUpdate(customersTable, [
+            for (final c in page.customers)
+              CustomersTableCompanion(
+                id: Value(c.id),
+                orgId: Value(c.orgId),
+                code: Value(c.code),
+                name: Value(c.name),
+                email: Value(c.email),
+                phone: Value(c.phone),
+                tierCode: Value(c.tier.wire),
+                storeCreditMinor: Value(c.storeCreditMinor),
+                creditLimitMinor: Value(c.creditLimitMinor),
+                loyaltyPoints: Value(c.loyaltyPoints),
+                notes: Value(c.notes),
+                isActive: Value(c.isActive),
+                createdAt: Value(c.createdAt?.toUtc()),
+                updatedAt: Value(c.updatedAt?.toUtc()),
+                syncSeq: Value(c.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.customerCreditLedger.isNotEmpty) {
+          final refSaleIds = page.customerCreditLedger
+              .map((e) => e.referenceSaleId)
+              .whereType<String>()
+              .toSet();
+          if (refSaleIds.isNotEmpty) {
+            b.deleteWhere(
+              customerCreditLedgerTable,
+              (t) =>
+                  t.orgId.equals(orgId) &
+                  t.id.like('local-%') &
+                  t.referenceSaleId.isIn(refSaleIds),
+            );
+          }
+          b.insertAllOnConflictUpdate(customerCreditLedgerTable, [
+            for (final e in page.customerCreditLedger)
+              CustomerCreditLedgerTableCompanion(
+                id: Value(e.id),
+                orgId: Value(e.orgId),
+                customerId: Value(e.customerId),
+                entryType: Value(e.entryType.wire),
+                deltaMinor: Value(e.deltaMinor),
+                balanceAfterMinor: Value(e.balanceAfterMinor),
+                referenceSaleId: Value(e.referenceSaleId),
+                note: Value(e.note),
+                createdBy: Value(e.createdBy),
+                occurredAt: Value(e.occurredAt.toUtc()),
+                syncSeq: Value(e.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.customerLoyaltyLedger.isNotEmpty) {
+          final refSaleIds = page.customerLoyaltyLedger
+              .map((e) => e.referenceSaleId)
+              .whereType<String>()
+              .toSet();
+          if (refSaleIds.isNotEmpty) {
+            b.deleteWhere(
+              customerLoyaltyLedgerTable,
+              (t) =>
+                  t.orgId.equals(orgId) &
+                  t.id.like('local-%') &
+                  t.referenceSaleId.isIn(refSaleIds),
+            );
+          }
+          b.insertAllOnConflictUpdate(customerLoyaltyLedgerTable, [
+            for (final e in page.customerLoyaltyLedger)
+              CustomerLoyaltyLedgerTableCompanion(
+                id: Value(e.id),
+                orgId: Value(e.orgId),
+                customerId: Value(e.customerId),
+                entryType: Value(e.entryType.wire),
+                deltaPoints: Value(e.deltaPoints),
+                pointsAfter: Value(e.pointsAfter),
+                referenceSaleId: Value(e.referenceSaleId),
+                note: Value(e.note),
+                occurredAt: Value(e.occurredAt.toUtc()),
+                syncSeq: Value(e.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.productTierPrices.isNotEmpty) {
+          b.insertAllOnConflictUpdate(productTierPricesTable, [
+            for (final tp in page.productTierPrices)
+              ProductTierPricesTableCompanion(
+                orgId: Value(tp.orgId),
+                productId: Value(tp.productId),
+                productUomId: Value(tp.productUomId),
+                tierCode: Value(tp.tier.wire),
+                priceMinor: Value(tp.priceMinor),
+                syncSeq: Value(tp.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.promotions.isNotEmpty) {
+          b.insertAllOnConflictUpdate(promotionsTable, [
+            for (final p in page.promotions)
+              PromotionsTableCompanion(
+                id: Value(p.id),
+                orgId: Value(p.orgId),
+                code: Value(p.code),
+                name: Value(p.name),
+                promoType: Value(p.promoType.wire),
+                valueInt: Value(p.valueInt),
+                minSubtotalMinor: Value(p.minSubtotalMinor),
+                categoryId: Value(p.categoryId),
+                autoApply: Value(p.autoApply),
+                startsAt: Value(p.startsAt?.toUtc()),
+                endsAt: Value(p.endsAt?.toUtc()),
+                isActive: Value(p.isActive),
+                syncSeq: Value(p.syncSeq),
+              ),
+          ]);
+        }
+
+        // Gene - Dec, 30, 2026: hydrate v10 serials, BOM components, floor PINs, and audit logs
+        if (page.inventorySerials.isNotEmpty) {
+          for (final ser in page.inventorySerials) {
+            b.deleteWhere(
+              inventorySerialsTable,
+              (t) =>
+                  t.orgId.equals(orgId) &
+                  t.productId.equals(ser.productId) &
+                  t.serialNo.equals(ser.serialNo) &
+                  t.id.isNotValue(ser.id),
+            );
+          }
+          b.insertAllOnConflictUpdate(inventorySerialsTable, [
+            for (final s in page.inventorySerials)
+              InventorySerialsTableCompanion(
+                id: Value(s.id),
+                orgId: Value(s.orgId),
+                productId: Value(s.productId),
+                serialNo: Value(s.serialNo),
+                nodeId: Value(s.nodeId),
+                lotId: Value(s.lotId),
+                status: Value(s.status.wire),
+                unitCostMinor: Value(s.unitCostMinor),
+                lastSaleId: Value(s.lastSaleId),
+                warrantyExpiresAt: Value(s.warrantyExpiresAt?.toUtc()),
+                notes: Value(s.notes),
+                updatedAt: Value(s.updatedAt.toUtc()),
+                syncSeq: Value(s.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.productBomComponents.isNotEmpty) {
+          b.insertAllOnConflictUpdate(productBomComponentsTable, [
+            for (final bom in page.productBomComponents)
+              ProductBomComponentsTableCompanion(
+                orgId: Value(bom.orgId),
+                parentProductId: Value(bom.parentProductId),
+                componentProductId: Value(bom.componentProductId),
+                qtyBase: Value(bom.qtyBase),
+                syncSeq: Value(bom.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.orgMemberPins.isNotEmpty) {
+          b.insertAllOnConflictUpdate(orgMemberPinsTable, [
+            for (final pin in page.orgMemberPins)
+              OrgMemberPinsTableCompanion(
+                orgId: Value(pin.orgId),
+                userId: Value(pin.userId),
+                role: Value(pin.role),
+                pinSalt: Value(pin.pinSalt),
+                pinHashSha256: Value(pin.pinHashSha256),
+                updatedAt: Value(pin.updatedAt.toUtc()),
+                syncSeq: Value(pin.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.auditLogs.isNotEmpty) {
+          b.insertAllOnConflictUpdate(auditLogsTable, [
+            for (final log in page.auditLogs)
+              AuditLogsTableCompanion(
+                id: Value(log.id),
+                orgId: Value(log.orgId),
+                actorUserId: Value(log.actorUserId),
+                authorizerUserId: Value(log.authorizerUserId),
+                action: Value(log.action),
+                entityType: Value(log.entityType),
+                entityId: Value(log.entityId),
+                summary: Value(log.summary),
+                metadataJson: Value(jsonEncode(log.metadata)),
+                occurredAt: Value(log.occurredAt.toUtc()),
+                syncSeq: Value(log.syncSeq),
+              ),
+          ]);
+        }
+
+        // Gene - Dec, 30, 2026: hydrate v11 AP invoices, lines, and payments
+        if (page.supplierInvoices.isNotEmpty) {
+          b.insertAllOnConflictUpdate(supplierInvoicesTable, [
+            for (final inv in page.supplierInvoices)
+              SupplierInvoicesTableCompanion(
+                id: Value(inv.id),
+                orgId: Value(inv.orgId),
+                supplierId: Value(inv.supplierId),
+                poId: Value(inv.poId),
+                invoiceNo: Value(inv.invoiceNo),
+                status: Value(inv.status.wire),
+                subtotalMinor: Value(inv.subtotalMinor),
+                taxMinor: Value(inv.taxMinor),
+                totalMinor: Value(inv.totalMinor),
+                paidMinor: Value(inv.paidMinor),
+                matchVarianceMinor: Value(inv.matchVarianceMinor),
+                issuedAt: Value(inv.issuedAt.toUtc()),
+                dueAt: Value(inv.dueAt?.toUtc()),
+                notes: Value(inv.notes),
+                createdAt: Value(inv.createdAt.toUtc()),
+                syncSeq: Value(inv.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.supplierInvoiceLines.isNotEmpty) {
+          b.insertAllOnConflictUpdate(supplierInvoiceLinesTable, [
+            for (final line in page.supplierInvoiceLines)
+              SupplierInvoiceLinesTableCompanion(
+                id: Value(line.id),
+                orgId: Value(line.orgId),
+                invoiceId: Value(line.invoiceId),
+                productId: Value(line.productId),
+                billedQtyBase: Value(line.billedQtyBase),
+                unitCostMinor: Value(line.unitCostMinor),
+                lineTotalMinor: Value(line.lineTotalMinor),
+                qtyVarianceBase: Value(line.qtyVarianceBase),
+                costVarianceMinor: Value(line.costVarianceMinor),
+                syncSeq: Value(line.syncSeq),
+              ),
+          ]);
+        }
+
+        if (page.supplierPayments.isNotEmpty) {
+          b.insertAllOnConflictUpdate(supplierPaymentsTable, [
+            for (final pay in page.supplierPayments)
+              SupplierPaymentsTableCompanion(
+                id: Value(pay.id),
+                orgId: Value(pay.orgId),
+                invoiceId: Value(pay.invoiceId),
+                amountMinor: Value(pay.amountMinor),
+                paymentMethod: Value(pay.paymentMethod),
+                referenceNo: Value(pay.referenceNo),
+                paidAt: Value(pay.paidAt.toUtc()),
+                notes: Value(pay.notes),
+                createdBy: Value(pay.createdBy),
+                syncSeq: Value(pay.syncSeq),
+              ),
+          ]);
+        }
+
         // Gene - Dec, 25, 2026: remove locally cached master rows deleted on the server
         for (final tomb in page.tombstones) {
           switch (tomb.tableName) {
@@ -708,6 +1201,44 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
                 suppliersTable,
                 (t) => t.orgId.equals(orgId) & t.id.equals(tomb.recordId),
               );
+            case 'customers':
+              b.deleteWhere(
+                customersTable,
+                (t) => t.orgId.equals(orgId) & t.id.equals(tomb.recordId),
+              );
+            case 'promotions':
+              b.deleteWhere(
+                promotionsTable,
+                (t) => t.orgId.equals(orgId) & t.id.equals(tomb.recordId),
+              );
+            case 'product_tier_prices':
+              final parts = tomb.recordId.split(':');
+              if (parts.length == 3) {
+                b.deleteWhere(
+                  productTierPricesTable,
+                  (t) =>
+                      t.orgId.equals(orgId) &
+                      t.productId.equals(parts[0]) &
+                      t.productUomId.equals(parts[1]) &
+                      t.tierCode.equals(parts[2]),
+                );
+              }
+            case 'product_bom_components':
+              final parts = tomb.recordId.split(':');
+              if (parts.length == 2) {
+                b.deleteWhere(
+                  productBomComponentsTable,
+                  (t) =>
+                      t.orgId.equals(orgId) &
+                      t.parentProductId.equals(parts[0]) &
+                      t.componentProductId.equals(parts[1]),
+                );
+              }
+            case 'org_member_pins':
+              b.deleteWhere(
+                orgMemberPinsTable,
+                (t) => t.orgId.equals(orgId) & t.userId.equals(tomb.recordId),
+              );
           }
         }
       });
@@ -720,6 +1251,13 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
           updatedAt: Value(now),
         ),
       );
+      // Gene - Dec, 30, 2026: cache synced maxCashierDiscountBps in AppSettingsTable without schema bump
+      for (final s in page.orgSettings) {
+        await db.settingsDao.setOrgMaxCashierDiscountBps(
+          s.orgId,
+          s.maxCashierDiscountBps,
+        );
+      }
     });
   }
 
@@ -800,6 +1338,11 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
       await (delete(
         localPosSalesTable,
       )..where((t) => t.orgId.equals(orgId))).go();
+      // Gene - Dec, 30, 2026: clear cached shift movements and shifts on org reset
+      await (delete(
+        posShiftCashMovementsTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(posShiftsTable)..where((t) => t.orgId.equals(orgId))).go();
       await (delete(
         localHeldCartsTable,
       )..where((t) => t.orgId.equals(orgId))).go();
@@ -853,6 +1396,39 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
       await (delete(
         orgSettingsTable,
       )..where((t) => t.orgId.equals(orgId))).go();
+      // Gene - Dec, 30, 2026: clear cached CRM tables on org reset
+      await (delete(
+        customerCreditLedgerTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(
+        customerLoyaltyLedgerTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(
+        productTierPricesTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(promotionsTable)..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(customersTable)..where((t) => t.orgId.equals(orgId))).go();
+      // Gene - Dec, 30, 2026: clear v10 serials, BOMs, PINs, and audit logs on org reset
+      await (delete(
+        inventorySerialsTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(
+        productBomComponentsTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(
+        orgMemberPinsTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(auditLogsTable)..where((t) => t.orgId.equals(orgId))).go();
+      // Gene - Dec, 30, 2026: clear v11 AP tables on org reset
+      await (delete(
+        supplierPaymentsTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(
+        supplierInvoiceLinesTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
+      await (delete(
+        supplierInvoicesTable,
+      )..where((t) => t.orgId.equals(orgId))).go();
       await (delete(
         posTerminalsTable,
       )..where((t) => t.orgId.equals(orgId))).go();
@@ -872,6 +1448,9 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
     await transaction(() async {
       await delete(localPosSaleLinesTable).go();
       await delete(localPosSalesTable).go();
+      // Gene - Dec, 30, 2026: clear all cached shift movements and shifts on sign-out
+      await delete(posShiftCashMovementsTable).go();
+      await delete(posShiftsTable).go();
       await delete(localHeldCartsTable).go();
       await delete(lotBalancesTable).go();
       await delete(inventoryLotsTable).go();
@@ -891,6 +1470,21 @@ class SyncOutboxDao extends DatabaseAccessor<AppDatabase>
       await delete(productsTable).go();
       await delete(productCategoriesTable).go();
       await delete(orgSettingsTable).go();
+      // Gene - Dec, 30, 2026: clear all cached CRM tables on sign-out
+      await delete(customerCreditLedgerTable).go();
+      await delete(customerLoyaltyLedgerTable).go();
+      await delete(productTierPricesTable).go();
+      await delete(promotionsTable).go();
+      await delete(customersTable).go();
+      // Gene - Dec, 30, 2026: clear all v10 serials, BOMs, PINs, and audit logs on sign-out
+      await delete(inventorySerialsTable).go();
+      await delete(productBomComponentsTable).go();
+      await delete(orgMemberPinsTable).go();
+      await delete(auditLogsTable).go();
+      // Gene - Dec, 30, 2026: clear all v11 AP tables on sign-out
+      await delete(supplierPaymentsTable).go();
+      await delete(supplierInvoiceLinesTable).go();
+      await delete(supplierInvoicesTable).go();
       await delete(posTerminalsTable).go();
       await delete(stockNodesTable).go();
       await delete(localPendingDeltasTable).go();

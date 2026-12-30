@@ -327,6 +327,7 @@ extension LocalDemoWarehouseOps on LocalDemoBackend {
       final expiresAt = line['expires_at'] != null
           ? DateTime.tryParse(line['expires_at'] as String)
           : null;
+      String? lotId;
       if (lotCode != null && lotCode.isNotEmpty) {
         var lot = _lots.values
             .where(
@@ -349,6 +350,7 @@ extension LocalDemoWarehouseOps on LocalDemoBackend {
           );
           _lots[lot.id] = lot;
         }
+        lotId = lot.id;
         final lbKey = '$orgId|${po.targetNodeId}|${lot.id}';
         final prevLb = _lotBalances[lbKey];
         _lotBalances[lbKey] = LotBalance(
@@ -359,6 +361,24 @@ extension LocalDemoWarehouseOps on LocalDemoBackend {
           onHandBase: (prevLb?.onHandBase ?? 0) + recvBase,
           updatedAt: now,
           syncSeq: _nextSeq(),
+        );
+      }
+
+      final prod = _products[prodId];
+      if (prod?.trackSerials == true) {
+        final serials = _extractDemoSerials(line['serial_nos']);
+        if (serials.length != recvBase) {
+          throw StateError(
+            'SERIAL_COUNT_MISMATCH: expected $recvBase serials for product $prodId',
+          );
+        }
+        _demoReceiveSerials(
+          orgId: orgId,
+          productId: prodId,
+          nodeId: po.targetNodeId,
+          serialNos: serials,
+          unitCostMinor: existingLine.unitCostMinor,
+          lotId: lotId,
         );
       }
     }

@@ -1,3 +1,6 @@
+// Gene - Dec, 30, 2026: import KitMode for virtual and assembled kit product types
+import 'package:genexync/core/models/serial_kit_models.dart';
+
 // Gene - Dec, 25, 2026: add ProductCategory and extend Product with category, tax, lot tracking, and reorder defaults
 class ProductCategory {
   const ProductCategory({
@@ -45,6 +48,11 @@ class Product {
     this.categoryId,
     this.taxRateBps,
     this.trackLots = false,
+    // Gene - Dec, 30, 2026: add serial tracking and kit mode fields to Product
+    this.trackSerials = false,
+    this.kitMode = KitMode.none,
+    // Gene - Dec, 30, 2026: add preferredSupplierId for auto-replenishment batching
+    this.preferredSupplierId,
     this.reorderPointBase = 0,
     this.reorderQtyBase = 0,
     this.description = '',
@@ -62,6 +70,9 @@ class Product {
   final String? categoryId;
   final int? taxRateBps;
   final bool trackLots;
+  final bool trackSerials;
+  final KitMode kitMode;
+  final String? preferredSupplierId;
   final int reorderPointBase;
   final int reorderQtyBase;
   final String description;
@@ -80,6 +91,9 @@ class Product {
       categoryId: json['category_id'] as String?,
       taxRateBps: (json['tax_rate_bps'] as num?)?.toInt(),
       trackLots: json['track_lots'] as bool? ?? false,
+      trackSerials: json['track_serials'] as bool? ?? false,
+      kitMode: KitMode.fromWire(json['kit_mode'] as String? ?? 'none'),
+      preferredSupplierId: json['preferred_supplier_id'] as String?,
       reorderPointBase: (json['reorder_point_base'] as num?)?.toInt() ?? 0,
       reorderQtyBase: (json['reorder_qty_base'] as num?)?.toInt() ?? 0,
       description: json['description'] as String? ?? '',

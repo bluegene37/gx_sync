@@ -2,6 +2,8 @@ import 'dart:async';
 
 // Gene - Dec, 8, 2026: switch package imports to genexync
 import 'package:genexync/core/db/app_database.dart';
+// Gene - Dec, 30, 2026: import PrinterProfile for local thermal printer settings
+import 'package:genexync/core/services/printer/printer_profile.dart';
 import 'package:genexync/core/sync/sync_engine.dart';
 // Gene - Dec, 6, 2026: expose persisted ThemeMode signal alongside Offline Mode
 import 'package:material_ui/material_ui.dart';
@@ -30,6 +32,8 @@ class SettingsStore {
     themeMode = signal<ThemeMode>(ThemeMode.system);
     // Gene - Dec, 20, 2026: track currency symbol and persistent device id
     currencySymbol = signal<String>(r'$');
+    // Gene - Dec, 30, 2026: watch local thermal printer profile in SettingsDao
+    printerProfile = signal<PrinterProfile>(const PrinterProfile());
 
     _offlineSub = _db.settingsDao.watchOfflineModeEnabled().listen((enabled) {
       offlineModeEnabled.value = enabled;
@@ -39,6 +43,9 @@ class SettingsStore {
     });
     _currencySub = _db.settingsDao.watchCurrencySymbol().listen((symbol) {
       currencySymbol.value = symbol;
+    });
+    _printerSub = _db.settingsDao.watchPrinterProfile().listen((profile) {
+      printerProfile.value = profile;
     });
   }
 
@@ -83,10 +90,12 @@ class SettingsStore {
   // Gene - Dec, 6, 2026: reactive ThemeMode signal
   late final Signal<ThemeMode> themeMode;
   late final Signal<String> currencySymbol;
+  late final Signal<PrinterProfile> printerProfile;
 
   StreamSubscription<bool>? _offlineSub;
   StreamSubscription<String>? _themeSub;
   StreamSubscription<String>? _currencySub;
+  StreamSubscription<PrinterProfile>? _printerSub;
 
   static ThemeMode _parseThemeMode(String name) => switch (name) {
     'light' => ThemeMode.light,
@@ -103,6 +112,12 @@ class SettingsStore {
     final clean = symbol.trim().isEmpty ? r'$' : symbol.trim();
     await _db.settingsDao.setCurrencySymbol(clean);
     currencySymbol.value = clean;
+  }
+
+  // Gene - Dec, 30, 2026: save thermal printer profile locally
+  Future<void> setPrinterProfile(PrinterProfile profile) async {
+    await _db.settingsDao.savePrinterProfile(profile);
+    printerProfile.value = profile;
   }
 
   /// Toggles Offline Mode for this device.
@@ -136,10 +151,12 @@ class SettingsStore {
     }
   }
 
-  Future<void> dispose() async {
-    await _offlineSub?.cancel();
-    // Gene - Dec, 6, 2026: cancel theme stream subscription on dispose
-    await _themeSub?.cancel();
-    await _currencySub?.cancel();
+  Future<void> dispose() {
+    return Future.wait<void>([
+      if (_offlineSub != null) _offlineSub!.cancel(),
+      if (_themeSub != null) _themeSub!.cancel(),
+      if (_currencySub != null) _currencySub!.cancel(),
+      if (_printerSub != null) _printerSub!.cancel(),
+    ]);
   }
 }

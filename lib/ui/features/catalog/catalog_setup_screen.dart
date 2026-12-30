@@ -4,10 +4,16 @@
 import 'package:genexync/core/models/org_invitation.dart';
 import 'package:genexync/core/models/org_member.dart';
 import 'package:genexync/core/models/product_catalog.dart';
+// Gene - Dec, 30, 2026: import serial/kit models and dialogs for serials, BOMs, and barcode labels
+import 'package:genexync/core/models/serial_kit_models.dart';
 import 'package:genexync/core/models/stock_node.dart';
 import 'package:genexync/core/state/workspace_session_store.dart';
+import 'package:genexync/ui/features/catalog/widgets/barcode_labels_dialog.dart';
 import 'package:genexync/ui/features/catalog/widgets/categories_and_invites_dialogs.dart';
 import 'package:genexync/ui/features/catalog/widgets/csv_import_export_dialog.dart';
+// Gene - Dec, 30, 2026: wire Customers & Promos management dialog into CatalogSetupScreen
+import 'package:genexync/ui/features/catalog/widgets/customers_and_promos_dialog.dart';
+import 'package:genexync/ui/features/catalog/widgets/serial_and_bom_dialogs.dart';
 import 'package:genexync/ui/theme/app_theme.dart';
 import 'package:genexync/ui/widgets/formatters.dart';
 import 'package:genexync/ui/widgets/neumorphic_surface.dart';
@@ -23,9 +29,19 @@ import 'package:signals_flutter/signals_flutter.dart';
 // import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
 
 class CatalogSetupScreen extends StatefulWidget {
-  const CatalogSetupScreen({super.key, required this.workspace});
+  // Gene - Dec, 30, 2026: support parameterized tab, sku, and action deep-link hydration
+  const CatalogSetupScreen({
+    super.key,
+    required this.workspace,
+    this.initialTab,
+    this.initialSku,
+    this.initialAction,
+  });
 
   final ActiveWorkspace workspace;
+  final String? initialTab;
+  final String? initialSku;
+  final String? initialAction;
 
   @override
   State<CatalogSetupScreen> createState() => _CatalogSetupScreenState();
@@ -36,6 +52,8 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
   // Gene - Dec, 25, 2026: toggle to view and reactivate inactive nodes, terminals, and products
   bool _showInactive = false;
   final _searchCtrl = TextEditingController();
+  bool _handledCustomersDialog = false;
+  bool _handledAction = false;
   // Gene - Dec, 20, 2026: track org member list for Team & Roles tab
   List<OrgMember> _members = const [];
   // Gene - Dec, 25, 2026: track invitations, category filter, and catalog pagination
@@ -45,6 +63,86 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
   int _productPageSize = 25;
   bool _loadingMembers = false;
   String? _membersError;
+
+  @override
+  void initState() {
+    super.initState();
+    _applyRouteParams(isInit: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant CatalogSetupScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialTab != widget.initialTab ||
+        oldWidget.initialSku != widget.initialSku ||
+        oldWidget.initialAction != widget.initialAction) {
+      if (oldWidget.initialTab != widget.initialTab) {
+        _handledCustomersDialog = false;
+      }
+      if (oldWidget.initialAction != widget.initialAction) {
+        _handledAction = false;
+      }
+      _applyRouteParams(isInit: false);
+    }
+  }
+
+  void _applyRouteParams({required bool isInit}) {
+    final tab = widget.initialTab?.trim().toLowerCase();
+    final sku = widget.initialSku?.trim();
+    final action = widget.initialAction?.trim().toLowerCase();
+    final hasSku = sku != null && sku.isNotEmpty;
+
+    var nextTab = _tab;
+    if (tab == 'nodes') {
+      nextTab = 0;
+    } else if (tab == 'products' || tab == 'categories') {
+      nextTab = 1;
+    } else if (tab == 'team') {
+      nextTab = 2;
+    } else if (tab == 'customers') {
+      nextTab = 0;
+    } else if (hasSku) {
+      nextTab = 1;
+    }
+
+    if (hasSku) {
+      _searchCtrl.text = sku;
+      widget.workspace.catalogStore.searchQuery.value = sku;
+    }
+
+    if (isInit) {
+      _tab = nextTab;
+      if (hasSku) _productPage = 0;
+    } else {
+      setState(() {
+        _tab = nextTab;
+        if (hasSku) _productPage = 0;
+      });
+    }
+
+    if (nextTab == 2) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadMembers();
+      });
+    }
+    if (tab == 'customers' && !_handledCustomersDialog) {
+      _handledCustomersDialog = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) CustomersAndPromosDialog.show(context, widget.workspace);
+      });
+    }
+    if (action == 'labels' && !_handledAction) {
+      _handledAction = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          BarcodeLabelsDialog.show(
+            context: context,
+            workspace: widget.workspace,
+          );
+        }
+      });
+    }
+  }
 
   // Gene - Dec, 23, 2026: reuse ActiveWorkspace role check for Team & Roles edits
   bool get _canManageRoles => widget.workspace.canManageRoles;
@@ -429,6 +527,11 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
     var costText = '1.00';
     var priceText = '2.00';
     var barcodeText = '';
+    var trackSerials = false;
+    var kitMode = KitMode.none;
+    String? preferredSupplierId;
+    final activeSuppliers =
+        widget.workspace.warehouseOpsStore.activeSuppliers.value;
     String? skuError;
     String? nameError;
     String? costError;
@@ -530,6 +633,60 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                       labelText: 'Base Unit Barcode (optional)',
                     ),
                   ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<KitMode>(
+                    key: const ValueKey('product-kit-mode-dropdown'),
+                    initialValue: kitMode,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Kit Mode'),
+                    items: [
+                      for (final m in KitMode.values)
+                        DropdownMenuItem(value: m, child: Text(m.label)),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) {
+                        setDialogState(() {
+                          kitMode = v;
+                          if (kitMode == KitMode.virtual) {
+                            trackSerials = false;
+                          }
+                        });
+                      }
+                    },
+                  ),
+                  SwitchListTile(
+                    key: const ValueKey('product-track-serials-switch'),
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Track Serial Numbers'),
+                    value: trackSerials,
+                    onChanged: kitMode == KitMode.virtual
+                        ? null
+                        : (v) => setDialogState(() => trackSerials = v),
+                  ),
+                  if (activeSuppliers.isNotEmpty)
+                    DropdownButtonFormField<String?>(
+                      key: const ValueKey(
+                        'product-preferred-supplier-dropdown',
+                      ),
+                      initialValue: preferredSupplierId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Preferred Supplier (optional)',
+                      ),
+                      items: [
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('None'),
+                        ),
+                        for (final s in activeSuppliers)
+                          DropdownMenuItem<String?>(
+                            value: s.id,
+                            child: Text('${s.name} (${s.code})'),
+                          ),
+                      ],
+                      onChanged: (v) =>
+                          setDialogState(() => preferredSupplierId = v),
+                    ),
                 ],
               ),
             ),
@@ -605,6 +762,9 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
           costMinor: costMinor,
           priceMinor: priceMinor,
           barcode: barcode.isEmpty ? null : barcode,
+          trackSerials: trackSerials,
+          kitMode: kitMode,
+          preferredSupplierId: preferredSupplierId,
         ),
       );
       _showSnack('Created product "$name".');
@@ -954,6 +1114,11 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
     var costText = (prod.costMinor / 100).toStringAsFixed(2);
     var priceText = (prod.priceMinor / 100).toStringAsFixed(2);
     var isActive = prod.isActive;
+    var trackSerials = prod.trackSerials;
+    var kitMode = prod.kitMode;
+    var preferredSupplierId = prod.preferredSupplierId;
+    final activeSuppliers =
+        widget.workspace.warehouseOpsStore.activeSuppliers.value;
     String? nameError;
     String? costError;
     String? priceError;
@@ -1023,6 +1188,60 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                   ],
                 ),
                 const SizedBox(height: 8),
+                DropdownButtonFormField<KitMode>(
+                  key: const ValueKey('product-kit-mode-dropdown'),
+                  initialValue: kitMode,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Kit Mode'),
+                  items: [
+                    for (final m in KitMode.values)
+                      DropdownMenuItem(value: m, child: Text(m.label)),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      setDialogState(() {
+                        kitMode = v;
+                        if (kitMode == KitMode.virtual) {
+                          trackSerials = false;
+                        }
+                      });
+                    }
+                  },
+                ),
+                SwitchListTile(
+                  key: const ValueKey('product-track-serials-switch'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Track Serial Numbers'),
+                  value: trackSerials,
+                  onChanged: (kitMode == KitMode.virtual || prod.trackLots)
+                      ? null
+                      : (v) => setDialogState(() => trackSerials = v),
+                ),
+                if (activeSuppliers.isNotEmpty)
+                  DropdownButtonFormField<String?>(
+                    key: const ValueKey('product-preferred-supplier-dropdown'),
+                    initialValue:
+                        activeSuppliers.any((s) => s.id == preferredSupplierId)
+                        ? preferredSupplierId
+                        : null,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Preferred Supplier (optional)',
+                    ),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('None'),
+                      ),
+                      for (final s in activeSuppliers)
+                        DropdownMenuItem<String?>(
+                          value: s.id,
+                          child: Text('${s.name} (${s.code})'),
+                        ),
+                    ],
+                    onChanged: (v) =>
+                        setDialogState(() => preferredSupplierId = v),
+                  ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Active'),
@@ -1086,6 +1305,10 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
           costMinor: costMinor,
           priceMinor: priceMinor,
           isActive: isActive,
+          trackSerials: trackSerials,
+          kitMode: kitMode,
+          preferredSupplierId: preferredSupplierId,
+          clearPreferredSupplier: preferredSupplierId == null,
         ),
       );
       _showSnack('Updated "${nameText.trim()}".');
@@ -1401,6 +1624,19 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                           runSpacing: 8,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
+                            // Gene - Dec, 30, 2026: expose Customers & Promos dialog in CatalogSetupScreen header
+                            OutlinedButton.icon(
+                              key: const ValueKey(
+                                'catalog-customers-promos-button',
+                              ),
+                              onPressed: () =>
+                                  CustomersAndPromosDialog.show(context, ws),
+                              icon: const Icon(
+                                Icons.loyalty_outlined,
+                                size: 16,
+                              ),
+                              label: const Text('Customers & Promos'),
+                            ),
                             FilterChip(
                               label: const Text('Show inactive'),
                               selected: _showInactive,
@@ -1443,6 +1679,24 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                               selected: _showInactive,
                               onSelected: (v) =>
                                   setState(() => _showInactive = v),
+                            ),
+                            OutlinedButton.icon(
+                              key: const ValueKey('catalog-serial-lookup-btn'),
+                              onPressed: () => SerialLookupDialog.show(
+                                context: context,
+                                workspace: ws,
+                              ),
+                              icon: const Icon(Icons.qr_code_scanner, size: 16),
+                              label: const Text('Serial Lookup'),
+                            ),
+                            OutlinedButton.icon(
+                              key: const ValueKey('catalog-print-labels-btn'),
+                              onPressed: () => BarcodeLabelsDialog.show(
+                                context: context,
+                                workspace: ws,
+                              ),
+                              icon: const Icon(Icons.print_outlined, size: 16),
+                              label: const Text('Print Labels'),
                             ),
                             OutlinedButton.icon(
                               key: const ValueKey('catalog-csv-button'),
@@ -1823,6 +2077,20 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                                           color: statusColors
                                                               .warning,
                                                         ),
+                                                      if (prod.trackSerials)
+                                                        GenexyncStatusBadge(
+                                                          label: 'Serials',
+                                                          color: scheme.primary,
+                                                        ),
+                                                      if (prod.kitMode !=
+                                                          KitMode.none)
+                                                        GenexyncStatusBadge(
+                                                          label: prod
+                                                              .kitMode
+                                                              .label,
+                                                          color:
+                                                              scheme.secondary,
+                                                        ),
                                                     ],
                                                   ),
                                                   Text(
@@ -1862,6 +2130,55 @@ class _CatalogSetupScreenState extends State<CatalogSetupScreen> {
                                                           _openEditProductDialog(
                                                             prod,
                                                           ),
+                                                    ),
+                                                  IconButton(
+                                                    key: ValueKey(
+                                                      'product-label-btn-${prod.id}',
+                                                    ),
+                                                    tooltip:
+                                                        'Print label for ${prod.name}',
+                                                    icon: const Icon(
+                                                      Icons.qr_code_2_outlined,
+                                                      size: 18,
+                                                    ),
+                                                    onPressed: () =>
+                                                        BarcodeLabelsDialog.show(
+                                                          context: context,
+                                                          workspace: ws,
+                                                          initialProduct: prod,
+                                                        ),
+                                                  ),
+                                                  if (prod.kitMode !=
+                                                          KitMode.none &&
+                                                      ws.canManageCatalog)
+                                                    OutlinedButton(
+                                                      key: ValueKey(
+                                                        'product-bom-btn-${prod.id}',
+                                                      ),
+                                                      onPressed: () =>
+                                                          ProductBomDialog.show(
+                                                            context: context,
+                                                            workspace: ws,
+                                                            parentProduct: prod,
+                                                          ),
+                                                      child: const Text('BOM'),
+                                                    ),
+                                                  if (prod.kitMode ==
+                                                          KitMode.assembled &&
+                                                      ws.canManageInventory)
+                                                    OutlinedButton(
+                                                      key: ValueKey(
+                                                        'product-assemble-btn-${prod.id}',
+                                                      ),
+                                                      onPressed: () =>
+                                                          KitAssemblyDialog.show(
+                                                            context: context,
+                                                            workspace: ws,
+                                                            kitProduct: prod,
+                                                          ),
+                                                      child: const Text(
+                                                        'Build Kit',
+                                                      ),
                                                     ),
                                                   // Gene - Dec, 25, 2026: replace button text semantics cleanly without double announcement
                                                   OutlinedButton(

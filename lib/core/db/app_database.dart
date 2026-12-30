@@ -1,6 +1,14 @@
 import 'package:drift/drift.dart';
+// Gene - Dec, 30, 2026: register ApAuditDao and v11 AP tables
+import 'package:genexync/core/db/daos/ap_audit_dao.dart';
+// Gene - Dec, 30, 2026: register SerialKitDao and v10 tables for serials, kits/BOMs, PINs, and audit logs
+import 'package:genexync/core/db/daos/serial_kit_dao.dart';
+// Gene - Dec, 30, 2026: register CrmDao and Milestone 8 CRM tables in Drift v9
+// Gene - Dec, 30, 2026: register AnalyticsDao for offline dashboard queries
+import 'package:genexync/core/db/daos/analytics_dao.dart';
 // Gene - Dec, 8, 2026: switch package imports to genexync
 import 'package:genexync/core/db/daos/catalog_dao.dart';
+import 'package:genexync/core/db/daos/crm_dao.dart';
 import 'package:genexync/core/db/daos/inventory_dao.dart';
 // Gene - Dec, 6, 2026: register SettingsDao and AppSettingsTable for device settings
 import 'package:genexync/core/db/daos/settings_dao.dart';
@@ -9,11 +17,14 @@ import 'package:genexync/core/db/daos/transfer_dao.dart';
 // Gene - Dec, 25, 2026: register Milestone 5 warehouse operations tables and DAO
 import 'package:genexync/core/db/daos/warehouse_ops_dao.dart';
 import 'package:genexync/core/db/database_connection.dart';
+import 'package:genexync/core/db/tables/ap_tables.dart';
 import 'package:genexync/core/db/tables/catalog_tables.dart';
+import 'package:genexync/core/db/tables/crm_tables.dart';
 import 'package:genexync/core/db/tables/inventory_tables.dart';
 // Gene - Dec, 25, 2026: register OrgSettingsTable for Milestone 2 synced org configuration
 import 'package:genexync/core/db/tables/org_settings_tables.dart';
 import 'package:genexync/core/db/tables/pos_sale_tables.dart';
+import 'package:genexync/core/db/tables/serial_kit_tables.dart';
 import 'package:genexync/core/db/tables/settings_tables.dart';
 import 'package:genexync/core/db/tables/stock_node_tables.dart';
 import 'package:genexync/core/db/tables/sync_tables.dart';
@@ -52,6 +63,9 @@ part 'app_database.g.dart';
     LocalPosSalesTable,
     LocalPosSaleLinesTable,
     LocalHeldCartsTable,
+    // Gene - Dec, 30, 2026: register PosShiftsTable and PosShiftCashMovementsTable in Drift v8
+    PosShiftsTable,
+    PosShiftCashMovementsTable,
     NodeReorderPoliciesTable,
     StocktakeSessionsTable,
     StocktakeLinesTable,
@@ -60,6 +74,18 @@ part 'app_database.g.dart';
     PurchaseOrderLinesTable,
     InventoryLotsTable,
     LotBalancesTable,
+    CustomersTable,
+    CustomerCreditLedgerTable,
+    CustomerLoyaltyLedgerTable,
+    ProductTierPricesTable,
+    PromotionsTable,
+    InventorySerialsTable,
+    ProductBomComponentsTable,
+    OrgMemberPinsTable,
+    AuditLogsTable,
+    SupplierInvoicesTable,
+    SupplierInvoiceLinesTable,
+    SupplierPaymentsTable,
     SyncOutboxTable,
     LocalPendingDeltasTable,
     SyncCursorsTable,
@@ -71,6 +97,10 @@ part 'app_database.g.dart';
     InventoryDao,
     TransferDao,
     WarehouseOpsDao,
+    AnalyticsDao,
+    CrmDao,
+    SerialKitDao,
+    ApAuditDao,
     SyncOutboxDao,
     SettingsDao,
   ],
@@ -84,9 +114,21 @@ class AppDatabase extends _$AppDatabase {
 
   AppDatabase.forTesting(super.executor);
 
-  // Gene - Dec, 25, 2026: bump schema to v7 for moving weighted-average stock_valuations table
+  // Gene - Dec, 30, 2026: bump schema to v11 for preferred supplier and 3-way AP tables
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 11;
+  // // Gene - Dec, 30, 2026: bump schema to v10 for serials, BOMs, floor PINs, and audit logs
+  // @override
+  // int get schemaVersion => 10;
+  // // Gene - Dec, 30, 2026: bump schema to v9 for Customer CRM, credit/loyalty ledgers, tier pricing, and promotions
+  // @override
+  // int get schemaVersion => 9;
+  // // Gene - Dec, 30, 2026: bump schema to v8 for offline POS shifts, cash movements, void metadata, and line returnedBase
+  // @override
+  // int get schemaVersion => 8;
+  // // Gene - Dec, 25, 2026: bump schema to v7 for moving weighted-average stock_valuations table
+  // @override
+  // int get schemaVersion => 7;
   // // Gene - Dec, 25, 2026: bump schema to v6 for reorder policies, stocktakes, suppliers, POs, and lot tracking
   // @override
   // int get schemaVersion => 6;
@@ -199,6 +241,67 @@ class AppDatabase extends _$AppDatabase {
       }
       if (from < 7) {
         await m.createTable(stockValuationsTable);
+      }
+      if (from < 8) {
+        await m.createTable(posShiftsTable);
+        await m.createTable(posShiftCashMovementsTable);
+        await m.addColumn(localPosSalesTable, localPosSalesTable.voidReason);
+        await m.addColumn(localPosSalesTable, localPosSalesTable.voidedAt);
+        await m.addColumn(
+          localPosSaleLinesTable,
+          localPosSaleLinesTable.returnedBase,
+        );
+      }
+      if (from < 9) {
+        await m.createTable(customersTable);
+        await m.createTable(customerCreditLedgerTable);
+        await m.createTable(customerLoyaltyLedgerTable);
+        await m.createTable(productTierPricesTable);
+        await m.createTable(promotionsTable);
+        await m.addColumn(
+          orgSettingsTable,
+          orgSettingsTable.loyaltyEarnPtsPerMajor,
+        );
+        await m.addColumn(
+          orgSettingsTable,
+          orgSettingsTable.loyaltyPointValueMinor,
+        );
+        await m.addColumn(localPosSalesTable, localPosSalesTable.customerId);
+        await m.addColumn(localPosSalesTable, localPosSalesTable.promoCode);
+        await m.addColumn(
+          localPosSalesTable,
+          localPosSalesTable.loyaltyPointsEarned,
+        );
+        await m.addColumn(
+          localPosSalesTable,
+          localPosSalesTable.loyaltyPointsRedeemed,
+        );
+      }
+      if (from < 10) {
+        await m.createTable(inventorySerialsTable);
+        await m.createTable(productBomComponentsTable);
+        await m.createTable(orgMemberPinsTable);
+        await m.createTable(auditLogsTable);
+        await m.addColumn(productsTable, productsTable.trackSerials);
+        await m.addColumn(productsTable, productsTable.kitMode);
+        await m.addColumn(
+          localPosSalesTable,
+          localPosSalesTable.authorizerUserId,
+        );
+        await m.addColumn(
+          localPosSaleLinesTable,
+          localPosSaleLinesTable.serialNosJson,
+        );
+        await m.addColumn(
+          stockTransferLinesTable,
+          stockTransferLinesTable.serialNosJson,
+        );
+      }
+      if (from < 11) {
+        await m.createTable(supplierInvoicesTable);
+        await m.createTable(supplierInvoiceLinesTable);
+        await m.createTable(supplierPaymentsTable);
+        await m.addColumn(productsTable, productsTable.preferredSupplierId);
       }
     },
   );

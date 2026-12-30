@@ -7,6 +7,8 @@ import 'package:genexync/core/models/stock_node.dart';
 import 'package:genexync/core/repositories/catalog_repository.dart';
 import 'package:genexync/core/repositories/inventory_repository.dart';
 import 'package:genexync/core/services/connectivity_service.dart';
+// Gene - Dec, 30, 2026: import HidScannerService for global wedge barcode scanning
+import 'package:genexync/core/services/hid_scanner_service.dart';
 import 'package:genexync/core/services/local_demo_backend.dart';
 // Gene - Dec, 25, 2026: import Realtime sync listener for Cloud and Demo engines
 import 'package:genexync/core/services/realtime_sync_listener.dart';
@@ -14,6 +16,10 @@ import 'package:genexync/core/services/supabase_admin_service.dart';
 import 'package:genexync/core/services/supabase_sync_service.dart';
 import 'package:genexync/core/services/workspace_admin_service.dart';
 import 'package:genexync/core/state/catalog_store.dart';
+// Gene - Dec, 30, 2026: wire ApAuditStore onto ActiveWorkspace
+import 'package:genexync/core/state/ap_audit_store.dart';
+// Gene - Dec, 30, 2026: wire CrmStore onto ActiveWorkspace
+import 'package:genexync/core/state/crm_store.dart';
 import 'package:genexync/core/state/inventory_store.dart';
 import 'package:genexync/core/state/node_tree_store.dart';
 // Gene - Dec, 25, 2026: wire OrgSettingsStore onto ActiveWorkspace
@@ -98,15 +104,23 @@ class ActiveWorkspace {
     required this.catalogStore,
     required this.transferStore,
     required this.settingsStore,
+    // Gene - Dec, 30, 2026: expose CrmStore on ActiveWorkspace
+    CrmStore? crmStore,
     // Gene - Dec, 25, 2026: expose synced org settings, warehouse ops, and analytics stores on ActiveWorkspace
     OrgSettingsStore? orgSettingsStore,
     WarehouseOpsStore? warehouseOpsStore,
     AnalyticsStore? analyticsStore,
+    ApAuditStore? apAuditStore,
     // Gene - Dec, 20, 2026: expose PosCartStore on ActiveWorkspace
     required this.posCartStore,
+    // Gene - Dec, 30, 2026: expose currentUserId and HidScannerService on ActiveWorkspace
+    this.currentUserId,
+    HidScannerService? hidScanner,
     this.connectivity,
     this.demoConnectivity,
-  }) : orgSettingsStore =
+  }) : hidScanner = hidScanner ?? HidScannerService(),
+       crmStore = crmStore ?? CrmStore(db: db, orgId: org.id),
+       orgSettingsStore =
            orgSettingsStore ?? OrgSettingsStore(db: db, orgId: org.id),
        warehouseOpsStore =
            warehouseOpsStore ??
@@ -119,11 +133,36 @@ class ActiveWorkspace {
            ),
        analyticsStore =
            analyticsStore ??
-           AnalyticsStore(adminService: adminService, orgId: org.id);
+           AnalyticsStore(
+             adminService: adminService,
+             orgId: org.id,
+             // Gene - Dec, 30, 2026: wire offline AnalyticsDao and connectivity into AnalyticsStore
+             localAnalyticsDao: db.analyticsDao,
+             connectivity: connectivity,
+             isOfflineModeEnabled: db.settingsDao.getOfflineModeEnabled,
+             allowedNodeIdsProvider: () {
+               if (const {
+                 'owner',
+                 'admin',
+                 'warehouse_manager',
+               }.contains(org.role)) {
+                 return null;
+               }
+               final scope = org.scopedNodeId;
+               if (scope == null) return const <String>{};
+               return nodeTreeStore.subtreeIdsOf(scope);
+             },
+           ),
+       apAuditStore = apAuditStore ?? ApAuditStore(db: db, orgId: org.id);
+  // analyticsStore =
+  //     analyticsStore ??
+  //     AnalyticsStore(adminService: adminService, orgId: org.id);
 
   final OrgSummary org;
   final bool isDemoMode;
   final String deviceId;
+  final String? currentUserId;
+  final HidScannerService hidScanner;
   final AppDatabase db;
   final WorkspaceAdminService adminService;
   final CatalogRepository catalogRepository;
@@ -135,12 +174,27 @@ class ActiveWorkspace {
   final CatalogStore catalogStore;
   final TransferStore transferStore;
   final SettingsStore settingsStore;
+  final CrmStore crmStore;
   final OrgSettingsStore orgSettingsStore;
   final WarehouseOpsStore warehouseOpsStore;
   final AnalyticsStore analyticsStore;
+  final ApAuditStore apAuditStore;
   final PosCartStore posCartStore;
   final ConnectivityMonitor? connectivity;
   final DemoConnectivityMonitor? demoConnectivity;
+
+  // Gene - Dec, 30, 2026: resolve active user id in cloud or local demo mode for floor PINs and audits
+  String? get resolvedCurrentUserId {
+    if (currentUserId != null && currentUserId!.isNotEmpty) {
+      return currentUserId;
+    }
+    if (!isDemoMode) return null;
+    return switch (org.role) {
+      'cashier' => 'demo-cashier',
+      'warehouse_manager' => 'demo-wh-mgr',
+      _ => 'demo-owner',
+    };
+  }
 
   bool get canManageInventory => org.role != 'cashier';
   // Gene - Dec, 23, 2026: match Postgres role permissions per admin action
@@ -191,6 +245,7 @@ class ActiveWorkspace {
     }
     final result = await action(adminService);
     await syncEngine.pullNow();
+    await crmStore.refresh();
     return result;
   }
 
@@ -198,9 +253,12 @@ class ActiveWorkspace {
   Future<void> dispose() async {
     syncEngine.stopTimers();
     await Future.wait<void>([
+      hidScanner.dispose(),
       posCartStore.dispose(),
       analyticsStore.dispose(),
+      apAuditStore.dispose(),
       warehouseOpsStore.dispose(),
+      crmStore.dispose(),
       orgSettingsStore.dispose(),
       syncStatusStore.dispose(),
       settingsStore.dispose(),
@@ -601,6 +659,7 @@ class WorkspaceSessionStore {
       syncEngine: engine,
     );
     final orgSettingsStore = OrgSettingsStore(db: _db, orgId: org.id);
+    final crmStore = CrmStore(db: _db, orgId: org.id);
     final posCartStore = PosCartStore(
       db: _db,
       orgId: org.id,
@@ -608,6 +667,7 @@ class WorkspaceSessionStore {
       catalogStore: catalogStore,
       inventoryRepository: inventoryRepo,
       orgSettingsStore: orgSettingsStore,
+      crmStore: crmStore,
       // Gene - Dec, 23, 2026: pass member role and scope so POS dropdown respects subtree
       scopedNodeId: org.scopedNodeId,
       orgRole: org.role,
@@ -650,8 +710,16 @@ class WorkspaceSessionStore {
       catalogStore: catalogStore,
       transferStore: transferStore,
       settingsStore: settingsStore,
+      crmStore: crmStore,
       orgSettingsStore: orgSettingsStore,
       posCartStore: posCartStore,
+      currentUserId: isDemoMode
+          ? switch (org.role) {
+              'cashier' => 'demo-cashier',
+              'warehouse_manager' => 'demo-wh-mgr',
+              _ => 'demo-owner',
+            }
+          : _client.auth.currentUser?.id,
       connectivity: connectivity,
       demoConnectivity: demoConnectivity,
     );

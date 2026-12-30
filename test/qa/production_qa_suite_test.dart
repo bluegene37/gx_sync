@@ -25,6 +25,8 @@ import 'package:genexync/ui/features/auth/workspace_entry_screen.dart';
 import 'package:genexync/ui/features/shell/adaptive_workspace_shell.dart';
 import 'package:genexync/ui/theme/app_theme.dart';
 import 'package:genexync/ui/widgets/formatters.dart';
+// Gene - Dec, 30, 2026: import go_router for Wave 2 multi-viewport QA checks
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -1338,7 +1340,9 @@ void main() {
         orgId: ownerWs.org.id,
         terminalId: terminal.id,
       )).firstWhere((s) => s.id == sale.id);
-      expect(afterPartial.status, PosSaleStatus.completed);
+      // Gene - Dec, 30, 2026: Milestone 7 sets partiallyRefunded on partial returns
+      // expect(afterPartial.status, PosSaleStatus.completed);
+      expect(afterPartial.status, PosSaleStatus.partiallyRefunded);
 
       await ownerWs.posCartStore.submitReturn(
         deviceId: ownerWs.deviceId,
@@ -1512,6 +1516,132 @@ void main() {
           await tester.pump(const Duration(milliseconds: 100));
         },
       );
+    }
+
+    // Gene - Dec, 30, 2026: verify Wave 2 tabs/cards pass overflow and WCAG 2.1 AA across mobile, tablet, and desktop in light & dark
+    final wave2Viewports = <(String, Size, double)>[
+      ('375x812@1.5x', const Size(375, 812), 1.5),
+      ('768x1024', const Size(768, 1024), 1.0),
+      ('1440x900', const Size(1440, 900), 1.0),
+    ];
+
+    for (final vp in wave2Viewports) {
+      for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+        testWidgets(
+          'Wave 2 QA (${vp.$1}, ${mode.name}): AP tab, Intelligence, Printer/PIN/Audit, POS Customer & Receipts pass overflow and WCAG',
+          (WidgetTester tester) async {
+            await _setViewport(tester, vp.$2, textScale: vp.$3);
+
+            final db = AppDatabase.forTesting(NativeDatabase.memory());
+            await db.settingsDao.setThemeModeName(mode.name);
+            final demo = LocalDemoBackend();
+            final connectivity = DemoConnectivityMonitor(initialOnline: true);
+            final session = WorkspaceSessionStore(
+              db: db,
+              isSupabaseConfigured: false,
+            );
+            await tester.runAsync(() async {
+              await session.enterDemoWorkspace(
+                backend: demo,
+                demoConnectivity: connectivity,
+              );
+              final ws = session.activeWorkspace.value!;
+              final term = ws.posCartStore.boundTerminal.value;
+              if (term != null) {
+                await ws.inventoryRepository.recordPosSale(
+                  orgId: ws.org.id,
+                  terminal: term,
+                  deviceId: ws.deviceId,
+                  lines: const [
+                    PosSaleLineInput(
+                      productId: LocalDemoBackend.prodWaterId,
+                      productUomId: LocalDemoBackend.uomWaterPcsId,
+                      inputQty: 1,
+                    ),
+                  ],
+                );
+              }
+            });
+
+            await tester.pumpWidget(
+              GenexyncApp(database: db, sessionStore: session),
+            );
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 120)),
+            );
+            await tester.pumpAndSettle();
+
+            final router = GoRouter.of(
+              tester.element(find.byType(Scaffold).first),
+            );
+
+            // 1. Procurement AP tab
+            router.go('/procurement?tab=ap');
+            await tester.pumpAndSettle();
+            expect(
+              find.byKey(const ValueKey('ap-aging-strip')),
+              findsOneWidget,
+            );
+            expect(tester.takeException(), isNull);
+            await _verifyA11y(tester);
+
+            // 2. Analytics Intelligence view
+            router.go('/analytics?tab=intelligence');
+            await tester.pump();
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 150)),
+            );
+            await tester.pumpAndSettle();
+            expect(
+              find.byKey(const ValueKey('inventory-intelligence-card')),
+              findsOneWidget,
+            );
+            expect(tester.takeException(), isNull);
+            await _verifyA11y(tester);
+
+            // 3. Settings Printer/PIN/Audit cards
+            router.go('/settings?panel=audit');
+            await tester.pumpAndSettle();
+            expect(
+              find.byKey(const ValueKey('settings-panel-printer')),
+              findsOneWidget,
+            );
+            expect(
+              find.byKey(const ValueKey('settings-panel-audit')),
+              findsOneWidget,
+            );
+            expect(tester.takeException(), isNull);
+            await _verifyA11y(tester);
+
+            // 4. POS Customer controls + Receipts Return/Void controls
+            router.go('/pos?tab=register');
+            await tester.pumpAndSettle();
+            expect(
+              find.byKey(const ValueKey('pos-customer-selector')),
+              findsOneWidget,
+            );
+            expect(tester.takeException(), isNull);
+            await _verifyA11y(tester);
+
+            router.go('/pos?tab=receipts');
+            await tester.pump();
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 100)),
+            );
+            await tester.pumpAndSettle();
+            expect(find.text('Recent Receipts & Returns'), findsOneWidget);
+            expect(tester.takeException(), isNull);
+            await _verifyA11y(tester);
+
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.runAsync(() async {
+              await session.dispose();
+              await db.close();
+            });
+            await tester.pump(const Duration(milliseconds: 100));
+          },
+        );
+      }
     }
   });
 }

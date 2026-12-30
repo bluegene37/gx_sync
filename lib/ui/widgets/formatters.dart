@@ -137,6 +137,8 @@ class GxFormatters {
     'direct_transfer' => 'Direct Move',
     'pos_sale' => 'POS Sale',
     'pos_return' => 'POS Return',
+    // Gene - Dec, 30, 2026: label pos_void entries in ledger views
+    'pos_void' => 'POS Void',
     'adjustment' => 'Stocktake Adj',
     'opening_balance' => 'Opening Balance',
     _ => reason,

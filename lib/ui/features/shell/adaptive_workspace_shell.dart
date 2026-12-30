@@ -64,6 +64,28 @@ class AdaptiveWorkspaceShell extends StatefulWidget {
 class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
   int _index = 0;
 
+  @override
+  void initState() {
+    super.initState();
+    // Gene - Dec, 30, 2026: attach global HID wedge scanner while workspace shell is mounted
+    widget.workspace.hidScanner.attach();
+  }
+
+  @override
+  void didUpdateWidget(covariant AdaptiveWorkspaceShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.workspace != widget.workspace) {
+      oldWidget.workspace.hidScanner.detach();
+      widget.workspace.hidScanner.attach();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.workspace.hidScanner.detach();
+    super.dispose();
+  }
+
   int get _currentIndex => widget.navigationShell?.currentIndex ?? _index;
 
   void _selectIndex(int i) {
@@ -75,6 +97,7 @@ class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
     }
   }
 
+  // Gene - Dec, 30, 2026: support parameterized deep links when mounted under GoRouter or standalone shell
   void _navigateToRoute(String route) {
     final idx = AppRoutes.shellPaths.indexOf(route);
     if (idx >= 0) {
@@ -82,8 +105,24 @@ class _AdaptiveWorkspaceShellState extends State<AdaptiveWorkspaceShell> {
       return;
     }
     final router = GoRouter.maybeOf(context);
-    router?.go(route);
+    if (router != null) {
+      router.go(route);
+      return;
+    }
+    final pathIdx = AppRoutes.shellPaths.indexOf(Uri.parse(route).path);
+    if (pathIdx >= 0) {
+      _selectIndex(pathIdx);
+    }
   }
+  // void _navigateToRoute(String route) {
+  //   final idx = AppRoutes.shellPaths.indexOf(route);
+  //   if (idx >= 0) {
+  //     _selectIndex(idx);
+  //     return;
+  //   }
+  //   final router = GoRouter.maybeOf(context);
+  //   router?.go(route);
+  // }
 
   Future<void> _openCommandPalette() {
     return CommandPaletteDialog.show(

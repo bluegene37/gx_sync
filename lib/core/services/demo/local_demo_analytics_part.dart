@@ -396,4 +396,140 @@ extension LocalDemoAnalytics on LocalDemoBackend {
       lostCostMinor: cost,
     );
   }
+
+  // Gene - Dec, 30, 2026: demo ABC Pareto, integer velocity, days-of-supply, and dead-stock calculation
+  List<SkuIntelligenceMetric> _computeDemoInventoryIntelligence({
+    required String orgId,
+    int days = 30,
+    String? nodeId,
+  }) {
+    final safeDays = days.clamp(1, 365);
+    final cutoff = DateTime.now().toUtc().subtract(Duration(days: safeDays));
+    final allowed = nodeId == null ? null : _subtreeNodeIds(orgId, nodeId);
+
+    final activeProducts = _products.values
+        .where((p) => p.orgId == orgId && p.isActive)
+        .toList();
+    if (activeProducts.isEmpty) return const [];
+
+    final onHandByProd = <String, int>{};
+    for (final bal in _balances.values) {
+      if (bal.orgId != orgId) continue;
+      if (allowed != null && !allowed.contains(bal.nodeId)) continue;
+      final node = _nodes[bal.nodeId];
+      if (node == null || node.isSystem) continue;
+      final qty = bal.onHandBase > 0 ? bal.onHandBase : 0;
+      onHandByProd[bal.productId] = (onHandByProd[bal.productId] ?? 0) + qty;
+    }
+
+    final soldAgg = <String, ({int units, int rev, int cogs})>{};
+    final allSales = <PosSale>[..._seededAnalyticsSales, ..._sales.values];
+    for (final s in allSales) {
+      if (s.orgId != orgId || s.status != PosSaleStatus.completed) continue;
+      if (s.soldAt.toUtc().isBefore(cutoff)) continue;
+      if (allowed != null &&
+          !allowed.contains(s.locationNodeId) &&
+          !allowed.contains(s.stockNodeId)) {
+        continue;
+      }
+      for (final l in s.lines) {
+        final unitCost = l.unitCostMinor > 0
+            ? l.unitCostMinor
+            : (_products[l.productId]?.costMinor ?? 0);
+        final prev = soldAgg[l.productId];
+        soldAgg[l.productId] = (
+          units: (prev?.units ?? 0) + l.qtyBase,
+          rev: (prev?.rev ?? 0) + (l.lineTotalMinor - l.discountMinor),
+          cogs: (prev?.cogs ?? 0) + (l.qtyBase * unitCost),
+        );
+      }
+    }
+
+    final combined =
+        [
+          for (final p in activeProducts)
+            () {
+              final onHand = onHandByProd[p.id] ?? 0;
+              final agg = soldAgg[p.id];
+              final sold = agg?.units ?? 0;
+              final rev = agg?.rev ?? 0;
+              final cogs = agg?.cogs ?? 0;
+              final gp = rev - cogs;
+              return (
+                product: p,
+                onHand: onHand,
+                sold: sold,
+                rev: rev,
+                cogs: cogs,
+                gp: gp,
+                profitContrib: gp > 0 ? gp : 0,
+              );
+            }(),
+        ]..sort((a, b) {
+          final cmpProfit = b.profitContrib.compareTo(a.profitContrib);
+          if (cmpProfit != 0) return cmpProfit;
+          final cmpRev = b.rev.compareTo(a.rev);
+          if (cmpRev != 0) return cmpRev;
+          return a.product.sku.compareTo(b.product.sku);
+        });
+
+    var totalPositiveProfit = 0;
+    for (final row in combined) {
+      totalPositiveProfit += row.profitContrib;
+    }
+
+    final result = <SkuIntelligenceMetric>[];
+    var prevCumProfit = 0;
+    for (final row in combined) {
+      final currCumProfit = prevCumProfit + row.profitContrib;
+      final cumBps = totalPositiveProfit <= 0
+          ? 0
+          : (row.profitContrib <= 0
+                ? 10000
+                : ((currCumProfit * 10000) + (totalPositiveProfit ~/ 2)) ~/
+                      totalPositiveProfit);
+      final prevCumBps = totalPositiveProfit <= 0
+          ? 10000
+          : ((prevCumProfit * 10000) + (totalPositiveProfit ~/ 2)) ~/
+                totalPositiveProfit;
+
+      final AbcClass abcClass;
+      if (totalPositiveProfit <= 0 || row.profitContrib <= 0) {
+        abcClass = AbcClass.c;
+      } else if (prevCumBps < 8000) {
+        abcClass = AbcClass.a;
+      } else if (prevCumBps < 9500) {
+        abcClass = AbcClass.b;
+      } else {
+        abcClass = AbcClass.c;
+      }
+
+      final velocityMilli = ((row.sold * 1000) + (safeDays ~/ 2)) ~/ safeDays;
+      final int? daysOfSupply = row.sold > 0
+          ? (row.onHand * safeDays) ~/ row.sold
+          : null;
+
+      result.add(
+        SkuIntelligenceMetric(
+          productId: row.product.id,
+          sku: row.product.sku,
+          productName: row.product.name,
+          baseUom: row.product.baseUom,
+          onHandBase: row.onHand,
+          soldBase: row.sold,
+          revenueMinor: row.rev,
+          cogsMinor: row.cogs,
+          grossProfitMinor: row.gp,
+          cumulativeProfitBps: cumBps,
+          abcClass: abcClass,
+          dailyVelocityMilli: velocityMilli,
+          daysOfSupply: daysOfSupply,
+          isDeadStock: row.onHand > 0 && row.sold == 0,
+        ),
+      );
+      prevCumProfit = currCumProfit;
+    }
+
+    return result;
+  }
 }

@@ -1,3 +1,9 @@
+// Gene - Dec, 30, 2026: import AP models and link local_demo_ap_audit_part
+import 'package:genexync/core/models/ap_audit_models.dart';
+// Gene - Dec, 30, 2026: import serial/kit models and link local_demo_serials_kits_part
+import 'package:genexync/core/models/serial_kit_models.dart';
+// Gene - Dec, 30, 2026: import CRM models and link local_demo_crm_part
+import 'package:genexync/core/models/crm_models.dart';
 // Gene - Dec, 8, 2026: switch package imports to genexync
 // Gene - Dec, 20, 2026: import models for demo ledger history, POS sales, and team members
 // Gene - Dec, 25, 2026: import org settings and invitation models and link demo part files
@@ -20,10 +26,17 @@ import 'package:genexync/core/models/warehouse_ops.dart';
 import 'package:genexync/core/services/realtime_sync_listener.dart';
 import 'package:genexync/core/services/supabase_sync_service.dart';
 import 'package:genexync/core/services/workspace_admin_service.dart';
+// Gene - Dec, 30, 2026: import PinHasher for seeded demo manager/cashier floor PINs
+import 'package:genexync/core/utils/pin_hasher.dart';
 import 'package:uuid/uuid.dart';
 
 part 'demo/local_demo_analytics_part.dart';
+part 'demo/local_demo_ap_audit_part.dart';
+part 'demo/local_demo_crm_part.dart';
 part 'demo/local_demo_governance_part.dart';
+// Gene - Dec, 30, 2026: wire offline POS shift, return, and void demo handlers
+part 'demo/local_demo_offline_pos_part.dart';
+part 'demo/local_demo_serials_kits_part.dart';
 part 'demo/local_demo_warehouse_ops_part.dart';
 
 // import 'package:gx_sync/core/models/inventory_balance.dart';
@@ -42,6 +55,8 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     _seedMilestone2Governance();
     _seedMilestone5WarehouseOps();
     _seedMilestone6Analytics();
+    _seedMilestone8Crm();
+    _seedMilestone11Ap();
   }
 
   static const demoOrgId = '00000000-0000-4000-8000-000000000100';
@@ -78,6 +93,10 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
   static const supAquaId = '00000000-0000-4000-8000-000000000901';
   static const supRoastId = '00000000-0000-4000-8000-000000000902';
   static const samplePoId = '00000000-0000-4000-8000-000000000911';
+  // Gene - Dec, 30, 2026: seeded Customer CRM and promo IDs for Local Demo mode
+  static const custVipId = '00000000-0000-4000-8000-000000000951';
+  static const custWholesaleId = '00000000-0000-4000-8000-000000000952';
+  static const promoWelcomeId = '00000000-0000-4000-8000-000000000961';
 
   final Uuid _uuid;
   int _seq = 0;
@@ -122,6 +141,21 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
   // Gene - Dec, 25, 2026: keep seeded historical analytics sales separate so live POS Receipts starts clean
   final List<PosSale> _seededAnalyticsSales = [];
   final Map<String, OrgMember> _members = {};
+  // Gene - Dec, 30, 2026: in-memory CRM, credit/loyalty ledgers, tier pricing, and promotions
+  final Map<String, Customer> _customers = {};
+  final List<CustomerCreditEntry> _creditLedger = [];
+  final List<CustomerLoyaltyEntry> _loyaltyLedger = [];
+  final Map<String, ProductTierPrice> _tierPrices = {};
+  final Map<String, Promotion> _promotions = {};
+  // Gene - Dec, 30, 2026: in-memory serials, BOMs, floor PINs, and audit logs
+  final Map<String, InventorySerial> _serials = {};
+  final Map<String, ProductBomComponent> _bomComponents = {};
+  final Map<String, OrgMemberPin> _memberPins = {};
+  final List<AuditLogEntry> _auditLogs = [];
+  // Gene - Dec, 30, 2026: in-memory AP supplier invoices, lines, and payments
+  final Map<String, SupplierInvoice> _supplierInvoices = {};
+  final Map<String, SupplierInvoiceLine> _supplierInvoiceLines = {};
+  final Map<String, SupplierPayment> _supplierPayments = {};
 
   String _balKey(String orgId, String nodeId, String productId) =>
       '$orgId|$nodeId|$productId';
@@ -515,6 +549,23 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
       scopedNodeId: deptRetailId,
       displayLabel: 'Floor Cashier (Demo)',
     );
+    // Gene - Dec, 30, 2026: seed default floor PINs (owner: 1234, manager: 5678, cashier: 0000) for demo testing
+    void seedPin(String userId, String role, String rawPin) {
+      final salt = 'demo-$userId-salt';
+      _memberPins[_pinKey(demoOrgId, userId)] = OrgMemberPin(
+        orgId: demoOrgId,
+        userId: userId,
+        role: role,
+        pinSalt: salt,
+        pinHashSha256: PinHasher.hashPin(pin: rawPin, salt: salt),
+        updatedAt: DateTime.now().toUtc(),
+        syncSeq: _nextSeq(),
+      );
+    }
+
+    seedPin('demo-owner', 'owner', '1234');
+    seedPin('demo-wh-mgr', 'warehouse_manager', '5678');
+    seedPin('demo-cashier', 'cashier', '0000');
     final seededTime = DateTime.now().toUtc().subtract(
       const Duration(hours: 6),
     );
@@ -858,10 +909,18 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     String? categoryId,
     int? taxRateBps,
     bool trackLots = false,
+    bool trackSerials = false,
+    KitMode kitMode = KitMode.none,
+    String? preferredSupplierId,
     int reorderPointBase = 0,
     int reorderQtyBase = 0,
     String description = '',
   }) async {
+    if (kitMode == KitMode.virtual && (trackLots || trackSerials)) {
+      throw StateError(
+        'INVALID_KIT_MODE: virtual bundles cannot track lots or serials.',
+      );
+    }
     final cleanSku = sku.trim().toUpperCase();
     final cleanBase = baseUom.trim().isEmpty ? 'pcs' : baseUom.trim();
     final product = Product(
@@ -877,6 +936,9 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
       categoryId: categoryId,
       taxRateBps: taxRateBps,
       trackLots: trackLots,
+      trackSerials: trackSerials,
+      kitMode: kitMode,
+      preferredSupplierId: preferredSupplierId,
       reorderPointBase: reorderPointBase,
       reorderQtyBase: reorderQtyBase,
       description: description.trim(),
@@ -917,6 +979,10 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     int? taxRateBps,
     bool clearTaxRate = false,
     bool? trackLots,
+    bool? trackSerials,
+    KitMode? kitMode,
+    String? preferredSupplierId,
+    bool clearPreferredSupplier = false,
     int? reorderPointBase,
     int? reorderQtyBase,
     String? description,
@@ -927,6 +993,14 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     }
     if (costMinor < 0 || priceMinor < 0) {
       throw StateError('Cost and price must be >= 0.');
+    }
+    final nextLots = trackLots ?? existing.trackLots;
+    final nextSerials = trackSerials ?? existing.trackSerials;
+    final nextKit = kitMode ?? existing.kitMode;
+    if (nextKit == KitMode.virtual && (nextLots || nextSerials)) {
+      throw StateError(
+        'INVALID_KIT_MODE: virtual bundles cannot track lots or serials.',
+      );
     }
     final updated = Product(
       id: existing.id,
@@ -940,7 +1014,12 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
       syncSeq: _nextSeq(),
       categoryId: clearCategory ? null : (categoryId ?? existing.categoryId),
       taxRateBps: clearTaxRate ? null : (taxRateBps ?? existing.taxRateBps),
-      trackLots: trackLots ?? existing.trackLots,
+      trackLots: nextLots,
+      trackSerials: nextSerials,
+      kitMode: nextKit,
+      preferredSupplierId: clearPreferredSupplier
+          ? null
+          : (preferredSupplierId ?? existing.preferredSupplierId),
       reorderPointBase: reorderPointBase ?? existing.reorderPointBase,
       reorderQtyBase: reorderQtyBase ?? existing.reorderQtyBase,
       description: description?.trim() ?? existing.description,
@@ -1125,6 +1204,15 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
       syncSeq: _nextSeq(),
     );
     _orgSettings[settings.orgId] = saved;
+    _recordDemoAudit(
+      orgId: settings.orgId,
+      actorUserId: _members.values.firstOrNull?.userId,
+      action: 'org_settings_updated',
+      entityType: 'org_settings',
+      entityId: settings.orgId,
+      summary:
+          'Updated org settings (${saved.currencyCode}, tax ${saved.defaultTaxRateBps} bps)',
+    );
     return saved;
   }
 
@@ -1466,6 +1554,15 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
       resolutionNote: resolutionNote.trim(),
       syncSeq: _nextSeq(),
     );
+    _recordDemoAudit(
+      orgId: orgId,
+      actorUserId: _members.values.firstOrNull?.userId,
+      action: 'discrepancy_resolved',
+      entityType: 'stock_discrepancy',
+      entityId: discrepancyId,
+      summary:
+          'Resolved ${existing.discrepancyType.wire}: ${resolutionNote.trim()}',
+    );
   }
 
   @override
@@ -1561,6 +1658,28 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
       displayLabel: existing.displayLabel,
     );
     _members[userId] = updated;
+    if (existing.role != role) {
+      final existingPin = _memberPins[_pinKey(orgId, userId)];
+      if (existingPin != null) {
+        _memberPins[_pinKey(orgId, userId)] = OrgMemberPin(
+          orgId: existingPin.orgId,
+          userId: existingPin.userId,
+          role: role,
+          pinSalt: existingPin.pinSalt,
+          pinHashSha256: existingPin.pinHashSha256,
+          updatedAt: DateTime.now().toUtc(),
+          syncSeq: _nextSeq(),
+        );
+      }
+      _recordDemoAudit(
+        orgId: orgId,
+        actorUserId: _members.values.firstOrNull?.userId,
+        action: 'member_role_updated',
+        entityType: 'org_member',
+        entityId: userId,
+        summary: 'Updated member role from ${existing.role} to $role',
+      );
+    }
     return updated;
   }
   // @override
@@ -1653,6 +1772,22 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
           final prodId = m['product_id'] as String;
           // Gene - Dec, 23, 2026: block receiving inactive products
           _assertActiveProduct(orgId, prodId);
+          final prod = _products[prodId]!;
+          if (prod.trackSerials) {
+            final serials = _extractDemoSerials(m['serial_nos']);
+            if (serials.length != qty) {
+              throw StateError(
+                'SERIAL_COUNT_MISMATCH: expected $qty serials for product $prodId, got ${serials.length}',
+              );
+            }
+            _demoReceiveSerials(
+              orgId: orgId,
+              productId: prodId,
+              nodeId: target,
+              serialNos: serials,
+              unitCostMinor: prod.costMinor,
+            );
+          }
           _adjustBalance(orgId, target, prodId, qty);
           _recordDemoLedger(
             orgId: orgId,
@@ -1795,6 +1930,26 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
         for (final m in lines) {
           final prodId = m['product_id'] as String;
           final qty = (m['qty_base'] as num).toInt();
+          final prod = _products[prodId];
+          final serials = prod?.trackSerials == true
+              ? _extractDemoSerials(m['serial_nos'])
+              : const <String>[];
+          if (prod?.trackSerials == true) {
+            if (serials.length != qty) {
+              throw StateError(
+                'SERIAL_COUNT_MISMATCH: expected $qty serials for product $prodId',
+              );
+            }
+            _demoUpdateSerials(
+              orgId: orgId,
+              productId: prodId,
+              serialNos: serials,
+              expectedStatus: SerialStatus.inStock,
+              expectedNodeId: fromNodeId,
+              nextStatus: SerialStatus.inTransit,
+              nextNodeId: null,
+            );
+          }
           _adjustBalance(orgId, fromNodeId, prodId, -qty);
           _recordDemoLedger(
             orgId: orgId,
@@ -1833,6 +1988,7 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
             dispatchedBase: qty,
             receivedBase: 0,
             damagedBase: 0,
+            serialNos: serials,
             syncSeq: _nextSeq(),
           );
         }
@@ -1858,6 +2014,8 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
                 int received,
                 int damaged,
                 int shortage,
+                List<String> serialNos,
+                List<String> damagedSerialNos,
               })
             >[];
 
@@ -1884,6 +2042,21 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
               'INVALID_RECEIVE_QTY: received + damaged exceeds dispatched',
             );
           }
+          final prod = _products[prodId];
+          final goodSerials = prod?.trackSerials == true
+              ? _extractDemoSerials(m['serial_nos'])
+              : const <String>[];
+          final dmgSerials = prod?.trackSerials == true
+              ? _extractDemoSerials(m['damaged_serial_nos'])
+              : const <String>[];
+          if (prod?.trackSerials == true) {
+            if (goodSerials.length != received ||
+                dmgSerials.length != damaged) {
+              throw StateError(
+                'SERIAL_COUNT_MISMATCH: transfer receive serial count mismatch for $prodId',
+              );
+            }
+          }
           final shortage = line.dispatchedBase - received - damaged;
           staged.add((
             key: existingEntry.key,
@@ -1891,6 +2064,8 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
             received: received,
             damaged: damaged,
             shortage: shortage,
+            serialNos: goodSerials,
+            damagedSerialNos: dmgSerials,
           ));
         }
 
@@ -1915,6 +2090,47 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
         var hasVariance = false;
         for (final s in staged) {
           final line = s.line;
+          if (_products[line.productId]?.trackSerials == true) {
+            if (s.serialNos.isNotEmpty) {
+              _demoUpdateSerials(
+                orgId: orgId,
+                productId: line.productId,
+                serialNos: s.serialNos,
+                expectedStatus: SerialStatus.inTransit,
+                nextStatus: SerialStatus.inStock,
+                nextNodeId: transfer.toNodeId,
+              );
+            }
+            if (s.damagedSerialNos.isNotEmpty) {
+              _demoUpdateSerials(
+                orgId: orgId,
+                productId: line.productId,
+                serialNos: s.damagedSerialNos,
+                expectedStatus: SerialStatus.inTransit,
+                nextStatus: SerialStatus.quarantined,
+                nextNodeId: null,
+              );
+            }
+            if (s.shortage > 0 && line.serialNos.isNotEmpty) {
+              final missing = line.serialNos
+                  .where(
+                    (sn) =>
+                        !s.serialNos.contains(sn) &&
+                        !s.damagedSerialNos.contains(sn),
+                  )
+                  .toList();
+              if (missing.isNotEmpty) {
+                _demoUpdateSerials(
+                  orgId: orgId,
+                  productId: line.productId,
+                  serialNos: missing,
+                  expectedStatus: SerialStatus.inTransit,
+                  nextStatus: SerialStatus.scrapped,
+                  nextNodeId: null,
+                );
+              }
+            }
+          }
           if (s.received > 0) {
             _adjustBalance(
               orgId,
@@ -2002,6 +2218,7 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
             dispatchedBase: line.dispatchedBase,
             receivedBase: s.received,
             damagedBase: s.damaged,
+            serialNos: line.serialNos,
             syncSeq: _nextSeq(),
           );
         }
@@ -2046,6 +2263,24 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
         for (final m in lines) {
           final prodId = m['product_id'] as String;
           final qty = (m['qty_base'] as num).toInt();
+          final prod = _products[prodId];
+          if (prod?.trackSerials == true) {
+            final serials = _extractDemoSerials(m['serial_nos']);
+            if (serials.length != qty) {
+              throw StateError(
+                'SERIAL_COUNT_MISMATCH: expected $qty serials for product $prodId',
+              );
+            }
+            _demoUpdateSerials(
+              orgId: orgId,
+              productId: prodId,
+              serialNos: serials,
+              expectedStatus: SerialStatus.inStock,
+              expectedNodeId: fromNodeId,
+              nextStatus: SerialStatus.inStock,
+              nextNodeId: toNodeId,
+            );
+          }
           _adjustBalance(orgId, fromNodeId, prodId, -qty);
           _adjustBalance(orgId, toNodeId, prodId, qty);
           _recordDemoLedger(
@@ -2106,20 +2341,127 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
         for (final m in lines) {
           final prodId = m['product_id'] as String;
           final qty = (m['qty_base'] as num).toInt();
-          _adjustBalance(orgId, terminal.stockNodeId, prodId, -qty);
-          _recordDemoLedger(
-            orgId: orgId,
-            fromNodeId: terminal.stockNodeId,
-            toNodeId: 'SYS_CUSTOMER',
-            productId: prodId,
-            qtyBase: qty,
-            inputUomId: m['product_uom_id'] as String?,
-            inputQty: (m['input_qty'] as num?)?.toInt(),
-            reason: 'pos_sale',
-            referenceType: 'pos_sale',
-            referenceId: saleId,
-            deviceId: deviceId,
+          final prod = _products[prodId]!;
+          var lineUnitCost = _demoUnitCostAtNode(
+            orgId,
+            terminal.stockNodeId,
+            prodId,
           );
+          var lineSerials = const <String>[];
+
+          if (prod.kitMode == KitMode.virtual) {
+            final bom = _demoBomForParent(orgId, prodId);
+            if (bom.isEmpty) {
+              throw StateError(
+                'EMPTY_KIT_BOM: virtual kit ${prod.sku} has no BOM components',
+              );
+            }
+            lineUnitCost = 0;
+            for (final comp in bom) {
+              final compQty = comp.qtyBase * qty;
+              final compCost = _demoUnitCostAtNode(
+                orgId,
+                terminal.stockNodeId,
+                comp.componentProductId,
+              );
+              lineUnitCost += comp.qtyBase * compCost;
+              _adjustBalance(
+                orgId,
+                terminal.stockNodeId,
+                comp.componentProductId,
+                -compQty,
+              );
+              _recordDemoLedger(
+                orgId: orgId,
+                fromNodeId: terminal.stockNodeId,
+                toNodeId: 'SYS_CUSTOMER',
+                productId: comp.componentProductId,
+                qtyBase: compQty,
+                reason: 'pos_sale',
+                referenceType: 'pos_sale',
+                referenceId: saleId,
+                deviceId: deviceId,
+                note: 'Virtual kit ${prod.sku}',
+              );
+              final nextCompBal = _getBalance(
+                orgId,
+                terminal.stockNodeId,
+                comp.componentProductId,
+              );
+              if (stockNode != null &&
+                  !stockNode.allowNegativeStock &&
+                  nextCompBal < 0) {
+                final discId = _uuid.v7();
+                _discrepancies[discId] = StockDiscrepancy(
+                  id: discId,
+                  orgId: orgId,
+                  nodeId: terminal.stockNodeId,
+                  productId: comp.componentProductId,
+                  discrepancyType: DiscrepancyType.negativeStock,
+                  expectedBase: 0,
+                  actualBase: nextCompBal,
+                  varianceBase: nextCompBal,
+                  status: 'open',
+                  referenceType: 'pos_sale',
+                  referenceId: saleId,
+                  syncSeq: _nextSeq(),
+                );
+              }
+            }
+          } else {
+            if (prod.trackSerials) {
+              lineSerials = _extractDemoSerials(m['serial_nos']);
+              if (lineSerials.length != qty) {
+                throw StateError(
+                  'SERIAL_COUNT_MISMATCH: expected $qty serials for product $prodId',
+                );
+              }
+              _demoUpdateSerials(
+                orgId: orgId,
+                productId: prodId,
+                serialNos: lineSerials,
+                expectedStatus: SerialStatus.inStock,
+                expectedNodeId: terminal.stockNodeId,
+                nextStatus: SerialStatus.sold,
+                nextNodeId: null,
+                nextSaleId: saleId,
+              );
+            }
+            _adjustBalance(orgId, terminal.stockNodeId, prodId, -qty);
+            _recordDemoLedger(
+              orgId: orgId,
+              fromNodeId: terminal.stockNodeId,
+              toNodeId: 'SYS_CUSTOMER',
+              productId: prodId,
+              qtyBase: qty,
+              inputUomId: m['product_uom_id'] as String?,
+              inputQty: (m['input_qty'] as num?)?.toInt(),
+              reason: 'pos_sale',
+              referenceType: 'pos_sale',
+              referenceId: saleId,
+              deviceId: deviceId,
+            );
+            final nextBal = _getBalance(orgId, terminal.stockNodeId, prodId);
+            if (stockNode != null &&
+                !stockNode.allowNegativeStock &&
+                nextBal < 0) {
+              final discId = _uuid.v7();
+              _discrepancies[discId] = StockDiscrepancy(
+                id: discId,
+                orgId: orgId,
+                nodeId: terminal.stockNodeId,
+                productId: prodId,
+                discrepancyType: DiscrepancyType.negativeStock,
+                expectedBase: 0,
+                actualBase: nextBal,
+                varianceBase: nextBal,
+                status: 'open',
+                referenceType: 'pos_sale',
+                referenceId: saleId,
+                syncSeq: _nextSeq(),
+              );
+            }
+          }
           saleLines.add(
             PosSaleLine(
               productId: prodId,
@@ -2130,31 +2472,10 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
               lineTotalMinor: (m['line_total_minor'] as num?)?.toInt() ?? 0,
               discountMinor: (m['discount_minor'] as num?)?.toInt() ?? 0,
               taxMinor: (m['tax_minor'] as num?)?.toInt() ?? 0,
-              unitCostMinor:
-                  (m['unit_cost_minor'] as num?)?.toInt() ??
-                  (_products[prodId]?.costMinor ?? 0),
+              unitCostMinor: lineUnitCost,
+              serialNos: lineSerials,
             ),
           );
-          final nextBal = _getBalance(orgId, terminal.stockNodeId, prodId);
-          if (stockNode != null &&
-              !stockNode.allowNegativeStock &&
-              nextBal < 0) {
-            final discId = _uuid.v7();
-            _discrepancies[discId] = StockDiscrepancy(
-              id: discId,
-              orgId: orgId,
-              nodeId: terminal.stockNodeId,
-              productId: prodId,
-              discrepancyType: DiscrepancyType.negativeStock,
-              expectedBase: 0,
-              actualBase: nextBal,
-              varianceBase: nextBal,
-              status: 'open',
-              referenceType: 'pos_sale',
-              referenceId: saleId,
-              syncSeq: _nextSeq(),
-            );
-          }
         }
         final rawPayments = payload['payments'] as List<dynamic>? ?? const [];
         final parsedPayments = [
@@ -2166,17 +2487,56 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
         final tenderedMinor =
             (payload['tendered_minor'] as num?)?.toInt() ?? saleTotal;
         final changeMinor = (payload['change_minor'] as num?)?.toInt() ?? 0;
+        // Gene - Dec, 30, 2026: validate and apply customer store credit, promo, and loyalty on demo pos_sale
+        final saleCustomerId =
+            (payload['customer_id'] as String?)?.trim().isNotEmpty == true
+            ? (payload['customer_id'] as String).trim()
+            : null;
+        final promoCode =
+            (payload['promo_code'] as String?)?.trim().isNotEmpty == true
+            ? (payload['promo_code'] as String).trim().toUpperCase()
+            : null;
+        final loyaltyRedeemed =
+            ((payload['loyalty_points_redeemed'] as num?)?.toInt() ?? 0).clamp(
+              0,
+              1 << 50,
+            );
+        final earnRate = _orgSettings[orgId]?.loyaltyEarnPtsPerMajor ?? 1;
+        final loyaltyEarned = saleCustomerId != null && saleTotal > 0
+            ? (saleTotal ~/ 100) * earnRate
+            : 0;
+        final receiptNo = payload['receipt_no'] as String? ?? 'RCP-DEMO';
+        final nowUtc = DateTime.now().toUtc();
+        _applyPosSaleCrm(
+          orgId: orgId,
+          saleId: saleId,
+          receiptNo: receiptNo,
+          customerId: saleCustomerId,
+          promoCode: promoCode,
+          subtotalMinor: computedTotalMinor,
+          totalMinor: saleTotal,
+          payments: parsedPayments,
+          loyaltyRedeemed: loyaltyRedeemed,
+          loyaltyEarned: loyaltyEarned,
+          occurredAt: nowUtc,
+        );
+        final resolvedCustomerName =
+            (payload['customer_name'] as String?)?.trim().isNotEmpty == true
+            ? (payload['customer_name'] as String).trim()
+            : (saleCustomerId != null
+                  ? _customers[saleCustomerId]?.name
+                  : null);
         _sales[saleId] = PosSale(
           id: saleId,
           orgId: orgId,
           posTerminalId: terminal.id,
           locationNodeId: terminal.locationNodeId,
           stockNodeId: terminal.stockNodeId,
-          receiptNo: payload['receipt_no'] as String? ?? 'RCP-DEMO',
+          receiptNo: receiptNo,
           totalMinor: saleTotal,
           status: PosSaleStatus.completed,
           idempotencyKey: idempotencyKey,
-          soldAt: DateTime.now().toUtc(),
+          soldAt: nowUtc,
           lines: saleLines,
           shiftId: shiftId,
           subtotalMinor:
@@ -2187,10 +2547,34 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
           taxInclusive: taxInclusive,
           tenderedMinor: tenderedMinor,
           changeMinor: changeMinor,
-          customerName: payload['customer_name'] as String?,
+          customerId: saleCustomerId,
+          customerName: resolvedCustomerName,
+          promoCode: promoCode,
+          loyaltyPointsEarned: loyaltyEarned,
+          loyaltyPointsRedeemed: loyaltyRedeemed,
+          authorizerUserId: payload['authorizer_user_id'] as String?,
           notes: payload['notes'] as String?,
+          // Gene - Dec, 30, 2026: stamp syncSeq on demo sales so pullChanges streams them
+          syncSeq: _nextSeq(),
           payments: parsedPayments,
         );
+        // Gene - Dec, 30, 2026: log manager POS override audit matching Postgres apply_commercial_pos_sale
+        final saleAuthorizer = payload['authorizer_user_id'] as String?;
+        if (saleAuthorizer != null && saleAuthorizer.isNotEmpty) {
+          _recordDemoAudit(
+            orgId: orgId,
+            actorUserId: _members.values.firstOrNull?.userId,
+            authorizerUserId: saleAuthorizer,
+            action: 'pos_override_sale',
+            entityType: 'pos_sale',
+            entityId: saleId,
+            summary: 'Manager-authorized POS override on $receiptNo',
+            metadata: {
+              'discount_minor': discountMinor,
+              'total_minor': saleTotal,
+            },
+          );
+        }
         if (shiftId != null && _shifts[shiftId]?.isOpen == true) {
           final sh = _shifts[shiftId]!;
           final cashDelta = parsedPayments.isNotEmpty
@@ -2214,113 +2598,46 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
           );
         }
 
+      // Gene - Dec, 30, 2026: route pos_return, pos_shift_open, pos_cash_movement, pos_shift_close, and pos_void through LocalDemoOfflinePos
       case 'pos_return':
-        final termId = payload['pos_terminal_id'] as String;
-        final terminal = _terminals[termId];
-        if (terminal == null) throw StateError('POS_NOT_FOUND');
-        final lines = _requireLines(payload);
-        final origSaleId = payload['original_sale_id'] as String?;
-        // Gene - Dec, 23, 2026: enforce sale status and return quantity bounds for parity with Postgres
-        if (origSaleId != null) {
-          final origSale = _sales[origSaleId];
-          if (origSale == null || origSale.orgId != orgId) {
-            throw StateError(
-              'SALE_NOT_FOUND: original sale $origSaleId not found',
-            );
-          }
-          if (origSale.status != PosSaleStatus.completed) {
-            throw StateError(
-              'SALE_ALREADY_REFUNDED: sale $origSaleId has status ${origSale.status.wire}',
-            );
-          }
-          final requestedByProduct = <String, int>{};
-          for (final m in lines) {
-            final prodId = m['product_id'] as String;
-            final qty = (m['qty_base'] as num).toInt();
-            if (qty <= 0) {
-              throw StateError('INVALID_QTY: qty_base must be > 0');
-            }
-            requestedByProduct[prodId] =
-                (requestedByProduct[prodId] ?? 0) + qty;
-          }
-          for (final entry in requestedByProduct.entries) {
-            final soldBase = origSale.lines
-                .where((l) => l.productId == entry.key)
-                .fold<int>(0, (sum, l) => sum + l.qtyBase);
-            final alreadyReturned = _ledger
-                .where(
-                  (e) =>
-                      e.orgId == orgId &&
-                      e.referenceType == 'pos_sale' &&
-                      e.referenceId == origSaleId &&
-                      e.reason == 'pos_return' &&
-                      e.productId == entry.key &&
-                      e.deltaBase > 0,
-                )
-                .fold<int>(0, (sum, e) => sum + e.deltaBase);
-            if (alreadyReturned + entry.value > soldBase) {
-              throw StateError(
-                'RETURN_EXCEEDS_SOLD: return exceeds sold qty ($soldBase)',
-              );
-            }
-          }
-        }
-        for (final m in lines) {
-          final isDamaged = m['is_damaged'] as bool? ?? false;
-          final prodId = m['product_id'] as String;
-          final qty = (m['qty_base'] as num).toInt();
-          if (!isDamaged) {
-            _adjustBalance(orgId, terminal.stockNodeId, prodId, qty);
-          }
-          _recordDemoLedger(
-            orgId: orgId,
-            fromNodeId: 'SYS_CUSTOMER',
-            toNodeId: isDamaged ? 'SYS_QUARANTINE' : terminal.stockNodeId,
-            productId: prodId,
-            qtyBase: qty,
-            inputUomId: m['product_uom_id'] as String?,
-            inputQty: (m['input_qty'] as num?)?.toInt(),
-            reason: 'pos_return',
-            referenceType: 'pos_sale',
-            referenceId: origSaleId,
-            deviceId: deviceId,
-          );
-        }
-        // Gene - Dec, 25, 2026: mark sale refunded only after all sold units are returned
-        if (origSaleId != null) {
-          final existing = _sales[origSaleId];
-          if (existing != null && existing.status == PosSaleStatus.completed) {
-            final totalSoldBase = existing.lines.fold<int>(
-              0,
-              (sum, l) => sum + l.qtyBase,
-            );
-            final totalReturnedBase = _ledger
-                .where(
-                  (e) =>
-                      e.orgId == orgId &&
-                      e.referenceType == 'pos_sale' &&
-                      e.referenceId == origSaleId &&
-                      e.reason == 'pos_return' &&
-                      e.deltaBase > 0,
-                )
-                .fold<int>(0, (sum, e) => sum + e.deltaBase);
-            if (totalSoldBase > 0 && totalReturnedBase >= totalSoldBase) {
-              _sales[origSaleId] = PosSale(
-                id: existing.id,
-                orgId: existing.orgId,
-                posTerminalId: existing.posTerminalId,
-                locationNodeId: existing.locationNodeId,
-                stockNodeId: existing.stockNodeId,
-                receiptNo: existing.receiptNo,
-                totalMinor: existing.totalMinor,
-                status: PosSaleStatus.refunded,
-                idempotencyKey: existing.idempotencyKey,
-                soldAt: existing.soldAt,
-                lines: existing.lines,
-              );
-            }
-          }
-        }
+        _applyPosReturnEvent(
+          orgId: orgId,
+          deviceId: deviceId,
+          payload: payload,
+        );
+
+      case 'pos_shift_open':
+        _applyPosShiftOpenEvent(orgId: orgId, payload: payload);
+
+      case 'pos_cash_movement':
+        _applyPosCashMovementEvent(orgId: orgId, payload: payload);
+
+      case 'pos_shift_close':
+        _applyPosShiftCloseEvent(orgId: orgId, payload: payload);
+
+      case 'pos_void':
+        _applyPosVoidEvent(orgId: orgId, deviceId: deviceId, payload: payload);
+
+      case 'kit_assemble':
+        _applyKitAssembleEvent(
+          orgId: orgId,
+          deviceId: deviceId,
+          payload: payload,
+          disassemble: false,
+        );
+
+      case 'kit_disassemble':
+        _applyKitAssembleEvent(
+          orgId: orgId,
+          deviceId: deviceId,
+          payload: payload,
+          disassemble: true,
+        );
+      // case 'pos_return':
+      //   final termId = payload['pos_terminal_id'] as String;
+      //   final terminal = _terminals[termId];
+      //   ...
+      //   if (origSaleId != null) { ... }
       // if ((payload['mark_refunded'] as bool? ?? false) &&
       //     origSaleId != null) {
       //   final existing = _sales[origSaleId];
@@ -2647,6 +2964,254 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
     int days = 30,
   }) async => _computeDemoShrinkage(orgId: orgId, days: days);
 
+  // Gene - Dec, 30, 2026: Milestone 8 Local Demo CRM, store credit, loyalty, tier pricing, and promotion overrides
+  @override
+  Future<Customer> upsertCustomer({
+    required String orgId,
+    String? id,
+    required String code,
+    required String name,
+    String email = '',
+    String phone = '',
+    CustomerTier tier = CustomerTier.retail,
+    int creditLimitMinor = 0,
+    String notes = '',
+    bool isActive = true,
+  }) async => _upsertDemoCustomer(
+    orgId: orgId,
+    id: id,
+    code: code,
+    name: name,
+    email: email,
+    phone: phone,
+    tier: tier,
+    creditLimitMinor: creditLimitMinor,
+    notes: notes,
+    isActive: isActive,
+  );
+
+  @override
+  Future<Customer> adjustCustomerStoreCredit({
+    required String orgId,
+    required String customerId,
+    required int deltaMinor,
+    String note = '',
+  }) async => _adjustDemoCustomerStoreCredit(
+    orgId: orgId,
+    customerId: customerId,
+    deltaMinor: deltaMinor,
+    note: note,
+  );
+
+  @override
+  Future<Customer> adjustCustomerLoyalty({
+    required String orgId,
+    required String customerId,
+    required int deltaPoints,
+    String note = '',
+  }) async => _adjustDemoCustomerLoyalty(
+    orgId: orgId,
+    customerId: customerId,
+    deltaPoints: deltaPoints,
+    note: note,
+  );
+
+  @override
+  Future<ProductTierPrice> upsertProductTierPrice({
+    required String orgId,
+    required String productId,
+    required String productUomId,
+    required CustomerTier tier,
+    required int priceMinor,
+  }) async => _upsertDemoProductTierPrice(
+    orgId: orgId,
+    productId: productId,
+    productUomId: productUomId,
+    tier: tier,
+    priceMinor: priceMinor,
+  );
+
+  @override
+  Future<void> deleteProductTierPrice({
+    required String orgId,
+    required String productId,
+    required String productUomId,
+    required CustomerTier tier,
+  }) async => _deleteDemoProductTierPrice(
+    orgId: orgId,
+    productId: productId,
+    productUomId: productUomId,
+    tier: tier,
+  );
+
+  @override
+  Future<Promotion> upsertPromotion({
+    required String orgId,
+    String? id,
+    required String code,
+    required String name,
+    PromotionType promoType = PromotionType.percentBps,
+    required int valueInt,
+    int minSubtotalMinor = 0,
+    String? categoryId,
+    bool autoApply = false,
+    DateTime? startsAt,
+    DateTime? endsAt,
+    bool isActive = true,
+  }) async => _upsertDemoPromotion(
+    orgId: orgId,
+    id: id,
+    code: code,
+    name: name,
+    promoType: promoType,
+    valueInt: valueInt,
+    minSubtotalMinor: minSubtotalMinor,
+    categoryId: categoryId,
+    autoApply: autoApply,
+    startsAt: startsAt,
+    endsAt: endsAt,
+    isActive: isActive,
+  );
+
+  // Gene - Dec, 30, 2026: Milestone 9 & 10 BOM, serial update, floor PIN, and audit log demo overrides
+  @override
+  Future<List<ProductBomComponent>> upsertProductBom({
+    required String orgId,
+    required String parentProductId,
+    required List<BomComponentInput> components,
+  }) => _demoUpsertProductBom(
+    orgId: orgId,
+    parentProductId: parentProductId,
+    components: components,
+  );
+
+  @override
+  Future<InventorySerial> updateInventorySerial({
+    required String orgId,
+    required String serialId,
+    SerialStatus? status,
+    DateTime? warrantyExpiresAt,
+    bool clearWarranty = false,
+    String? notes,
+  }) => _demoUpdateInventorySerial(
+    orgId: orgId,
+    serialId: serialId,
+    status: status,
+    warrantyExpiresAt: warrantyExpiresAt,
+    clearWarranty: clearWarranty,
+    notes: notes,
+  );
+
+  @override
+  Future<OrgMemberPin> setOrgMemberPin({
+    required String orgId,
+    required String targetUserId,
+    required String pinSalt,
+    required String pinHashSha256,
+  }) => _demoSetOrgMemberPin(
+    orgId: orgId,
+    targetUserId: targetUserId,
+    pinSalt: pinSalt,
+    pinHashSha256: pinHashSha256,
+  );
+
+  @override
+  Future<void> clearOrgMemberPin({
+    required String orgId,
+    required String targetUserId,
+  }) => _demoClearOrgMemberPin(orgId: orgId, targetUserId: targetUserId);
+
+  @override
+  Future<List<AuditLogEntry>> listAuditLogs({
+    required String orgId,
+    String? action,
+    int limit = 100,
+  }) async {
+    final filtered =
+        _auditLogs
+            .where(
+              (a) => a.orgId == orgId && (action == null || a.action == action),
+            )
+            .toList()
+          ..sort((a, b) => b.occurredAt.compareTo(a.occurredAt));
+    return filtered.take(limit).toList();
+  }
+
+  // Gene - Dec, 30, 2026: Milestone 11 inventory intelligence and 3-way AP demo implementations
+  @override
+  Future<List<SkuIntelligenceMetric>> getInventoryIntelligence({
+    required String orgId,
+    int days = 30,
+    String? nodeId,
+  }) async {
+    return _computeDemoInventoryIntelligence(
+      orgId: orgId,
+      days: days,
+      nodeId: nodeId,
+    );
+  }
+
+  @override
+  Future<SupplierInvoice> createSupplierInvoice({
+    required String orgId,
+    required String supplierId,
+    required String invoiceNo,
+    required List<SupplierInvoiceLineInput> lines,
+    String? poId,
+    int taxMinor = 0,
+    DateTime? issuedAt,
+    DateTime? dueAt,
+    String notes = '',
+    bool autoDisputeOnVariance = true,
+  }) {
+    return _demoCreateSupplierInvoice(
+      orgId: orgId,
+      supplierId: supplierId,
+      invoiceNo: invoiceNo,
+      lines: lines,
+      poId: poId,
+      taxMinor: taxMinor,
+      issuedAt: issuedAt,
+      dueAt: dueAt,
+      notes: notes,
+      autoDisputeOnVariance: autoDisputeOnVariance,
+    );
+  }
+
+  @override
+  Future<SupplierInvoice> recordSupplierPayment({
+    required String orgId,
+    required String invoiceId,
+    required int amountMinor,
+    String paymentMethod = 'bank_transfer',
+    String referenceNo = '',
+    DateTime? paidAt,
+    String notes = '',
+  }) {
+    return _demoRecordSupplierPayment(
+      orgId: orgId,
+      invoiceId: invoiceId,
+      amountMinor: amountMinor,
+      paymentMethod: paymentMethod,
+      referenceNo: referenceNo,
+      paidAt: paidAt,
+      notes: notes,
+    );
+  }
+
+  @override
+  Future<SupplierInvoice> voidSupplierInvoice({
+    required String orgId,
+    required String invoiceId,
+    String reason = '',
+  }) {
+    return _demoVoidSupplierInvoice(
+      orgId: orgId,
+      invoiceId: invoiceId,
+      reason: reason,
+    );
+  }
+
   @override
   Future<SyncPullResponse> pullChanges({
     required String orgId,
@@ -2777,6 +3342,78 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
               (allowedIds == null || allowedIds.contains(e.nodeId)),
         )
         .toList();
+    // Gene - Dec, 30, 2026: stream POS shifts, cash movements, and sales in demo pullChanges
+    final posShifts = _shifts.values.where((sh) {
+      if (sh.orgId != orgId || sh.syncSeq <= cursor) return false;
+      if (allowedIds == null) return true;
+      final t = _terminals[sh.posTerminalId];
+      return t != null &&
+          (allowedIds.contains(t.locationNodeId) ||
+              allowedIds.contains(t.stockNodeId));
+    }).toList();
+    final posShiftCashMovements = [
+      for (final sh in _shifts.values)
+        if (sh.orgId == orgId &&
+            (allowedIds == null ||
+                (_terminals[sh.posTerminalId] != null &&
+                    (allowedIds.contains(
+                          _terminals[sh.posTerminalId]!.locationNodeId,
+                        ) ||
+                        allowedIds.contains(
+                          _terminals[sh.posTerminalId]!.stockNodeId,
+                        )))))
+          for (final m in sh.cashMovements)
+            if (m.syncSeq > cursor) m,
+    ];
+    final posSales = _sales.values
+        .where(
+          (s) =>
+              s.orgId == orgId &&
+              s.syncSeq > cursor &&
+              (allowedIds == null ||
+                  allowedIds.contains(s.locationNodeId) ||
+                  allowedIds.contains(s.stockNodeId)),
+        )
+        .toList();
+    // Gene - Dec, 30, 2026: stream CRM customers, credit/loyalty ledgers, tier prices, and promotions in demo pull
+    final customers = _customers.values
+        .where((c) => c.orgId == orgId && c.syncSeq > cursor)
+        .toList();
+    final creditLedger = _creditLedger
+        .where((e) => e.orgId == orgId && e.syncSeq > cursor)
+        .toList();
+    final loyaltyLedger = _loyaltyLedger
+        .where((e) => e.orgId == orgId && e.syncSeq > cursor)
+        .toList();
+    final tierPrices = _tierPrices.values
+        .where((t) => t.orgId == orgId && t.syncSeq > cursor)
+        .toList();
+    final promotions = _promotions.values
+        .where((p) => p.orgId == orgId && p.syncSeq > cursor)
+        .toList();
+    // Gene - Dec, 30, 2026: stream v10 serials, BOMs, floor PINs, and audit logs in demo pullChanges
+    final inventorySerials = _serials.values
+        .where((s) => s.orgId == orgId && s.syncSeq > cursor)
+        .toList();
+    final bomComponents = _bomComponents.values
+        .where((b) => b.orgId == orgId && b.syncSeq > cursor)
+        .toList();
+    final memberPins = _memberPins.values
+        .where((p) => p.orgId == orgId && p.syncSeq > cursor)
+        .toList();
+    final auditLogs = _auditLogs
+        .where((a) => a.orgId == orgId && a.syncSeq > cursor)
+        .toList();
+    // Gene - Dec, 30, 2026: stream v11 AP invoices, lines, and payments in demo pullChanges
+    final supplierInvoices = _supplierInvoices.values
+        .where((i) => i.orgId == orgId && i.syncSeq > cursor)
+        .toList();
+    final supplierInvoiceLines = _supplierInvoiceLines.values
+        .where((l) => l.orgId == orgId && l.syncSeq > cursor)
+        .toList();
+    final supplierPayments = _supplierPayments.values
+        .where((p) => p.orgId == orgId && p.syncSeq > cursor)
+        .toList();
     final tombstones = _tombstones.where((e) => e.syncSeq > cursor).toList();
 
     return SyncPullResponse(
@@ -2802,6 +3439,21 @@ class LocalDemoBackend implements WorkspaceAdminService, SyncRemoteService {
       stocktakeSessions: stocktakes,
       stocktakeLines: stocktakeLines,
       stockValuations: valuations,
+      posShifts: posShifts,
+      posShiftCashMovements: posShiftCashMovements,
+      posSales: posSales,
+      customers: customers,
+      customerCreditLedger: creditLedger,
+      customerLoyaltyLedger: loyaltyLedger,
+      productTierPrices: tierPrices,
+      promotions: promotions,
+      inventorySerials: inventorySerials,
+      productBomComponents: bomComponents,
+      orgMemberPins: memberPins,
+      auditLogs: auditLogs,
+      supplierInvoices: supplierInvoices,
+      supplierInvoiceLines: supplierInvoiceLines,
+      supplierPayments: supplierPayments,
       tombstones: tombstones,
     );
   }

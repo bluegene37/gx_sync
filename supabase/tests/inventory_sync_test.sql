@@ -1170,7 +1170,9 @@ begin
     format('Partial return setup failed: %s', v_res);
 
   select status into v_sale_status from public.pos_sales where id = v_sale_multi_id;
-  assert v_sale_status = 'completed', format('Partial return should keep status completed, got %s', v_sale_status);
+  -- Gene - Dec, 30, 2026: Milestone 7 sets partially_refunded on partial returns
+  -- assert v_sale_status = 'completed', format('Partial return should keep status completed, got %s', v_sale_status);
+  assert v_sale_status = 'partially_refunded', format('Partial return should set partially_refunded, got %s', v_sale_status);
 
   v_res := public.sync_push_batch(
     v_org_a_id,
@@ -1413,7 +1415,958 @@ begin
     assert (v_shrinkage ->> 'event_count')::int >= 0, 'Shrinkage summary must execute cleanly';
   end;
 
-  raise notice 'ALL 44 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
+  -- Gene - Dec, 30, 2026: assertions 45-50 for Milestone 7 offline shifts, partial returns, voids, and pull parity
+  declare
+    v_m7_shift_id uuid := '20000000-0000-4000-8000-000000000045';
+    v_m7_shift2_id uuid := '20000000-0000-4000-8000-000000000046';
+    v_m7_sale1_id uuid := '20000000-0000-4000-8000-000000000047';
+    v_m7_sale2_id uuid := '20000000-0000-4000-8000-000000000048';
+    v_m7_pull jsonb;
+    v_m7_bal_before bigint;
+    v_m7_bal_after bigint;
+    v_m7_expected_cash bigint;
+    v_m7_sale_row record;
+    v_m7_returned_base bigint;
+  begin
+    perform set_config('request.jwt.claim.sub', v_user_a::text, true);
+
+    -- 45. pos_shift_open, duplicate open guard, pos_cash_movement, and shift sale via sync_push_batch
+    v_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-m7',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000045',
+          'event_type', 'pos_shift_open',
+          'payload', jsonb_build_object(
+            'shift_id', v_m7_shift_id,
+            'pos_terminal_id', v_pos1_id,
+            'opening_float_minor', 10000,
+            'notes', 'M7 offline shift'
+          )
+        ),
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000046',
+          'event_type', 'pos_shift_open',
+          'payload', jsonb_build_object(
+            'shift_id', '20000000-0000-4000-8000-000000000099',
+            'pos_terminal_id', v_pos1_id,
+            'opening_float_minor', 5000
+          )
+        ),
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000047',
+          'event_type', 'pos_cash_movement',
+          'payload', jsonb_build_object(
+            'movement_id', '20000000-0000-4000-8000-000000000051',
+            'shift_id', v_m7_shift_id,
+            'movement_type', 'safe_drop',
+            'amount_minor', 2000,
+            'reason', 'Midday safe drop'
+          )
+        ),
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000048',
+          'event_type', 'pos_sale',
+          'payload', jsonb_build_object(
+            'sale_id', v_m7_sale1_id,
+            'pos_terminal_id', v_pos1_id,
+            'shift_id', v_m7_shift_id,
+            'total_minor', 450,
+            'payments', jsonb_build_array(
+              jsonb_build_object('payment_method', 'cash', 'amount_minor', 450)
+            ),
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 3, 'unit_price_minor', 150, 'line_total_minor', 450)
+            )
+          )
+        )
+      )
+    );
+    assert (v_res -> 0 ->> 'status') = 'applied', format('pos_shift_open failed: %s', v_res -> 0);
+    assert (v_res -> 1 ->> 'status') = 'rejected' and (v_res -> 1 ->> 'error_message') like '%SHIFT_ALREADY_OPEN%',
+      format('Second open shift must reject: %s', v_res -> 1);
+    assert (v_res -> 2 ->> 'status') = 'applied', format('pos_cash_movement failed: %s', v_res -> 2);
+    assert (v_res -> 3 ->> 'status') = 'applied', format('M7 shift pos_sale failed: %s', v_res -> 3);
+
+    -- 46. Partial pos_return with cash refund sets partially_refunded, updates returned_base, deducts shift cash, blocks over-return
+    v_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-m7',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000049',
+          'event_type', 'pos_return',
+          'payload', jsonb_build_object(
+            'pos_terminal_id', v_pos1_id,
+            'original_sale_id', v_m7_sale1_id,
+            'refund_method', 'cash',
+            'shift_id', v_m7_shift_id,
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 1, 'is_damaged', false)
+            )
+          )
+        ),
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000050',
+          'event_type', 'pos_return',
+          'payload', jsonb_build_object(
+            'pos_terminal_id', v_pos1_id,
+            'original_sale_id', v_m7_sale1_id,
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 3, 'is_damaged', false)
+            )
+          )
+        )
+      )
+    );
+    assert (v_res -> 0 ->> 'status') = 'applied', format('Partial pos_return failed: %s', v_res -> 0);
+    assert (v_res -> 1 ->> 'status') = 'rejected' and (v_res -> 1 ->> 'error_message') like '%RETURN_EXCEEDS_SOLD%',
+      format('Over-return after partial must reject: %s', v_res -> 1);
+
+    select * into v_m7_sale_row from public.pos_sales where id = v_m7_sale1_id;
+    assert v_m7_sale_row.status = 'partially_refunded', format('Expected partially_refunded, got %s', v_m7_sale_row.status);
+    select returned_base into v_m7_returned_base from public.pos_sale_lines where sale_id = v_m7_sale1_id;
+    assert v_m7_returned_base = 1, format('Expected returned_base 1, got %s', v_m7_returned_base);
+    -- Expected cash: 10000 - 2000 + 450 - 150 = 8300
+    select expected_cash_minor into v_m7_expected_cash from public.pos_shifts where id = v_m7_shift_id;
+    assert v_m7_expected_cash = 8300, format('Expected shift cash 8300 after cash refund, got %s', v_m7_expected_cash);
+
+    -- 47. Returning remaining units promotes status to refunded, and pos_void rejects partially/fully returned sales
+    v_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-m7',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000051',
+          'event_type', 'pos_void',
+          'payload', jsonb_build_object('sale_id', v_m7_sale1_id, 'reason', 'Too late to void')
+        ),
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000052',
+          'event_type', 'pos_return',
+          'payload', jsonb_build_object(
+            'pos_terminal_id', v_pos1_id,
+            'original_sale_id', v_m7_sale1_id,
+            'refund_method', 'cash',
+            'shift_id', v_m7_shift_id,
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 2, 'is_damaged', false)
+            )
+          )
+        )
+      )
+    );
+    assert (v_res -> 0 ->> 'status') = 'rejected', format('Void on returned sale must reject: %s', v_res -> 0);
+    assert (v_res -> 1 ->> 'status') = 'applied', format('Final partial return failed: %s', v_res -> 1);
+    select status into v_m7_sale_row from public.pos_sales where id = v_m7_sale1_id;
+    assert v_m7_sale_row.status = 'refunded', format('Expected refunded, got %s', v_m7_sale_row.status);
+
+    -- 48. pos_shift_close closes shift with exact variance
+    v_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-m7',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000053',
+          'event_type', 'pos_shift_close',
+          'payload', jsonb_build_object(
+            'shift_id', v_m7_shift_id,
+            'counted_cash_minor', 7950,
+            'notes', 'Short 50'
+          )
+        )
+      )
+    );
+    assert (v_res -> 0 ->> 'status') = 'applied', format('pos_shift_close failed: %s', v_res -> 0);
+    select expected_cash_minor into v_m7_expected_cash from public.pos_shifts where id = v_m7_shift_id and status = 'closed' and cash_variance_minor = -50;
+    assert v_m7_expected_cash = 8000, format('Expected closed shift cash 8000, got %s', v_m7_expected_cash);
+
+    -- 49. pos_void blocks cashiers, succeeds for owner, reverses stock and shift cash
+    select on_hand_base into v_m7_bal_before
+    from public.stock_balances
+    where org_id = v_org_a_id and node_id = v_dept_retail and product_id = v_prod_water;
+
+    v_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-m7',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000054',
+          'event_type', 'pos_shift_open',
+          'payload', jsonb_build_object(
+            'shift_id', v_m7_shift2_id,
+            'pos_terminal_id', v_pos1_id,
+            'opening_float_minor', 5000
+          )
+        ),
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000055',
+          'event_type', 'pos_sale',
+          'payload', jsonb_build_object(
+            'sale_id', v_m7_sale2_id,
+            'pos_terminal_id', v_pos1_id,
+            'shift_id', v_m7_shift2_id,
+            'total_minor', 300,
+            'payments', jsonb_build_array(
+              jsonb_build_object('payment_method', 'cash', 'amount_minor', 300)
+            ),
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 2, 'unit_price_minor', 150, 'line_total_minor', 300)
+            )
+          )
+        )
+      )
+    );
+    assert (v_res -> 0 ->> 'status') = 'applied' and (v_res -> 1 ->> 'status') = 'applied',
+      format('Void setup failed: %s', v_res);
+
+    perform set_config('request.jwt.claim.sub', v_user_cashier::text, true);
+    v_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-cashier',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000056',
+          'event_type', 'pos_void',
+          'payload', jsonb_build_object('sale_id', v_m7_sale2_id, 'reason', 'Cashier try')
+        )
+      )
+    );
+    assert (v_res -> 0 ->> 'status') = 'rejected' and (v_res -> 0 ->> 'error_message') like '%FORBIDDEN%',
+      format('Cashier pos_void must reject: %s', v_res -> 0);
+
+    perform set_config('request.jwt.claim.sub', v_user_a::text, true);
+    v_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-m7',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000057',
+          'event_type', 'pos_void',
+          'payload', jsonb_build_object('sale_id', v_m7_sale2_id, 'reason', 'Mistake at register')
+        )
+      )
+    );
+    assert (v_res -> 0 ->> 'status') = 'applied', format('Owner pos_void failed: %s', v_res -> 0);
+
+    select on_hand_base into v_m7_bal_after
+    from public.stock_balances
+    where org_id = v_org_a_id and node_id = v_dept_retail and product_id = v_prod_water;
+    assert v_m7_bal_after = v_m7_bal_before,
+      format('Void must restore balance to %s, got %s', v_m7_bal_before, v_m7_bal_after);
+
+    select expected_cash_minor into v_m7_expected_cash from public.pos_shifts where id = v_m7_shift2_id;
+    assert v_m7_expected_cash = 5000, format('Void must restore shift cash to 5000, got %s', v_m7_expected_cash);
+
+    select * into v_m7_sale_row from public.pos_sales where id = v_m7_sale2_id;
+    assert v_m7_sale_row.status = 'voided' and v_m7_sale_row.void_reason = 'Mistake at register',
+      'Voided sale must persist status and reason';
+
+    -- 50. sync_pull_changes returns pos_shifts, pos_shift_cash_movements, and pos_sales with lines/payments
+    v_m7_pull := public.sync_pull_changes(v_org_a_id, 0, null, 1000);
+    assert jsonb_array_length(v_m7_pull -> 'changes' -> 'pos_shifts') >= 2,
+      'sync_pull_changes must include pos_shifts';
+    assert jsonb_array_length(v_m7_pull -> 'changes' -> 'pos_shift_cash_movements') >= 1,
+      'sync_pull_changes must include pos_shift_cash_movements';
+    assert jsonb_array_length(v_m7_pull -> 'changes' -> 'pos_sales') >= 2,
+      'sync_pull_changes must include pos_sales';
+  end;
+
+  -- Gene - Dec, 30, 2026: assertions 51-56 for Milestone 8 CRM, store credit, tier pricing, promotions, and loyalty
+  declare
+    v_m8_cust jsonb;
+    v_m8_cust_id uuid;
+    v_m8_promo jsonb;
+    v_m8_sale1_id uuid := '30000000-0000-4000-8000-000000000051';
+    v_m8_sale2_id uuid := '30000000-0000-4000-8000-000000000052';
+    v_m8_pull jsonb;
+    v_m8_credit bigint;
+    v_m8_points bigint;
+    v_m8_tomb_count int;
+  begin
+    perform set_config('request.jwt.claim.sub', v_user_a::text, true);
+
+    -- 51. Customer creation, store credit topup, loyalty adjustment, and tier price setup
+    v_m8_cust := public.upsert_customer(
+      v_org_a_id, null, 'VIP-001', 'Alice VIP', 'alice@example.com', '555-0199', 'vip', 500, 'Top buyer', true
+    );
+    v_m8_cust_id := (v_m8_cust ->> 'id')::uuid;
+    assert (v_m8_cust ->> 'tier_code') = 'vip', 'Customer tier must be vip';
+
+    v_m8_cust := public.adjust_customer_store_credit(v_org_a_id, v_m8_cust_id, 2000, 'Topup');
+    assert (v_m8_cust ->> 'store_credit_minor')::bigint = 2000, 'Store credit must be 2000';
+
+    v_m8_cust := public.adjust_customer_loyalty(v_org_a_id, v_m8_cust_id, 50, 'Welcome bonus');
+    assert (v_m8_cust ->> 'loyalty_points')::bigint = 50, 'Loyalty points must be 50';
+
+    perform public.upsert_product_tier_price(v_org_a_id, v_prod_water, v_uom_pcs, 'vip', 120);
+    v_m8_promo := public.upsert_promotion(
+      v_org_a_id, null, 'VIP10', '10% Off', 'percent_bps', 1000, 500, null, false, null, null, true
+    );
+    assert (v_m8_promo ->> 'code') = 'VIP10', 'Promotion code must be VIP10';
+
+    -- 52. Cashier can sell at VIP tier price without price override permission
+    perform set_config('request.jwt.claim.sub', v_user_cashier::text, true);
+    v_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-cashier',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000058',
+          'event_type', 'pos_sale',
+          'payload', jsonb_build_object(
+            'sale_id', v_m8_sale1_id,
+            'pos_terminal_id', v_pos1_id,
+            'customer_id', v_m8_cust_id,
+            'promo_code', 'VIP10',
+            'loyalty_points_redeemed', 40,
+            'discount_minor', 100,
+            'tax_minor', 0,
+            'total_minor', 500,
+            'payments', jsonb_build_array(
+              jsonb_build_object('payment_method', 'store_credit', 'amount_minor', 500)
+            ),
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 5, 'unit_price_minor', 120, 'line_total_minor', 600)
+            )
+          )
+        )
+      )
+    );
+    assert (v_res -> 0 ->> 'status') = 'applied',
+      format('Cashier VIP tier + promo + store_credit sale failed: %s', v_res -> 0);
+
+    -- Store credit: 2000 - 500 = 1500; Loyalty: 50 - 40 + floor(500/100)*1 = 15
+    select store_credit_minor, loyalty_points into v_m8_credit, v_m8_points
+    from public.customers where id = v_m8_cust_id;
+    assert v_m8_credit = 1500, format('Expected store credit 1500, got %s', v_m8_credit);
+    assert v_m8_points = 15, format('Expected loyalty points 15, got %s', v_m8_points);
+
+    -- 53. Store credit tender rejects missing customer or insufficient balance (+ credit limit)
+    v_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-cashier',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000059',
+          'event_type', 'pos_sale',
+          'payload', jsonb_build_object(
+            'pos_terminal_id', v_pos1_id,
+            'total_minor', 150,
+            'payments', jsonb_build_array(
+              jsonb_build_object('payment_method', 'store_credit', 'amount_minor', 150)
+            ),
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 1, 'unit_price_minor', 150, 'line_total_minor', 150)
+            )
+          )
+        ),
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000060',
+          'event_type', 'pos_sale',
+          'payload', jsonb_build_object(
+            'pos_terminal_id', v_pos1_id,
+            'customer_id', v_m8_cust_id,
+            'total_minor', 2400,
+            'payments', jsonb_build_array(
+              jsonb_build_object('payment_method', 'store_credit', 'amount_minor', 2400)
+            ),
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 20, 'unit_price_minor', 120, 'line_total_minor', 2400)
+            )
+          )
+        )
+      )
+    );
+    assert (v_res -> 0 ->> 'status') = 'rejected' and (v_res -> 0 ->> 'error_message') like '%STORE_CREDIT_REQUIRES_CUSTOMER%',
+      format('Store credit without customer must reject: %s', v_res -> 0);
+    assert (v_res -> 1 ->> 'status') = 'rejected' and (v_res -> 1 ->> 'error_message') like '%INSUFFICIENT_STORE_CREDIT%',
+      format('Over-limit store credit must reject: %s', v_res -> 1);
+
+    -- 54. Partial return with store_credit refunds balance and claws back proportional loyalty points
+    v_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-cashier',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000061',
+          'event_type', 'pos_return',
+          'payload', jsonb_build_object(
+            'pos_terminal_id', v_pos1_id,
+            'original_sale_id', v_m8_sale1_id,
+            'refund_method', 'store_credit',
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 2, 'is_damaged', false)
+            )
+          )
+        )
+      )
+    );
+    assert (v_res -> 0 ->> 'status') = 'applied', format('Return to store_credit failed: %s', v_res -> 0);
+    -- Refund = round(500 * 2 / 5) = 200 -> 1500 + 200 = 1700; clawback = round(5 * 2 / 5) = 2 -> 15 - 2 = 13
+    select store_credit_minor, loyalty_points into v_m8_credit, v_m8_points
+    from public.customers where id = v_m8_cust_id;
+    assert v_m8_credit = 1700, format('Expected store credit 1700 after return, got %s', v_m8_credit);
+    assert v_m8_points = 13, format('Expected loyalty points 13 after clawback, got %s', v_m8_points);
+
+    -- 55. pos_void restores store_credit, restores redeemed loyalty, and claws back earned loyalty
+    perform set_config('request.jwt.claim.sub', v_user_a::text, true);
+    v_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-m8',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000062',
+          'event_type', 'pos_sale',
+          'payload', jsonb_build_object(
+            'sale_id', v_m8_sale2_id,
+            'pos_terminal_id', v_pos1_id,
+            'customer_id', v_m8_cust_id,
+            'loyalty_points_redeemed', 5,
+            'discount_minor', 5,
+            'total_minor', 235,
+            'payments', jsonb_build_array(
+              jsonb_build_object('payment_method', 'store_credit', 'amount_minor', 235)
+            ),
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_prod_water, 'product_uom_id', v_uom_pcs, 'input_qty', 2, 'unit_price_minor', 120, 'line_total_minor', 240)
+            )
+          )
+        ),
+        jsonb_build_object(
+          'idempotency_key', '10000000-0000-4000-8000-000000000063',
+          'event_type', 'pos_void',
+          'payload', jsonb_build_object('sale_id', v_m8_sale2_id, 'reason', 'Void M8 test')
+        )
+      )
+    );
+    assert (v_res -> 0 ->> 'status') = 'applied' and (v_res -> 1 ->> 'status') = 'applied',
+      format('M8 void test failed: %s', v_res);
+    select store_credit_minor, loyalty_points into v_m8_credit, v_m8_points
+    from public.customers where id = v_m8_cust_id;
+    assert v_m8_credit = 1700, format('Void must restore store credit to 1700, got %s', v_m8_credit);
+    assert v_m8_points = 13, format('Void must restore loyalty points to 13, got %s', v_m8_points);
+
+    -- 56. sync_pull_changes returns CRM tables and tier price composite tombstones
+    perform public.delete_product_tier_price(v_org_a_id, v_prod_water, v_uom_pcs, 'vip');
+    v_m8_pull := public.sync_pull_changes(v_org_a_id, 0, null, 1000);
+    assert jsonb_array_length(v_m8_pull -> 'changes' -> 'customers') >= 1, 'pull must include customers';
+    assert jsonb_array_length(v_m8_pull -> 'changes' -> 'customer_credit_ledger') >= 3, 'pull must include customer_credit_ledger';
+    assert jsonb_array_length(v_m8_pull -> 'changes' -> 'customer_loyalty_ledger') >= 3, 'pull must include customer_loyalty_ledger';
+    assert jsonb_array_length(v_m8_pull -> 'changes' -> 'promotions') >= 1, 'pull must include promotions';
+    select count(*) into v_m8_tomb_count
+    from jsonb_array_elements(v_m8_pull -> 'changes' -> 'tombstones') elem
+    where elem ->> 'table_name' = 'product_tier_prices'
+      and elem ->> 'record_id' = (v_prod_water::text || ':' || v_uom_pcs::text || ':vip');
+    assert v_m8_tomb_count = 1, format('Expected 1 product_tier_prices tombstone, got %s', v_m8_tomb_count);
+  end;
+
+  -- Gene - Dec, 30, 2026: Milestone 9 serialized inventory, virtual & assembled kits/BOMs, floor PINs, and audit trail assertions (57-64)
+  declare
+    v_m9_cam_id uuid;
+    v_m9_virt_kit_id uuid;
+    v_m9_asm_kit_id uuid;
+    v_m9_asm_kit2_id uuid;
+    v_m9_trf_id uuid := '99990000-0000-4000-8000-000000000001';
+    v_m9_sale_id uuid := '99990000-0000-4000-8000-000000000002';
+    v_m9_vsale_id uuid := '99990000-0000-4000-8000-000000000003';
+    v_m9_res jsonb;
+    v_m9_ser_status text;
+    v_m9_ser_node uuid;
+    v_m9_water_before bigint;
+    v_m9_water_after bigint;
+    v_m9_kit_cost bigint;
+    v_m9_kit_bal bigint;
+    v_m9_cycle_failed boolean := false;
+    v_m9_pull jsonb;
+    v_m9_tomb_count int;
+    v_m9_audit_count int;
+  begin
+    perform set_config('request.jwt.claim.sub', v_user_a::text, true);
+
+    -- Create serialized product, virtual bundle, and assembled kit
+    v_m9_cam_id := (public.create_product_atomic(
+      v_org_a_id, 'CAM-M9', 'Action Cam M9', 'pcs', 400, 900, null, true, 'none'
+    ) ->> 'id')::uuid;
+    v_m9_virt_kit_id := (public.create_product_atomic(
+      v_org_a_id, 'VIRT-M9', 'Virtual Bundle M9', 'pcs', 0, 500, null, false, 'virtual'
+    ) ->> 'id')::uuid;
+    v_m9_asm_kit_id := (public.create_product_atomic(
+      v_org_a_id, 'ASM-M9', 'Assembled Kit M9', 'pcs', 0, 1200, null, false, 'assembled'
+    ) ->> 'id')::uuid;
+    v_m9_asm_kit2_id := (public.create_product_atomic(
+      v_org_a_id, 'ASM-M9-2', 'Assembled SubKit M9', 'pcs', 0, 800, null, false, 'assembled'
+    ) ->> 'id')::uuid;
+
+    -- 57. Serial receive creates in_stock rows and rejects duplicates / count mismatches
+    v_m9_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-m9',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '90000000-0000-4000-8000-000000000001',
+          'event_type', 'receive_stock',
+          'payload', jsonb_build_object(
+            'target_node_id', v_wh_main,
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_m9_cam_id, 'qty_base', 2, 'serial_nos', jsonb_build_array('M9-SN-01', 'M9-SN-02'))
+            )
+          )
+        ),
+        jsonb_build_object(
+          'idempotency_key', '90000000-0000-4000-8000-000000000002',
+          'event_type', 'receive_stock',
+          'payload', jsonb_build_object(
+            'target_node_id', v_wh_main,
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_m9_cam_id, 'qty_base', 1, 'serial_nos', jsonb_build_array('M9-SN-01'))
+            )
+          )
+        ),
+        jsonb_build_object(
+          'idempotency_key', '90000000-0000-4000-8000-000000000003',
+          'event_type', 'receive_stock',
+          'payload', jsonb_build_object(
+            'target_node_id', v_wh_main,
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_m9_cam_id, 'qty_base', 2, 'serial_nos', jsonb_build_array('M9-SN-03'))
+            )
+          )
+        )
+      )
+    );
+    assert (v_m9_res -> 0 ->> 'status') = 'applied', format('Serial receive failed: %s', v_m9_res -> 0);
+    assert (v_m9_res -> 1 ->> 'status') = 'rejected' and (v_m9_res -> 1 ->> 'error_message') like '%DUPLICATE_SERIAL%',
+      format('Duplicate serial must reject: %s', v_m9_res -> 1);
+    assert (v_m9_res -> 2 ->> 'status') = 'rejected' and (v_m9_res -> 2 ->> 'error_message') like '%SERIAL_COUNT_MISMATCH%',
+      format('Serial count mismatch must reject: %s', v_m9_res -> 2);
+
+    -- 58. Transfer dispatch -> in_transit, transfer receive -> in_stock + quarantined
+    v_m9_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-m9',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '90000000-0000-4000-8000-000000000004',
+          'event_type', 'transfer_dispatch',
+          'payload', jsonb_build_object(
+            'transfer_id', v_m9_trf_id,
+            'from_node_id', v_wh_main,
+            'to_node_id', v_dept_retail,
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_m9_cam_id, 'qty_base', 2, 'serial_nos', jsonb_build_array('M9-SN-01', 'M9-SN-02'))
+            )
+          )
+        )
+      )
+    );
+    assert (v_m9_res -> 0 ->> 'status') = 'applied', format('Serial transfer dispatch failed: %s', v_m9_res -> 0);
+    select status, node_id into v_m9_ser_status, v_m9_ser_node
+    from public.inventory_serials where org_id = v_org_a_id and serial_no = 'M9-SN-01';
+    assert v_m9_ser_status = 'in_transit' and v_m9_ser_node is null,
+      format('Dispatched serial must be in_transit with null node_id, got %s / %s', v_m9_ser_status, v_m9_ser_node);
+
+    v_m9_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-m9',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '90000000-0000-4000-8000-000000000005',
+          'event_type', 'transfer_receive',
+          'payload', jsonb_build_object(
+            'transfer_id', v_m9_trf_id,
+            'lines', jsonb_build_array(
+              jsonb_build_object(
+                'product_id', v_m9_cam_id,
+                'received_base', 1,
+                'damaged_base', 1,
+                'serial_nos', jsonb_build_array('M9-SN-01'),
+                'damaged_serial_nos', jsonb_build_array('M9-SN-02')
+              )
+            )
+          )
+        )
+      )
+    );
+    assert (v_m9_res -> 0 ->> 'status') = 'applied', format('Serial transfer receive failed: %s', v_m9_res -> 0);
+    select status, node_id into v_m9_ser_status, v_m9_ser_node
+    from public.inventory_serials where org_id = v_org_a_id and serial_no = 'M9-SN-01';
+    assert v_m9_ser_status = 'in_stock' and v_m9_ser_node = v_dept_retail, 'Good serial must be in_stock at branch';
+    select status into v_m9_ser_status from public.inventory_serials where org_id = v_org_a_id and serial_no = 'M9-SN-02';
+    assert v_m9_ser_status = 'quarantined', 'Damaged serial must be quarantined';
+
+    -- 59. Serial POS sale -> sold -> POS return -> in_stock
+    v_m9_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-m9',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '90000000-0000-4000-8000-000000000006',
+          'event_type', 'pos_sale',
+          'payload', jsonb_build_object(
+            'sale_id', v_m9_sale_id,
+            'pos_terminal_id', v_pos1_id,
+            'total_minor', 900,
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_m9_cam_id, 'input_qty', 1, 'unit_price_minor', 900, 'line_total_minor', 900, 'serial_nos', jsonb_build_array('M9-SN-01'))
+            )
+          )
+        )
+      )
+    );
+    assert (v_m9_res -> 0 ->> 'status') = 'applied', format('Serial POS sale failed: %s', v_m9_res -> 0);
+    select status into v_m9_ser_status from public.inventory_serials where org_id = v_org_a_id and serial_no = 'M9-SN-01';
+    assert v_m9_ser_status = 'sold', format('Sold serial must be sold, got %s', v_m9_ser_status);
+
+    v_m9_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-m9',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '90000000-0000-4000-8000-000000000007',
+          'event_type', 'pos_return',
+          'payload', jsonb_build_object(
+            'pos_terminal_id', v_pos1_id,
+            'original_sale_id', v_m9_sale_id,
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_m9_cam_id, 'input_qty', 1, 'is_damaged', false, 'serial_nos', jsonb_build_array('M9-SN-01'))
+            )
+          )
+        )
+      )
+    );
+    assert (v_m9_res -> 0 ->> 'status') = 'applied', format('Serial POS return failed: %s', v_m9_res -> 0);
+    select status, node_id into v_m9_ser_status, v_m9_ser_node
+    from public.inventory_serials where org_id = v_org_a_id and serial_no = 'M9-SN-01';
+    assert v_m9_ser_status = 'in_stock' and v_m9_ser_node = v_dept_retail, 'Returned serial must be in_stock at branch';
+
+    -- 60. upsert_product_bom + recursive cycle rejection
+    perform public.upsert_product_bom(
+      v_org_a_id,
+      v_m9_virt_kit_id,
+      jsonb_build_array(jsonb_build_object('component_product_id', v_prod_water, 'qty_base', 2))
+    );
+    perform public.upsert_product_bom(
+      v_org_a_id,
+      v_m9_asm_kit2_id,
+      jsonb_build_array(jsonb_build_object('component_product_id', v_prod_water, 'qty_base', 1))
+    );
+    perform public.upsert_product_bom(
+      v_org_a_id,
+      v_m9_asm_kit_id,
+      jsonb_build_array(jsonb_build_object('component_product_id', v_prod_water, 'qty_base', 3))
+    );
+    -- Link asm_kit2 -> asm_kit (valid DAG), then attempt asm_kit -> asm_kit2 (cycle!)
+    perform public.upsert_product_bom(
+      v_org_a_id,
+      v_m9_asm_kit2_id,
+      jsonb_build_array(jsonb_build_object('component_product_id', v_m9_asm_kit_id, 'qty_base', 1))
+    );
+    begin
+      perform public.upsert_product_bom(
+        v_org_a_id,
+        v_m9_asm_kit_id,
+        jsonb_build_array(jsonb_build_object('component_product_id', v_m9_asm_kit2_id, 'qty_base', 1))
+      );
+    exception when others then
+      if sqlerrm like '%BOM_CYCLE_DETECTED%' then
+        v_m9_cycle_failed := true;
+      end if;
+    end;
+    assert v_m9_cycle_failed, 'BOM cycle must be rejected with BOM_CYCLE_DETECTED';
+
+    -- 61. Virtual kit POS sale explodes components and computes exact component COGS
+    select coalesce(on_hand_base, 0) into v_m9_water_before
+    from public.stock_balances where org_id = v_org_a_id and node_id = v_dept_retail and product_id = v_prod_water;
+
+    v_m9_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-m9',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '90000000-0000-4000-8000-000000000008',
+          'event_type', 'pos_sale',
+          'payload', jsonb_build_object(
+            'sale_id', v_m9_vsale_id,
+            'pos_terminal_id', v_pos1_id,
+            'total_minor', 1000,
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_m9_virt_kit_id, 'input_qty', 2, 'unit_price_minor', 500, 'line_total_minor', 1000)
+            )
+          )
+        )
+      )
+    );
+    assert (v_m9_res -> 0 ->> 'status') = 'applied', format('Virtual kit POS sale failed: %s', v_m9_res -> 0);
+
+    select coalesce(on_hand_base, 0) into v_m9_water_after
+    from public.stock_balances where org_id = v_org_a_id and node_id = v_dept_retail and product_id = v_prod_water;
+    assert (v_m9_water_before - v_m9_water_after) = 4,
+      format('Virtual kit sale (2x kit of 2x water) must deduct 4 water, deducted %s', v_m9_water_before - v_m9_water_after);
+
+    select unit_cost_minor into v_m9_kit_cost
+    from public.pos_sale_lines where org_id = v_org_a_id and sale_id = v_m9_vsale_id;
+    assert v_m9_kit_cost > 0, format('Virtual kit sale line must compute component COGS, got %s', v_m9_kit_cost);
+
+    -- 62. Assembled kit assemble & disassemble update balances and moving avg valuation
+    select coalesce(on_hand_base, 0) into v_m9_water_before
+    from public.stock_balances where org_id = v_org_a_id and node_id = v_wh_main and product_id = v_prod_water;
+
+    v_m9_res := public.sync_push_batch(
+      v_org_a_id,
+      'dev-m9',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '90000000-0000-4000-8000-000000000009',
+          'event_type', 'kit_assemble',
+          'payload', jsonb_build_object('node_id', v_wh_main, 'kit_product_id', v_m9_asm_kit_id, 'qty_base', 2)
+        ),
+        jsonb_build_object(
+          'idempotency_key', '90000000-0000-4000-8000-000000000010',
+          'event_type', 'kit_disassemble',
+          'payload', jsonb_build_object('node_id', v_wh_main, 'kit_product_id', v_m9_asm_kit_id, 'qty_base', 1)
+        )
+      )
+    );
+    assert (v_m9_res -> 0 ->> 'status') = 'applied' and (v_m9_res -> 1 ->> 'status') = 'applied',
+      format('Kit assemble/disassemble failed: %s', v_m9_res);
+
+    select coalesce(on_hand_base, 0) into v_m9_kit_bal
+    from public.stock_balances where org_id = v_org_a_id and node_id = v_wh_main and product_id = v_m9_asm_kit_id;
+    select coalesce(on_hand_base, 0) into v_m9_water_after
+    from public.stock_balances where org_id = v_org_a_id and node_id = v_wh_main and product_id = v_prod_water;
+    assert v_m9_kit_bal = 1, format('Expected 1 assembled kit left, got %s', v_m9_kit_bal);
+    assert (v_m9_water_before - v_m9_water_after) = 3,
+      format('Expected 3 water consumed net (2*3 - 1*3), got %s', v_m9_water_before - v_m9_water_after);
+
+    -- 63. Floor PIN set/clear and composite tombstones
+    perform public.set_org_member_pin(v_org_a_id, v_user_a, 'salt-a', repeat('c', 64));
+    perform public.clear_org_member_pin(v_org_a_id, v_user_a);
+
+    -- 64. Audit logs recorded and streamed in sync_pull_changes
+    select jsonb_array_length(public.list_audit_logs(v_org_a_id, null, 100)) into v_m9_audit_count;
+    assert v_m9_audit_count >= 4, format('Expected at least 4 audit logs, got %s', v_m9_audit_count);
+
+    v_m9_pull := public.sync_pull_changes(v_org_a_id, 0, null, 1000);
+    assert jsonb_array_length(v_m9_pull -> 'changes' -> 'inventory_serials') >= 2, 'pull must include inventory_serials';
+    assert jsonb_array_length(v_m9_pull -> 'changes' -> 'product_bom_components') >= 2, 'pull must include product_bom_components';
+    assert jsonb_array_length(v_m9_pull -> 'changes' -> 'audit_logs') >= 4, 'pull must include audit_logs';
+    select count(*) into v_m9_tomb_count
+    from jsonb_array_elements(v_m9_pull -> 'changes' -> 'tombstones') elem
+    where elem ->> 'table_name' = 'org_member_pins'
+      and elem ->> 'record_id' = v_user_a::text;
+    assert v_m9_tomb_count = 1, format('Expected 1 org_member_pins tombstone, got %s', v_m9_tomb_count);
+  end;
+
+  -- Gene - Dec, 30, 2026: Milestone 11 ABC intelligence, preferred supplier, and 3-way AP procurement assertions (65-72)
+  declare
+    v_m11_sup_id uuid;
+    v_m11_dead_prod_id uuid;
+    v_m11_po_id uuid;
+    v_m11_intel jsonb;
+    v_m11_dead_row jsonb;
+    v_m11_top_row jsonb;
+    v_m11_inv_match jsonb;
+    v_m11_inv_disp jsonb;
+    v_m11_inv_void jsonb;
+    v_m11_pay_res jsonb;
+    v_m11_overpay_failed boolean := false;
+    v_m11_void_paid_failed boolean := false;
+    v_m11_pull jsonb;
+  begin
+    perform set_config('request.jwt.claim.sub', v_user_a::text, true);
+
+    -- 65. Create supplier and product with preferred_supplier_id, plus update_product preferred_supplier_id
+    v_m11_sup_id := (public.create_supplier(
+      v_org_a_id, 'SUP-M11', 'M11 Supply Co', 'Alex', 'alex@example.com', '555-0100', '1 Dock Rd', 4
+    ) ->> 'id')::uuid;
+
+    v_m11_dead_prod_id := (public.create_product_atomic(
+      v_org_a_id, 'DEAD-M11', 'Dead Stock Item', 'pcs', 200, 600, null, false, 'none', v_m11_sup_id
+    ) ->> 'id')::uuid;
+
+    assert (select preferred_supplier_id from public.products where id = v_m11_dead_prod_id) = v_m11_sup_id,
+      'create_product_atomic must persist preferred_supplier_id';
+
+    perform public.update_product(
+      v_org_a_id, v_prod_water, 'Bottled Water 500ml', 80, 150, true,
+      null, false, null, false, null, null, null, null, null, null, v_m11_sup_id, false
+    );
+    assert (select preferred_supplier_id from public.products where id = v_prod_water) = v_m11_sup_id,
+      'update_product must update preferred_supplier_id';
+
+    -- Receive dead-stock item so it has on_hand_base > 0 and sold_base = 0
+    perform public.sync_push_batch(
+      v_org_a_id,
+      'dev-m11',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '11000000-0000-4000-8000-000000000001',
+          'event_type', 'receive_stock',
+          'payload', jsonb_build_object(
+            'target_node_id', v_wh_main,
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_m11_dead_prod_id, 'qty_base', 12)
+            )
+          )
+        )
+      )
+    );
+
+    -- 66. get_inventory_intelligence computes ABC class, integer velocity, days_of_supply, and dead-stock flag
+    v_m11_intel := public.get_inventory_intelligence(v_org_a_id, 30, null);
+    assert jsonb_array_length(v_m11_intel) >= 2, 'get_inventory_intelligence must return active SKUs';
+
+    select elem into v_m11_dead_row
+    from jsonb_array_elements(v_m11_intel) elem
+    where (elem ->> 'product_id')::uuid = v_m11_dead_prod_id;
+    assert (v_m11_dead_row ->> 'abc_class') = 'C', format('Dead stock must be class C, got %s', v_m11_dead_row);
+    assert (v_m11_dead_row ->> 'is_dead_stock')::boolean = true, 'Dead stock flag must be true';
+    assert (v_m11_dead_row ->> 'days_of_supply') is null, 'Dead stock days_of_supply must be null';
+    assert (v_m11_dead_row ->> 'daily_velocity_milli')::bigint = 0, 'Dead stock velocity must be 0';
+
+    select elem into v_m11_top_row
+    from jsonb_array_elements(v_m11_intel) elem
+    where (elem ->> 'product_id')::uuid = v_prod_water;
+    assert (v_m11_top_row ->> 'abc_class') = 'A', format('Top water SKU must be class A, got %s', v_m11_top_row);
+    assert (v_m11_top_row ->> 'daily_velocity_milli')::bigint > 0, 'Top SKU velocity must be > 0';
+    assert (v_m11_top_row ->> 'days_of_supply') is not null, 'Top SKU days_of_supply must not be null';
+
+    -- 67. Create and receive a Purchase Order for 3-way invoice matching
+    v_m11_po_id := (public.create_purchase_order(
+      v_org_a_id,
+      v_m11_sup_id,
+      v_wh_main,
+      jsonb_build_array(
+        jsonb_build_object('product_id', v_prod_water, 'ordered_base', 50, 'unit_cost_minor', 80)
+      ),
+      null, 0, 0, 'M11 3-way PO', 'ordered'
+    ) ->> 'id')::uuid;
+
+    perform public.sync_push_batch(
+      v_org_a_id,
+      'dev-m11',
+      jsonb_build_array(
+        jsonb_build_object(
+          'idempotency_key', '11000000-0000-4000-8000-000000000002',
+          'event_type', 'po_receive',
+          'payload', jsonb_build_object(
+            'po_id', v_m11_po_id,
+            'target_node_id', v_wh_main,
+            'lines', jsonb_build_array(
+              jsonb_build_object('product_id', v_prod_water, 'received_base', 50)
+            )
+          )
+        )
+      )
+    );
+
+    -- 68. Clean 3-way matched supplier invoice sets status = open and match_variance_minor = 0
+    v_m11_inv_match := public.create_supplier_invoice(
+      v_org_a_id,
+      v_m11_sup_id,
+      'INV-M11-MATCH',
+      jsonb_build_array(
+        jsonb_build_object('product_id', v_prod_water, 'billed_qty_base', 50, 'unit_cost_minor', 80)
+      ),
+      v_m11_po_id,
+      200,
+      now(),
+      now() + interval '15 days',
+      'Clean 3-way match',
+      true
+    );
+    assert (v_m11_inv_match ->> 'status') = 'open', format('Matched invoice must be open, got %s', v_m11_inv_match);
+    assert (v_m11_inv_match ->> 'match_variance_minor')::bigint = 0, 'Matched invoice variance must be 0';
+    assert (v_m11_inv_match ->> 'total_minor')::bigint = 4200, 'Matched invoice total must be 50*80+200 = 4200';
+
+    -- 69. Variance supplier invoice auto-flags status = disputed
+    v_m11_inv_disp := public.create_supplier_invoice(
+      v_org_a_id,
+      v_m11_sup_id,
+      'INV-M11-VAR',
+      jsonb_build_array(
+        jsonb_build_object('product_id', v_prod_water, 'billed_qty_base', 55, 'unit_cost_minor', 90)
+      ),
+      v_m11_po_id,
+      0,
+      now(),
+      now() - interval '10 days',
+      'Overbilled variance',
+      true
+    );
+    assert (v_m11_inv_disp ->> 'status') = 'disputed', format('Variance invoice must be disputed, got %s', v_m11_inv_disp);
+    assert (v_m11_inv_disp ->> 'match_variance_minor')::bigint = (55 * 90 - 50 * 80),
+      format('Expected variance 950, got %s', v_m11_inv_disp ->> 'match_variance_minor');
+
+    -- 70. Partial + full record_supplier_payment & overpayment rejection
+    v_m11_pay_res := public.record_supplier_payment(
+      v_org_a_id, (v_m11_inv_match ->> 'id')::uuid, 1500, 'bank_transfer', 'REF-1'
+    );
+    assert (v_m11_pay_res ->> 'status') = 'partially_paid' and (v_m11_pay_res ->> 'paid_minor')::bigint = 1500,
+      format('Partial payment must set partially_paid, got %s', v_m11_pay_res);
+
+    begin
+      perform public.record_supplier_payment(
+        v_org_a_id, (v_m11_inv_match ->> 'id')::uuid, 3000, 'bank_transfer', 'REF-OVER'
+      );
+    exception when others then
+      if sqlerrm like '%OVERPAYMENT_REJECTED%' then
+        v_m11_overpay_failed := true;
+      end if;
+    end;
+    assert v_m11_overpay_failed, 'Overpayment must be rejected with OVERPAYMENT_REJECTED';
+
+    v_m11_pay_res := public.record_supplier_payment(
+      v_org_a_id, (v_m11_inv_match ->> 'id')::uuid, 2700, 'bank_transfer', 'REF-2'
+    );
+    assert (v_m11_pay_res ->> 'status') = 'paid' and (v_m11_pay_res ->> 'paid_minor')::bigint = 4200,
+      format('Full payment must set paid, got %s', v_m11_pay_res);
+
+    -- 71. Voiding paid invoice rejects while voiding unpaid invoice succeeds
+    begin
+      perform public.void_supplier_invoice(v_org_a_id, (v_m11_inv_match ->> 'id')::uuid, 'Should fail');
+    exception when others then
+      if sqlerrm like '%CANNOT_VOID_PAID_INVOICE%' then
+        v_m11_void_paid_failed := true;
+      end if;
+    end;
+    assert v_m11_void_paid_failed, 'Cannot void invoice with payments';
+
+    v_m11_inv_void := public.create_supplier_invoice(
+      v_org_a_id,
+      v_m11_sup_id,
+      'INV-M11-VOID',
+      jsonb_build_array(
+        jsonb_build_object('product_id', v_prod_water, 'billed_qty_base', 5, 'unit_cost_minor', 80)
+      ),
+      null, 0, now(), null, 'Mistake'
+    );
+    v_m11_inv_void := public.void_supplier_invoice(
+      v_org_a_id, (v_m11_inv_void ->> 'id')::uuid, 'Duplicate bill'
+    );
+    assert (v_m11_inv_void ->> 'status') = 'voided', 'Unpaid invoice must void cleanly';
+
+    -- 72. sync_pull_changes includes supplier_invoices, supplier_invoice_lines, and supplier_payments
+    v_m11_pull := public.sync_pull_changes(v_org_a_id, 0, null, 1000);
+    assert jsonb_array_length(v_m11_pull -> 'changes' -> 'supplier_invoices') >= 3,
+      'pull must include supplier_invoices';
+    assert jsonb_array_length(v_m11_pull -> 'changes' -> 'supplier_invoice_lines') >= 3,
+      'pull must include supplier_invoice_lines';
+    assert jsonb_array_length(v_m11_pull -> 'changes' -> 'supplier_payments') >= 2,
+      'pull must include supplier_payments';
+  end;
+
+  -- Gene - Dec, 30, 2026: bump integration assertion count to 72 for Milestone 11
+  raise notice 'ALL 72 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
+  -- -- Gene - Dec, 30, 2026: bump integration assertion count to 64 for Milestone 9
+  -- raise notice 'ALL 64 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
+  -- -- Gene - Dec, 30, 2026: bump integration assertion count to 56 for Milestone 8
+  -- raise notice 'ALL 56 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
+  -- -- Gene - Dec, 30, 2026: bump integration assertion count to 50 for Milestone 7
+  -- raise notice 'ALL 50 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
+  -- raise notice 'ALL 44 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
   -- raise notice 'ALL 37 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';
   -- -- Gene - Dec, 24, 2026: previous pass notice
   -- raise notice 'ALL 30 GENEXYNC POSTGRES INTEGRATION ASSERTIONS PASSED!';

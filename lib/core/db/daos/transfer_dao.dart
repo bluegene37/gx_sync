@@ -9,6 +9,9 @@ import 'package:genexync/core/models/pos_sale.dart';
 // Gene - Dec, 25, 2026: import PosShift models for local held carts and split payment persistence
 import 'package:genexync/core/models/pos_shift.dart';
 import 'package:genexync/core/models/stock_transfer.dart';
+// Gene - Dec, 30, 2026: import PosReturnLinePayload for local return persistence
+import 'package:genexync/core/models/serial_kit_models.dart';
+import 'package:genexync/core/models/sync_event.dart';
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/db/tables/pos_sale_tables.dart';
 // import 'package:gx_sync/core/db/tables/transfer_tables.dart';
@@ -24,6 +27,9 @@ part 'transfer_dao.g.dart';
     LocalPosSalesTable,
     LocalPosSaleLinesTable,
     LocalHeldCartsTable,
+    // Gene - Dec, 30, 2026: include shift tables on TransferDao for offline shift persistence
+    PosShiftsTable,
+    PosShiftCashMovementsTable,
   ],
 )
 class TransferDao extends DatabaseAccessor<AppDatabase>
@@ -115,6 +121,7 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
               dispatchedBase: Value(line.dispatchedBase),
               receivedBase: Value(line.receivedBase),
               damagedBase: Value(line.damagedBase),
+              serialNosJson: Value(jsonEncode(line.serialNos)),
               syncSeq: Value(line.syncSeq),
             ),
         ]);
@@ -340,11 +347,20 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
           taxInclusive: Value(sale.taxInclusive),
           tenderedMinor: Value(sale.tenderedMinor),
           changeMinor: Value(sale.changeMinor),
+          // Gene - Dec, 30, 2026: persist customerId, promoCode, and loyalty points in Drift
+          customerId: Value(sale.customerId),
           customerName: Value(sale.customerName),
+          promoCode: Value(sale.promoCode),
+          loyaltyPointsEarned: Value(sale.loyaltyPointsEarned),
+          loyaltyPointsRedeemed: Value(sale.loyaltyPointsRedeemed),
+          authorizerUserId: Value(sale.authorizerUserId),
           notes: Value(sale.notes),
           paymentsJson: Value(
             jsonEncode(sale.payments.map((p) => p.toRpcJson()).toList()),
           ),
+          // Gene - Dec, 30, 2026: persist void metadata and line returnedBase in Drift
+          voidReason: Value(sale.voidReason),
+          voidedAt: Value(sale.voidedAt),
         ),
       );
       await (delete(
@@ -364,6 +380,8 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
               discountMinor: Value(line.discountMinor),
               taxMinor: Value(line.taxMinor),
               unitCostMinor: Value(line.unitCostMinor),
+              returnedBase: Value(line.returnedBase),
+              serialNosJson: Value(jsonEncode(line.serialNos)),
             ),
         ]);
       });
@@ -437,6 +455,8 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
           )
           ..orderBy([
             OrderingTerm.desc(localPosSalesTable.soldAt),
+            // Gene - Dec, 30, 2026: break 1-second SQLite timestamp ties using monotonic UUIDv7 id
+            OrderingTerm.desc(localPosSalesTable.id),
             OrderingTerm.asc(localPosSaleLinesTable.id),
           ]);
 
@@ -467,6 +487,9 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
                   discountMinor: line.discountMinor,
                   taxMinor: line.taxMinor,
                   unitCostMinor: line.unitCostMinor,
+                  // Gene - Dec, 30, 2026: hydrate returnedBase and serialNos from Drift
+                  returnedBase: line.returnedBase,
+                  serialNos: parseSerialNosJson(line.serialNosJson),
                 ),
               );
         }
@@ -511,8 +534,16 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
               taxInclusive: s.taxInclusive,
               tenderedMinor: s.tenderedMinor,
               changeMinor: s.changeMinor,
+              customerId: s.customerId,
               customerName: s.customerName,
+              promoCode: s.promoCode,
+              loyaltyPointsEarned: s.loyaltyPointsEarned,
+              loyaltyPointsRedeemed: s.loyaltyPointsRedeemed,
+              authorizerUserId: s.authorizerUserId,
               notes: s.notes,
+              // Gene - Dec, 30, 2026: hydrate void metadata on local POS sales
+              voidReason: s.voidReason,
+              voidedAt: s.voidedAt,
               payments: payments,
             );
           }(),
@@ -623,6 +654,484 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
         );
   }
 
+  // Gene - Dec, 30, 2026: local POS sale return, void, and shift persistence helpers
+  Future<PosSale?> getLocalPosSale(String orgId, String saleId) async {
+    final saleRow =
+        await (select(localPosSalesTable)
+              ..where((t) => t.orgId.equals(orgId) & t.id.equals(saleId)))
+            .getSingleOrNull();
+    if (saleRow == null) return null;
+    final lineRows =
+        await (select(localPosSaleLinesTable)
+              ..where((t) => t.saleId.equals(saleId))
+              ..orderBy([(t) => OrderingTerm.asc(t.id)]))
+            .get();
+    final payments = <PosSalePayment>[];
+    try {
+      final raw = jsonDecode(saleRow.paymentsJson);
+      if (raw is List) {
+        for (final item in raw) {
+          if (item is Map) {
+            payments.add(
+              PosSalePayment.fromJson(Map<String, dynamic>.from(item)),
+            );
+          }
+        }
+      }
+    } catch (_) {}
+    return PosSale(
+      id: saleRow.id,
+      orgId: saleRow.orgId,
+      posTerminalId: saleRow.posTerminalId,
+      locationNodeId: saleRow.locationNodeId,
+      stockNodeId: saleRow.stockNodeId,
+      receiptNo: saleRow.receiptNo,
+      totalMinor: saleRow.totalMinor,
+      status: PosSaleStatus.values.firstWhere(
+        (v) => v.wire == saleRow.status,
+        orElse: () => PosSaleStatus.completed,
+      ),
+      idempotencyKey: saleRow.idempotencyKey,
+      soldAt: saleRow.soldAt,
+      shiftId: saleRow.shiftId,
+      subtotalMinor: saleRow.subtotalMinor,
+      discountMinor: saleRow.discountMinor,
+      taxMinor: saleRow.taxMinor,
+      taxInclusive: saleRow.taxInclusive,
+      tenderedMinor: saleRow.tenderedMinor,
+      changeMinor: saleRow.changeMinor,
+      customerId: saleRow.customerId,
+      customerName: saleRow.customerName,
+      promoCode: saleRow.promoCode,
+      loyaltyPointsEarned: saleRow.loyaltyPointsEarned,
+      loyaltyPointsRedeemed: saleRow.loyaltyPointsRedeemed,
+      authorizerUserId: saleRow.authorizerUserId,
+      notes: saleRow.notes,
+      voidReason: saleRow.voidReason,
+      voidedAt: saleRow.voidedAt,
+      payments: payments,
+      lines: [
+        for (final l in lineRows)
+          PosSaleLine(
+            productId: l.productId,
+            productUomId: l.productUomId,
+            inputQty: l.inputQty,
+            qtyBase: l.qtyBase,
+            unitPriceMinor: l.unitPriceMinor,
+            lineTotalMinor: l.lineTotalMinor,
+            discountMinor: l.discountMinor,
+            taxMinor: l.taxMinor,
+            unitCostMinor: l.unitCostMinor,
+            returnedBase: l.returnedBase,
+            serialNos: parseSerialNosJson(l.serialNosJson),
+          ),
+      ],
+    );
+  }
+
+  Future<void> applyLocalPosReturn({
+    required String orgId,
+    required String saleId,
+    required List<PosReturnLinePayload> lines,
+  }) async {
+    await transaction(() async {
+      final saleRow =
+          await (select(localPosSalesTable)
+                ..where((t) => t.orgId.equals(orgId) & t.id.equals(saleId)))
+              .getSingleOrNull();
+      if (saleRow == null) return;
+
+      final saleLines =
+          await (select(localPosSaleLinesTable)
+                ..where((t) => t.saleId.equals(saleId))
+                ..orderBy([(t) => OrderingTerm.asc(t.id)]))
+              .get();
+
+      final mutableReturned = <int, int>{
+        for (final l in saleLines) l.id: l.returnedBase,
+      };
+
+      for (final req in lines) {
+        var remainingToAllocate = req.qtyBase;
+        for (final sl in saleLines) {
+          if (sl.productId != req.productId) continue;
+          final currentReturned = mutableReturned[sl.id] ?? 0;
+          final available = sl.qtyBase - currentReturned;
+          if (available <= 0) continue;
+          final take = remainingToAllocate < available
+              ? remainingToAllocate
+              : available;
+          mutableReturned[sl.id] = currentReturned + take;
+          remainingToAllocate -= take;
+          if (remainingToAllocate <= 0) break;
+        }
+        if (remainingToAllocate > 0) {
+          throw StateError(
+            'RETURN_EXCEEDS_SOLD: return exceeds remaining returnable qty for ${req.productId}',
+          );
+        }
+      }
+
+      for (final sl in saleLines) {
+        final nextVal = mutableReturned[sl.id] ?? sl.returnedBase;
+        if (nextVal != sl.returnedBase) {
+          await (update(
+            localPosSaleLinesTable,
+          )..where((t) => t.id.equals(sl.id))).write(
+            LocalPosSaleLinesTableCompanion(returnedBase: Value(nextVal)),
+          );
+        }
+      }
+
+      final totalSold = saleLines.fold<int>(0, (s, l) => s + l.qtyBase);
+      final totalReturned = mutableReturned.values.fold<int>(
+        0,
+        (s, v) => s + v,
+      );
+      final nextStatus = (totalSold > 0 && totalReturned >= totalSold)
+          ? PosSaleStatus.refunded.wire
+          : PosSaleStatus.partiallyRefunded.wire;
+
+      await (update(localPosSalesTable)
+            ..where((t) => t.orgId.equals(orgId) & t.id.equals(saleId)))
+          .write(LocalPosSalesTableCompanion(status: Value(nextStatus)));
+    });
+  }
+
+  Future<void> rollbackLocalPosReturn({
+    required String orgId,
+    required String saleId,
+    required List<({String productId, int qtyBase})> lines,
+  }) async {
+    await transaction(() async {
+      final saleLines =
+          await (select(localPosSaleLinesTable)
+                ..where((t) => t.saleId.equals(saleId))
+                ..orderBy([(t) => OrderingTerm.desc(t.id)]))
+              .get();
+      if (saleLines.isEmpty) {
+        await restoreRefundedLocalSale(saleId);
+        return;
+      }
+
+      final mutableReturned = <int, int>{
+        for (final l in saleLines) l.id: l.returnedBase,
+      };
+      for (final req in lines) {
+        var toRevert = req.qtyBase;
+        for (final sl in saleLines) {
+          if (sl.productId != req.productId) continue;
+          final currentReturned = mutableReturned[sl.id] ?? 0;
+          if (currentReturned <= 0) continue;
+          final drop = toRevert < currentReturned ? toRevert : currentReturned;
+          mutableReturned[sl.id] = currentReturned - drop;
+          toRevert -= drop;
+          if (toRevert <= 0) break;
+        }
+      }
+      for (final sl in saleLines) {
+        final nextVal = mutableReturned[sl.id] ?? sl.returnedBase;
+        if (nextVal != sl.returnedBase) {
+          await (update(
+            localPosSaleLinesTable,
+          )..where((t) => t.id.equals(sl.id))).write(
+            LocalPosSaleLinesTableCompanion(returnedBase: Value(nextVal)),
+          );
+        }
+      }
+      final totalReturned = mutableReturned.values.fold<int>(
+        0,
+        (s, v) => s + v,
+      );
+      final nextStatus = totalReturned > 0
+          ? PosSaleStatus.partiallyRefunded.wire
+          : PosSaleStatus.completed.wire;
+      await (update(localPosSalesTable)
+            ..where((t) => t.orgId.equals(orgId) & t.id.equals(saleId)))
+          .write(LocalPosSalesTableCompanion(status: Value(nextStatus)));
+    });
+  }
+
+  Future<void> markLocalSaleVoided({
+    required String orgId,
+    required String saleId,
+    required String reason,
+    required DateTime voidedAt,
+  }) async {
+    await (update(
+      localPosSalesTable,
+    )..where((t) => t.orgId.equals(orgId) & t.id.equals(saleId))).write(
+      LocalPosSalesTableCompanion(
+        status: Value(PosSaleStatus.voided.wire),
+        voidReason: Value(reason.trim().isEmpty ? null : reason.trim()),
+        voidedAt: Value(voidedAt.toUtc()),
+      ),
+    );
+  }
+
+  Future<void> rollbackLocalPosVoid(String orgId, String saleId) async {
+    await (update(localPosSalesTable)..where(
+          (t) =>
+              t.orgId.equals(orgId) &
+              t.id.equals(saleId) &
+              t.status.equals(PosSaleStatus.voided.wire),
+        ))
+        .write(
+          LocalPosSalesTableCompanion(
+            status: Value(PosSaleStatus.completed.wire),
+            voidReason: const Value(null),
+            voidedAt: const Value(null),
+          ),
+        );
+  }
+
+  Future<void> saveLocalShift(PosShift shift) async {
+    await transaction(() async {
+      await into(posShiftsTable).insertOnConflictUpdate(
+        PosShiftsTableCompanion(
+          id: Value(shift.id),
+          orgId: Value(shift.orgId),
+          posTerminalId: Value(shift.posTerminalId),
+          cashierUserId: Value(shift.cashierUserId),
+          status: Value(shift.status.wire),
+          openingFloatMinor: Value(shift.openingFloatMinor),
+          expectedCashMinor: Value(shift.expectedCashMinor),
+          countedCashMinor: Value(shift.countedCashMinor),
+          cashVarianceMinor: Value(shift.cashVarianceMinor),
+          openedAt: Value(shift.openedAt.toUtc()),
+          closedAt: Value(shift.closedAt?.toUtc()),
+          notes: Value(shift.notes),
+          syncSeq: Value(shift.syncSeq),
+        ),
+      );
+      if (shift.cashMovements.isNotEmpty) {
+        await batch((b) {
+          b.insertAllOnConflictUpdate(posShiftCashMovementsTable, [
+            for (final m in shift.cashMovements)
+              PosShiftCashMovementsTableCompanion(
+                id: Value(m.id),
+                orgId: Value(m.orgId),
+                shiftId: Value(m.shiftId),
+                movementType: Value(m.movementType.wire),
+                amountMinor: Value(m.amountMinor),
+                reason: Value(m.reason),
+                occurredAt: Value(m.occurredAt.toUtc()),
+                syncSeq: Value(m.syncSeq),
+              ),
+          ]);
+        });
+      }
+    });
+  }
+
+  Future<void> recordLocalCashMovement(PosShiftCashMovement move) async {
+    await transaction(() async {
+      await into(posShiftCashMovementsTable).insertOnConflictUpdate(
+        PosShiftCashMovementsTableCompanion(
+          id: Value(move.id),
+          orgId: Value(move.orgId),
+          shiftId: Value(move.shiftId),
+          movementType: Value(move.movementType.wire),
+          amountMinor: Value(move.amountMinor),
+          reason: Value(move.reason),
+          occurredAt: Value(move.occurredAt.toUtc()),
+          syncSeq: Value(move.syncSeq),
+        ),
+      );
+      await adjustOpenShiftExpectedCash(
+        move.orgId,
+        move.shiftId,
+        move.signedCashDeltaMinor,
+      );
+    });
+  }
+
+  Future<void> adjustOpenShiftExpectedCash(
+    String orgId,
+    String shiftId,
+    int deltaMinor,
+  ) async {
+    if (deltaMinor == 0) return;
+    final row =
+        await (select(posShiftsTable)..where(
+              (t) =>
+                  t.orgId.equals(orgId) &
+                  t.id.equals(shiftId) &
+                  t.status.equals('open'),
+            ))
+            .getSingleOrNull();
+    if (row == null) return;
+    await (update(
+      posShiftsTable,
+    )..where((t) => t.orgId.equals(orgId) & t.id.equals(shiftId))).write(
+      PosShiftsTableCompanion(
+        expectedCashMinor: Value(row.expectedCashMinor + deltaMinor),
+      ),
+    );
+  }
+
+  Future<PosShift?> closeLocalShift({
+    required String orgId,
+    required String shiftId,
+    required int countedCashMinor,
+    String notes = '',
+    DateTime? closedAt,
+  }) async {
+    return transaction(() async {
+      final row =
+          await (select(posShiftsTable)..where(
+                (t) =>
+                    t.orgId.equals(orgId) &
+                    t.id.equals(shiftId) &
+                    t.status.equals('open'),
+              ))
+              .getSingleOrNull();
+      if (row == null) return null;
+      final variance = countedCashMinor - row.expectedCashMinor;
+      final nextNotes = notes.trim().isNotEmpty ? notes.trim() : row.notes;
+      final when = (closedAt ?? DateTime.now()).toUtc();
+      await (update(
+        posShiftsTable,
+      )..where((t) => t.orgId.equals(orgId) & t.id.equals(shiftId))).write(
+        PosShiftsTableCompanion(
+          status: Value(PosShiftStatus.closed.wire),
+          countedCashMinor: Value(countedCashMinor),
+          cashVarianceMinor: Value(variance),
+          closedAt: Value(when),
+          notes: Value(nextNotes),
+        ),
+      );
+      return getShiftById(orgId, shiftId);
+    });
+  }
+
+  Future<PosShift?> getShiftById(String orgId, String shiftId) async {
+    final row =
+        await (select(posShiftsTable)
+              ..where((t) => t.orgId.equals(orgId) & t.id.equals(shiftId)))
+            .getSingleOrNull();
+    if (row == null) return null;
+    final moves =
+        await (select(posShiftCashMovementsTable)
+              ..where((t) => t.orgId.equals(orgId) & t.shiftId.equals(shiftId))
+              ..orderBy([(t) => OrderingTerm.asc(t.occurredAt)]))
+            .get();
+    return _mapShift(row, moves);
+  }
+
+  Future<PosShift?> getOpenShift(String orgId, String terminalId) async {
+    final row =
+        await (select(posShiftsTable)
+              ..where(
+                (t) =>
+                    t.orgId.equals(orgId) &
+                    t.posTerminalId.equals(terminalId) &
+                    t.status.equals('open'),
+              )
+              ..orderBy([(t) => OrderingTerm.desc(t.openedAt)])
+              ..limit(1))
+            .getSingleOrNull();
+    if (row == null) return null;
+    final moves =
+        await (select(posShiftCashMovementsTable)
+              ..where((t) => t.orgId.equals(orgId) & t.shiftId.equals(row.id))
+              ..orderBy([(t) => OrderingTerm.asc(t.occurredAt)]))
+            .get();
+    return _mapShift(row, moves);
+  }
+
+  Stream<PosShift?> watchOpenShift(String orgId, String terminalId) {
+    final query =
+        select(posShiftsTable).join([
+            leftOuterJoin(
+              posShiftCashMovementsTable,
+              posShiftCashMovementsTable.shiftId.equalsExp(posShiftsTable.id),
+            ),
+          ])
+          ..where(
+            posShiftsTable.orgId.equals(orgId) &
+                posShiftsTable.posTerminalId.equals(terminalId) &
+                posShiftsTable.status.equals('open'),
+          )
+          ..orderBy([
+            OrderingTerm.desc(posShiftsTable.openedAt),
+            OrderingTerm.asc(posShiftCashMovementsTable.occurredAt),
+          ]);
+    return query.watch().map((rows) {
+      if (rows.isEmpty) return null;
+      final shift = rows.first.readTable(posShiftsTable);
+      final moves = <PosShiftCashMovementRow>[];
+      for (final r in rows) {
+        final s = r.readTable(posShiftsTable);
+        if (s.id != shift.id) continue;
+        final m = r.readTableOrNull(posShiftCashMovementsTable);
+        if (m != null) moves.add(m);
+      }
+      return _mapShift(shift, moves);
+    });
+  }
+
+  Future<List<PosShift>> listLocalShifts(
+    String orgId, {
+    String? terminalId,
+    int limit = 30,
+  }) async {
+    final query = select(posShiftsTable)
+      ..where((t) {
+        final orgMatch = t.orgId.equals(orgId);
+        if (terminalId == null) return orgMatch;
+        return orgMatch & t.posTerminalId.equals(terminalId);
+      })
+      ..orderBy([(t) => OrderingTerm.desc(t.openedAt)])
+      ..limit(limit);
+    final rows = await query.get();
+    if (rows.isEmpty) return const [];
+    final shiftIds = rows.map((r) => r.id).toList();
+    final moves =
+        await (select(posShiftCashMovementsTable)
+              ..where((t) => t.orgId.equals(orgId) & t.shiftId.isIn(shiftIds))
+              ..orderBy([(t) => OrderingTerm.asc(t.occurredAt)]))
+            .get();
+    final movesByShift = <String, List<PosShiftCashMovementRow>>{};
+    for (final m in moves) {
+      movesByShift.putIfAbsent(m.shiftId, () => []).add(m);
+    }
+    return [
+      for (final r in rows)
+        _mapShift(r, movesByShift[r.id] ?? const <PosShiftCashMovementRow>[]),
+    ];
+  }
+
+  PosShift _mapShift(PosShiftRow row, List<PosShiftCashMovementRow> moveRows) =>
+      PosShift(
+        id: row.id,
+        orgId: row.orgId,
+        posTerminalId: row.posTerminalId,
+        cashierUserId: row.cashierUserId,
+        status: PosShiftStatus.fromWire(row.status),
+        openingFloatMinor: row.openingFloatMinor,
+        expectedCashMinor: row.expectedCashMinor,
+        countedCashMinor: row.countedCashMinor,
+        cashVarianceMinor: row.cashVarianceMinor,
+        openedAt: row.openedAt,
+        closedAt: row.closedAt,
+        notes: row.notes,
+        syncSeq: row.syncSeq,
+        cashMovements: [
+          for (final m in moveRows)
+            PosShiftCashMovement(
+              id: m.id,
+              orgId: m.orgId,
+              shiftId: m.shiftId,
+              movementType: CashMovementType.fromWire(m.movementType),
+              amountMinor: m.amountMinor,
+              reason: m.reason,
+              occurredAt: m.occurredAt,
+              syncSeq: m.syncSeq,
+            ),
+        ],
+      );
+
   StockTransfer _mapTransfer(StockTransferRow row) => StockTransfer(
     id: row.id,
     orgId: row.orgId,
@@ -647,6 +1156,7 @@ class TransferDao extends DatabaseAccessor<AppDatabase>
         dispatchedBase: row.dispatchedBase,
         receivedBase: row.receivedBase,
         damagedBase: row.damagedBase,
+        serialNos: parseSerialNosJson(row.serialNosJson),
         syncSeq: row.syncSeq,
       );
 }

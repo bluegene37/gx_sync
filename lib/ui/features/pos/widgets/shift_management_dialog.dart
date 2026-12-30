@@ -8,6 +8,8 @@ import 'package:genexync/core/state/workspace_session_store.dart';
 import 'package:genexync/ui/theme/app_theme.dart';
 import 'package:genexync/ui/widgets/formatters.dart';
 import 'package:genexync/ui/widgets/neumorphic_surface.dart';
+// Gene - Dec, 30, 2026: import PinOverrideDialog for cashier shift variance close approval
+import 'package:genexync/ui/widgets/pin_override_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:printing/printing.dart';
 
@@ -82,12 +84,43 @@ class _ShiftManagementDialogState extends State<ShiftManagementDialog> {
       _error = null;
     });
     try {
-      final list = await widget.workspace.adminService.listPosShifts(
-        orgId: widget.workspace.org.id,
+      // Gene - Dec, 30, 2026: read local Drift shifts first so shift dialog works offline and falls back cleanly
+      final localShifts = await widget.workspace.db.transferDao.listLocalShifts(
+        widget.workspace.org.id,
         terminalId: widget.terminal.id,
       );
+      final offlineMode =
+          widget.workspace.settingsStore.offlineModeEnabled.value;
+      final isOnline =
+          await (widget.workspace.connectivity?.isOnline() ??
+              Future.value(true));
+      List<PosShift> resolved = localShifts;
+      if (!offlineMode && isOnline) {
+        try {
+          final remote = await widget.workspace.adminService.listPosShifts(
+            orgId: widget.workspace.org.id,
+            terminalId: widget.terminal.id,
+          );
+          if (remote.isNotEmpty) {
+            final byId = <String, PosShift>{
+              for (final s in localShifts) s.id: s,
+              for (final s in remote) s.id: s,
+            };
+            resolved = byId.values.toList()
+              ..sort((a, b) => b.openedAt.compareTo(a.openedAt));
+          }
+        } catch (_) {
+          // Keep local Drift shifts when remote shift list cannot be reached.
+        }
+      }
       if (!mounted) return;
-      setState(() => _shifts = list);
+      setState(() => _shifts = resolved);
+      // final list = await widget.workspace.adminService.listPosShifts(
+      //   orgId: widget.workspace.org.id,
+      //   terminalId: widget.terminal.id,
+      // );
+      // if (!mounted) return;
+      // setState(() => _shifts = list);
     } catch (err) {
       if (!mounted) return;
       setState(() => _error = GxFormatters.friendlyError(err));
@@ -107,13 +140,20 @@ class _ShiftManagementDialogState extends State<ShiftManagementDialog> {
       _error = null;
     });
     try {
-      await widget.workspace.runAdminAction(
-        (admin) => admin.openPosShift(
-          orgId: widget.workspace.org.id,
-          terminalId: widget.terminal.id,
-          openingFloatMinor: floatMinor,
-        ),
+      // Gene - Dec, 30, 2026: route shift open through InventoryRepository for offline and online parity
+      await widget.workspace.inventoryRepository.openPosShift(
+        orgId: widget.workspace.org.id,
+        terminalId: widget.terminal.id,
+        deviceId: widget.workspace.deviceId,
+        openingFloatMinor: floatMinor,
       );
+      // await widget.workspace.runAdminAction(
+      //   (admin) => admin.openPosShift(
+      //     orgId: widget.workspace.org.id,
+      //     terminalId: widget.terminal.id,
+      //     openingFloatMinor: floatMinor,
+      //   ),
+      // );
       await _load();
     } catch (err) {
       if (mounted) setState(() => _error = GxFormatters.friendlyError(err));
@@ -133,17 +173,28 @@ class _ShiftManagementDialogState extends State<ShiftManagementDialog> {
       _error = null;
     });
     try {
-      await widget.workspace.runAdminAction(
-        (admin) => admin.recordPosCashMovement(
-          orgId: widget.workspace.org.id,
-          shiftId: shift.id,
-          movementType: _moveType,
-          amountMinor: amt,
-          reason: _moveReasonCtrl.text.trim().isEmpty
-              ? _moveType.label
-              : _moveReasonCtrl.text.trim(),
-        ),
+      // Gene - Dec, 30, 2026: route cash movement through InventoryRepository for offline and online parity
+      await widget.workspace.inventoryRepository.recordPosCashMovement(
+        orgId: widget.workspace.org.id,
+        shiftId: shift.id,
+        deviceId: widget.workspace.deviceId,
+        movementType: _moveType,
+        amountMinor: amt,
+        reason: _moveReasonCtrl.text.trim().isEmpty
+            ? _moveType.label
+            : _moveReasonCtrl.text.trim(),
       );
+      // await widget.workspace.runAdminAction(
+      //   (admin) => admin.recordPosCashMovement(
+      //     orgId: widget.workspace.org.id,
+      //     shiftId: shift.id,
+      //     movementType: _moveType,
+      //     amountMinor: amt,
+      //     reason: _moveReasonCtrl.text.trim().isEmpty
+      //         ? _moveType.label
+      //         : _moveReasonCtrl.text.trim(),
+      //   ),
+      // );
       _moveAmtCtrl.clear();
       _moveReasonCtrl.clear();
       await _load();
@@ -160,18 +211,42 @@ class _ShiftManagementDialogState extends State<ShiftManagementDialog> {
       setState(() => _error = 'Enter counted cash >= 0 to close shift.');
       return;
     }
+    // Gene - Dec, 30, 2026: require manager PIN override when cashier closes shift with cash variance
+    String? authorizerUserId;
+    final variance = counted - shift.expectedCashMinor;
+    if (variance.abs() > 0 && widget.workspace.org.role == 'cashier') {
+      final sym = widget.workspace.settingsStore.currencySymbol.value;
+      final approval = await PinOverrideDialog.requestManagerOverride(
+        context: context,
+        workspace: widget.workspace,
+        entityType: 'pos_shift',
+        entityId: shift.id,
+        reason:
+            'Close shift with cash variance ${GxFormatters.formatMinor(variance, symbol: sym)}',
+      );
+      if (approval == null || !mounted) return;
+      authorizerUserId = approval.userId;
+    }
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await widget.workspace.runAdminAction(
-        (admin) => admin.closePosShift(
-          orgId: widget.workspace.org.id,
-          shiftId: shift.id,
-          countedCashMinor: counted,
-        ),
+      // Gene - Dec, 30, 2026: route shift close through InventoryRepository for offline and online parity
+      await widget.workspace.inventoryRepository.closePosShift(
+        orgId: widget.workspace.org.id,
+        shiftId: shift.id,
+        deviceId: widget.workspace.deviceId,
+        countedCashMinor: counted,
+        authorizerUserId: authorizerUserId,
       );
+      // await widget.workspace.runAdminAction(
+      //   (admin) => admin.closePosShift(
+      //     orgId: widget.workspace.org.id,
+      //     shiftId: shift.id,
+      //     countedCashMinor: counted,
+      //   ),
+      // );
       _countedCashCtrl.clear();
       await _load();
     } catch (err) {
@@ -326,8 +401,13 @@ class _ShiftManagementDialogState extends State<ShiftManagementDialog> {
                                 spacing: 8,
                                 runSpacing: 6,
                                 children: [
+                                  // Gene - Dec, 30, 2026: distinguish dialog badge from POS header Shift Open button
+                                  // GenexyncStatusBadge(
+                                  //   label: 'Shift Open',
+                                  //   color: statusColors.synced,
+                                  // ),
                                   GenexyncStatusBadge(
-                                    label: 'Shift Open',
+                                    label: 'Shift Active',
                                     color: statusColors.synced,
                                   ),
                                   OutlinedButton.icon(

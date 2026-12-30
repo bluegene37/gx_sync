@@ -6,6 +6,8 @@ import 'package:genexync/core/db/tables/org_settings_tables.dart';
 import 'package:genexync/core/db/tables/stock_node_tables.dart';
 import 'package:genexync/core/models/org_settings.dart';
 import 'package:genexync/core/models/product_catalog.dart';
+// Gene - Dec, 30, 2026: import KitMode for CatalogDao product mapping
+import 'package:genexync/core/models/serial_kit_models.dart';
 import 'package:genexync/core/models/stock_node.dart';
 // import 'package:gx_sync/core/db/app_database.dart';
 // import 'package:gx_sync/core/db/tables/catalog_tables.dart';
@@ -190,6 +192,30 @@ class CatalogDao extends DatabaseAccessor<AppDatabase> with _$CatalogDaoMixin {
     syncSeq: row.syncSeq,
   );
 
+  // Gene - Dec, 30, 2026: synchronous one-shot OrgSettings read for repository loyalty math
+  Future<OrgSettings> getOrgSettings(String orgId) async {
+    final row = await (select(
+      orgSettingsTable,
+    )..where((t) => t.orgId.equals(orgId))).getSingleOrNull();
+    return row == null
+        ? OrgSettings(orgId: orgId)
+        : OrgSettings(
+            orgId: row.orgId,
+            currencyCode: row.currencyCode,
+            currencySymbol: row.currencySymbol,
+            defaultTaxRateBps: row.defaultTaxRateBps,
+            taxInclusive: row.taxInclusive,
+            receiptHeader: row.receiptHeader,
+            receiptFooter: row.receiptFooter,
+            lowStockDefaultThreshold: row.lowStockDefaultThreshold,
+            skuPrefix: row.skuPrefix,
+            loyaltyEarnPtsPerMajor: row.loyaltyEarnPtsPerMajor,
+            loyaltyPointValueMinor: row.loyaltyPointValueMinor,
+            updatedAt: row.updatedAt,
+            syncSeq: row.syncSeq,
+          );
+  }
+
   // Gene - Dec, 25, 2026: watch synced org_settings and product_categories
   Stream<OrgSettings> watchOrgSettings(String orgId) {
     final query = select(orgSettingsTable)..where((t) => t.orgId.equals(orgId));
@@ -206,6 +232,9 @@ class CatalogDao extends DatabaseAccessor<AppDatabase> with _$CatalogDaoMixin {
               receiptFooter: row.receiptFooter,
               lowStockDefaultThreshold: row.lowStockDefaultThreshold,
               skuPrefix: row.skuPrefix,
+              // Gene - Dec, 30, 2026: map loyalty earn rate and point value from Drift
+              loyaltyEarnPtsPerMajor: row.loyaltyEarnPtsPerMajor,
+              loyaltyPointValueMinor: row.loyaltyPointValueMinor,
               updatedAt: row.updatedAt,
               syncSeq: row.syncSeq,
             ),
@@ -249,6 +278,10 @@ class CatalogDao extends DatabaseAccessor<AppDatabase> with _$CatalogDaoMixin {
     categoryId: row.categoryId,
     taxRateBps: row.taxRateBps,
     trackLots: row.trackLots,
+    trackSerials: row.trackSerials,
+    kitMode: KitMode.fromWire(row.kitMode),
+    // Gene - Dec, 30, 2026: map preferredSupplierId for auto-replenishment
+    preferredSupplierId: row.preferredSupplierId,
     reorderPointBase: row.reorderPointBase,
     reorderQtyBase: row.reorderQtyBase,
     description: row.description,

@@ -17,6 +17,11 @@ class OrgSettingsTable extends Table {
   IntColumn get lowStockDefaultThreshold =>
       integer().withDefault(const Constant(10))();
   TextColumn get skuPrefix => text().withDefault(const Constant('SKU'))();
+  // Gene - Dec, 30, 2026: add loyalty earn rate and point value columns in Drift v9
+  IntColumn get loyaltyEarnPtsPerMajor =>
+      integer().withDefault(const Constant(1))();
+  IntColumn get loyaltyPointValueMinor =>
+      integer().withDefault(const Constant(1))();
   DateTimeColumn get updatedAt => dateTime().nullable()();
   IntColumn get syncSeq => integer().withDefault(const Constant(0))();
 

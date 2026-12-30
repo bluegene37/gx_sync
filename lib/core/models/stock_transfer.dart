@@ -1,3 +1,6 @@
+// Gene - Dec, 30, 2026: import serial parser helper for StockTransferLine
+import 'package:genexync/core/models/serial_kit_models.dart';
+
 enum TransferStatus {
   draft('draft'),
   requested('requested'),
@@ -73,6 +76,8 @@ class StockTransferLine {
     required this.receivedBase,
     required this.damagedBase,
     this.inputUomId,
+    // Gene - Dec, 30, 2026: store dispatched serial numbers on transfer lines
+    this.serialNos = const [],
     this.syncSeq = 0,
   });
 
@@ -85,6 +90,7 @@ class StockTransferLine {
   final int dispatchedBase;
   final int receivedBase;
   final int damagedBase;
+  final List<String> serialNos;
   final int syncSeq;
 
   int get shortageBase => dispatchedBase - receivedBase - damagedBase;
@@ -100,6 +106,7 @@ class StockTransferLine {
       dispatchedBase: (json['dispatched_base'] as num?)?.toInt() ?? 0,
       receivedBase: (json['received_base'] as num?)?.toInt() ?? 0,
       damagedBase: (json['damaged_base'] as num?)?.toInt() ?? 0,
+      serialNos: parseSerialNosJson(json['serial_nos']),
       syncSeq: (json['sync_seq'] as num?)?.toInt() ?? 0,
     );
   }

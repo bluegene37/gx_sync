@@ -1,5 +1,7 @@
 // Gene - Dec, 25, 2026: global Cmd+K / Ctrl+K command palette for navigation, SKU/barcode lookup, and quick actions
 import 'package:flutter/services.dart';
+// Gene - Dec, 30, 2026: import serial models for Cmd+K serial number lookup
+import 'package:genexync/core/models/serial_kit_models.dart';
 import 'package:genexync/core/state/workspace_session_store.dart';
 import 'package:genexync/ui/theme/app_theme.dart';
 import 'package:genexync/ui/widgets/formatters.dart';
@@ -38,9 +40,15 @@ class CommandPaletteEntry {
 }
 
 class CommandPaletteDialog extends StatefulWidget {
-  const CommandPaletteDialog({super.key, required this.entries});
+  // Gene - Dec, 30, 2026: support optional async entry loader for Drift serial numbers without delaying dialog open
+  const CommandPaletteDialog({
+    super.key,
+    required this.entries,
+    this.loadExtraEntries,
+  });
 
   final List<CommandPaletteEntry> entries;
+  final Future<List<CommandPaletteEntry>> Function()? loadExtraEntries;
 
   static Future<void> show({
     required BuildContext context,
@@ -53,13 +61,68 @@ class CommandPaletteDialog extends StatefulWidget {
     );
     await showDialog<void>(
       context: context,
-      builder: (_) => CommandPaletteDialog(entries: entries),
+      builder: (_) => CommandPaletteDialog(
+        entries: entries,
+        loadExtraEntries: () => loadSerialEntries(
+          workspace: workspace,
+          onNavigateRoute: onNavigateRoute,
+        ),
+      ),
     );
+  }
+
+  static Future<List<CommandPaletteEntry>> loadSerialEntries({
+    required ActiveWorkspace workspace,
+    required ValueChanged<String> onNavigateRoute,
+  }) async {
+    try {
+      final serials = await workspace.db.serialKitDao.lookupSerials(
+        workspace.org.id,
+        '',
+      );
+      return buildSerialEntries(
+        workspace: workspace,
+        serials: serials,
+        onNavigateRoute: onNavigateRoute,
+      );
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static List<CommandPaletteEntry> buildSerialEntries({
+    required ActiveWorkspace workspace,
+    required List<InventorySerial> serials,
+    required ValueChanged<String> onNavigateRoute,
+  }) {
+    final productById = {
+      for (final p in workspace.catalogStore.allProducts.value) p.id: p,
+    };
+    return [
+      for (final s in serials)
+        () {
+          final prod = productById[s.productId];
+          final sku = prod?.sku ?? s.serialNo;
+          return CommandPaletteEntry(
+            id: 'serial-${s.id}',
+            title: 'Serial ${s.serialNo} · ${prod?.name ?? s.productId}',
+            subtitle: '${s.status.label} · Open SKU $sku in Catalog',
+            category: 'Serial',
+            icon: Icons.qr_code_scanner_outlined,
+            searchTerms:
+                '${s.serialNo} $sku ${prod?.name ?? ''} ${s.status.wire}',
+            onExecute: () => onNavigateRoute(
+              '/catalog?tab=products&sku=${Uri.encodeComponent(sku)}',
+            ),
+          );
+        }(),
+    ];
   }
 
   static List<CommandPaletteEntry> buildWorkspaceEntries({
     required ActiveWorkspace workspace,
     required ValueChanged<String> onNavigateRoute,
+    List<InventorySerial> serials = const [],
   }) {
     final entries = <CommandPaletteEntry>[
       CommandPaletteEntry(
@@ -144,6 +207,58 @@ class CommandPaletteDialog extends StatefulWidget {
         shortcutHint: '/analytics',
         onExecute: () => onNavigateRoute('/analytics'),
       ),
+      // Gene - Dec, 30, 2026: add Wave 2 deep-link destinations to Cmd+K palette
+      CommandPaletteEntry(
+        id: 'w2-accounts-payable',
+        title: 'Accounts Payable',
+        subtitle: '3-way vendor invoice matching, payments, and AP aging',
+        category: 'Wave 2',
+        icon: Icons.receipt_long_outlined,
+        searchTerms: 'ap vendor bills supplier invoices aging',
+        shortcutHint: '/procurement?tab=ap',
+        onExecute: () => onNavigateRoute('/procurement?tab=ap'),
+      ),
+      CommandPaletteEntry(
+        id: 'w2-abc-forecast',
+        title: 'ABC & Forecast',
+        subtitle: 'Gross-profit Pareto classification and stockout horizon',
+        category: 'Wave 2',
+        icon: Icons.analytics_outlined,
+        searchTerms: 'abc pareto velocity dead stock forecast intelligence',
+        shortcutHint: '/analytics?tab=intelligence',
+        onExecute: () => onNavigateRoute('/analytics?tab=intelligence'),
+      ),
+      CommandPaletteEntry(
+        id: 'w2-audit-trail',
+        title: 'Governance Audit Trail',
+        subtitle: 'Searchable security overrides, PIN events, and CSV export',
+        category: 'Wave 2',
+        icon: Icons.verified_user_outlined,
+        searchTerms: 'audit logs governance pin override security',
+        shortcutHint: '/settings?panel=audit',
+        onExecute: () => onNavigateRoute('/settings?panel=audit'),
+      ),
+      CommandPaletteEntry(
+        id: 'w2-print-labels',
+        title: 'Print Barcode Labels',
+        subtitle: 'A4 3x8 sticker sheets and 58mm/80mm thermal shelf tags',
+        category: 'Wave 2',
+        icon: Icons.print_outlined,
+        searchTerms: 'barcode labels shelf tag qr print',
+        shortcutHint: '/catalog?tab=products&action=labels',
+        onExecute: () => onNavigateRoute('/catalog?tab=products&action=labels'),
+      ),
+      CommandPaletteEntry(
+        id: 'w2-auto-replenish',
+        title: 'Auto-Replenish',
+        subtitle: 'Batch draft POs from par-level and stockout alerts',
+        category: 'Wave 2',
+        icon: Icons.bolt_rounded,
+        searchTerms: 'auto replenish reorder po alerts',
+        shortcutHint: '/procurement?tab=po&action=replenish',
+        onExecute: () =>
+            onNavigateRoute('/procurement?tab=po&action=replenish'),
+      ),
       CommandPaletteEntry(
         id: 'act-sync',
         title: 'Sync Now',
@@ -183,7 +298,7 @@ class CommandPaletteDialog extends StatefulWidget {
           searchTerms: '${node.code} ${node.nodeType.wire}',
           onExecute: () {
             workspace.nodeTreeStore.selectNode(node.id);
-            onNavigateRoute('/overview');
+            onNavigateRoute('/overview?nodeId=${Uri.encodeComponent(node.id)}');
           },
         ),
       );
@@ -212,6 +327,86 @@ class CommandPaletteDialog extends StatefulWidget {
       );
     }
 
+    // Gene - Dec, 30, 2026: index Customers, Purchase Orders, Supplier Invoices, and Serials
+    for (final cust in workspace.crmStore.customers.value) {
+      entries.add(
+        CommandPaletteEntry(
+          id: 'cust-${cust.id}',
+          title: '${cust.name} (${cust.code})',
+          subtitle:
+              '${cust.tier.label} · Loyalty: ${cust.loyaltyPoints} pts · Open Customers',
+          category: 'Customer',
+          icon: Icons.person_outline_rounded,
+          searchTerms:
+              '${cust.code} ${cust.tier.wire} ${cust.tier.label} ${cust.email} ${cust.phone}',
+          onExecute: () => onNavigateRoute('/catalog?tab=customers'),
+        ),
+      );
+      entries.add(
+        CommandPaletteEntry(
+          id: 'cust-pos-${cust.id}',
+          title: 'Attach ${cust.name} to POS (${cust.code})',
+          subtitle: '${cust.tier.label} · Select customer on active register',
+          category: 'Customer POS',
+          icon: Icons.loyalty_outlined,
+          searchTerms:
+              '${cust.code} ${cust.tier.wire} ${cust.tier.label} pos attach',
+          onExecute: () {
+            workspace.posCartStore.selectCustomer(cust);
+            onNavigateRoute('/pos');
+          },
+        ),
+      );
+    }
+
+    final supplierById = {
+      for (final s in workspace.warehouseOpsStore.suppliers.value) s.id: s,
+    };
+    for (final po in workspace.warehouseOpsStore.purchaseOrders.value) {
+      final supName = supplierById[po.supplierId]?.name ?? po.supplierId;
+      entries.add(
+        CommandPaletteEntry(
+          id: 'po-${po.id}',
+          title: '${po.poNo} · $supName',
+          subtitle: '${po.status.label} · Open Purchase Order',
+          category: 'Purchase Order',
+          icon: Icons.shopping_bag_outlined,
+          searchTerms: '${po.poNo} $supName ${po.status.label}',
+          onExecute: () => onNavigateRoute(
+            '/procurement?tab=po&poId=${Uri.encodeComponent(po.id)}',
+          ),
+        ),
+      );
+    }
+
+    for (final inv in workspace.apAuditStore.invoices.value) {
+      final supName = supplierById[inv.supplierId]?.name ?? inv.supplierId;
+      entries.add(
+        CommandPaletteEntry(
+          id: 'inv-${inv.id}',
+          title: '${inv.invoiceNo} · $supName',
+          subtitle:
+              '${inv.status.label} · Balance: ${GxFormatters.formatMinor(inv.balanceDueMinor, symbol: currency)}',
+          category: 'AP Invoice',
+          icon: Icons.receipt_long_outlined,
+          searchTerms: '${inv.invoiceNo} $supName ${inv.status.label}',
+          onExecute: () => onNavigateRoute(
+            '/procurement?tab=ap&invoiceId=${Uri.encodeComponent(inv.id)}',
+          ),
+        ),
+      );
+    }
+
+    if (serials.isNotEmpty) {
+      entries.addAll(
+        buildSerialEntries(
+          workspace: workspace,
+          serials: serials,
+          onNavigateRoute: onNavigateRoute,
+        ),
+      );
+    }
+
     return entries;
   }
 
@@ -223,6 +418,19 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
   final _queryCtrl = TextEditingController();
   final _focusNode = FocusNode();
   int _selectedIndex = 0;
+  List<CommandPaletteEntry> _extraEntries = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    final loader = widget.loadExtraEntries;
+    if (loader != null) {
+      loader().then((extra) {
+        if (!mounted || extra.isEmpty) return;
+        setState(() => _extraEntries = extra);
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -233,7 +441,10 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
 
   List<CommandPaletteEntry> get _filtered {
     final q = _queryCtrl.text.trim();
-    return widget.entries.where((e) => e.matches(q)).take(20).toList();
+    final all = _extraEntries.isEmpty
+        ? widget.entries
+        : [...widget.entries, ..._extraEntries];
+    return all.where((e) => e.matches(q)).take(20).toList();
   }
 
   void _runEntry(CommandPaletteEntry entry) {

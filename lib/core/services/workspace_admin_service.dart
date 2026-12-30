@@ -1,3 +1,9 @@
+// Gene - Dec, 30, 2026: import AP models for 3-way supplier invoice and payment contracts
+import 'package:genexync/core/models/ap_audit_models.dart';
+// Gene - Dec, 30, 2026: import serial/kit models for BOM, serial, PIN, and audit log contracts
+import 'package:genexync/core/models/serial_kit_models.dart';
+// Gene - Dec, 30, 2026: import CRM models for customer, tier pricing, and promotion contracts
+import 'package:genexync/core/models/crm_models.dart';
 // Gene - Dec, 8, 2026: switch package imports to genexync
 // Gene - Dec, 20, 2026: import models for ledger history, POS sales, and org members
 // Gene - Dec, 25, 2026: import org settings and invitation models
@@ -119,6 +125,9 @@ abstract interface class WorkspaceAdminService {
     String? categoryId,
     int? taxRateBps,
     bool trackLots = false,
+    bool trackSerials = false,
+    KitMode kitMode = KitMode.none,
+    String? preferredSupplierId,
     int reorderPointBase = 0,
     int reorderQtyBase = 0,
     String description = '',
@@ -136,6 +145,10 @@ abstract interface class WorkspaceAdminService {
     int? taxRateBps,
     bool clearTaxRate = false,
     bool? trackLots,
+    bool? trackSerials,
+    KitMode? kitMode,
+    String? preferredSupplierId,
+    bool clearPreferredSupplier = false,
     int? reorderPointBase,
     int? reorderQtyBase,
     String? description,
@@ -345,6 +358,134 @@ abstract interface class WorkspaceAdminService {
   Future<ShrinkageSummary> getShrinkageSummary({
     required String orgId,
     int days = 30,
+  });
+
+  // Gene - Dec, 30, 2026: Milestone 8 Customer CRM, store credit, loyalty, tier pricing, and promotion contracts
+  Future<Customer> upsertCustomer({
+    required String orgId,
+    String? id,
+    required String code,
+    required String name,
+    String email = '',
+    String phone = '',
+    CustomerTier tier = CustomerTier.retail,
+    int creditLimitMinor = 0,
+    String notes = '',
+    bool isActive = true,
+  });
+
+  Future<Customer> adjustCustomerStoreCredit({
+    required String orgId,
+    required String customerId,
+    required int deltaMinor,
+    String note = '',
+  });
+
+  Future<Customer> adjustCustomerLoyalty({
+    required String orgId,
+    required String customerId,
+    required int deltaPoints,
+    String note = '',
+  });
+
+  Future<ProductTierPrice> upsertProductTierPrice({
+    required String orgId,
+    required String productId,
+    required String productUomId,
+    required CustomerTier tier,
+    required int priceMinor,
+  });
+
+  Future<void> deleteProductTierPrice({
+    required String orgId,
+    required String productId,
+    required String productUomId,
+    required CustomerTier tier,
+  });
+
+  Future<Promotion> upsertPromotion({
+    required String orgId,
+    String? id,
+    required String code,
+    required String name,
+    PromotionType promoType = PromotionType.percentBps,
+    required int valueInt,
+    int minSubtotalMinor = 0,
+    String? categoryId,
+    bool autoApply = false,
+    DateTime? startsAt,
+    DateTime? endsAt,
+    bool isActive = true,
+  });
+
+  // Gene - Dec, 30, 2026: Milestone 9 & 10 BOM, serial update, floor PIN, and audit log contracts
+  Future<List<ProductBomComponent>> upsertProductBom({
+    required String orgId,
+    required String parentProductId,
+    required List<BomComponentInput> components,
+  });
+
+  Future<InventorySerial> updateInventorySerial({
+    required String orgId,
+    required String serialId,
+    SerialStatus? status,
+    DateTime? warrantyExpiresAt,
+    bool clearWarranty = false,
+    String? notes,
+  });
+
+  Future<OrgMemberPin> setOrgMemberPin({
+    required String orgId,
+    required String targetUserId,
+    required String pinSalt,
+    required String pinHashSha256,
+  });
+
+  Future<void> clearOrgMemberPin({
+    required String orgId,
+    required String targetUserId,
+  });
+
+  Future<List<AuditLogEntry>> listAuditLogs({
+    required String orgId,
+    String? action,
+    int limit = 100,
+  });
+
+  // Gene - Dec, 30, 2026: Milestone 11 ABC inventory intelligence and 3-way AP invoice RPCs
+  Future<List<SkuIntelligenceMetric>> getInventoryIntelligence({
+    required String orgId,
+    int days = 30,
+    String? nodeId,
+  });
+
+  Future<SupplierInvoice> createSupplierInvoice({
+    required String orgId,
+    required String supplierId,
+    required String invoiceNo,
+    required List<SupplierInvoiceLineInput> lines,
+    String? poId,
+    int taxMinor = 0,
+    DateTime? issuedAt,
+    DateTime? dueAt,
+    String notes = '',
+    bool autoDisputeOnVariance = true,
+  });
+
+  Future<SupplierInvoice> recordSupplierPayment({
+    required String orgId,
+    required String invoiceId,
+    required int amountMinor,
+    String paymentMethod = 'bank_transfer',
+    String referenceNo = '',
+    DateTime? paidAt,
+    String notes = '',
+  });
+
+  Future<SupplierInvoice> voidSupplierInvoice({
+    required String orgId,
+    required String invoiceId,
+    String reason = '',
   });
 }
 

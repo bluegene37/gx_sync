@@ -174,6 +174,45 @@ class EscPosEncoder {
     return buf.toString();
   }
 
+  // Gene - Dec, 30, 2026: ESC p cash drawer kick pulse for pin 0 or pin 1
+  static Uint8List cashDrawerKickBytes({int pin = 0}) =>
+      Uint8List.fromList([0x1B, 0x70, pin == 1 ? 0x01 : 0x00, 0x19, 0xFA]);
+
+  // Gene - Dec, 30, 2026: test print payload with optional drawer kick
+  static Uint8List encodeTestPrintBytes({
+    ThermalPaperWidth width = ThermalPaperWidth.mm80,
+    String title = 'GENEXYNC PRINTER TEST',
+    bool appendCashDrawerKick = false,
+  }) {
+    final cols = width.columns;
+    final hr = '-' * cols;
+    final bytes = BytesBuilder();
+    bytes.add(_escInit);
+    bytes.add(_alignCenter);
+    bytes.add(_boldOn);
+    bytes.add(utf8.encode('$title\n'));
+    bytes.add(_boldOff);
+    bytes.add(_alignLeft);
+    bytes.add(utf8.encode('$hr\n'));
+    bytes.add(
+      utf8.encode(
+        'Width: ${width == ThermalPaperWidth.mm58 ? '58mm' : '80mm'} ($cols cols)\n',
+      ),
+    );
+    bytes.add(
+      utf8.encode(
+        'Time:  ${DateTime.now().toLocal().toIso8601String().substring(0, 19)}\n',
+      ),
+    );
+    bytes.add(utf8.encode('$hr\n\n\n'));
+    bytes.add(_partialCut);
+    if (appendCashDrawerKick) {
+      bytes.add(cashDrawerKickBytes());
+    }
+    return bytes.toBytes();
+  }
+
+  // Gene - Dec, 30, 2026: add optional cash drawer kick pulse after receipt cut
   /// Encodes standard ESC/POS printer bytes ready to send over USB, LAN, or Bluetooth SPP.
   static Uint8List encodeReceiptBytes({
     required PosSale sale,
@@ -182,6 +221,7 @@ class EscPosEncoder {
     required String orgName,
     required Map<String, Product> productById,
     ThermalPaperWidth width = ThermalPaperWidth.mm80,
+    bool appendCashDrawerKick = false,
   }) {
     final text = renderReceiptText(
       sale: sale,
@@ -201,8 +241,40 @@ class EscPosEncoder {
     bytes.add(utf8.encode(text));
     bytes.add(utf8.encode('\n\n\n'));
     bytes.add(_partialCut);
+    if (appendCashDrawerKick) {
+      bytes.add(cashDrawerKickBytes());
+    }
     return bytes.toBytes();
   }
+  // /// Encodes standard ESC/POS printer bytes ready to send over USB, LAN, or Bluetooth SPP.
+  // static Uint8List encodeReceiptBytes({
+  //   required PosSale sale,
+  //   required PosTerminal terminal,
+  //   required OrgSettings orgSettings,
+  //   required String orgName,
+  //   required Map<String, Product> productById,
+  //   ThermalPaperWidth width = ThermalPaperWidth.mm80,
+  // }) {
+  //   final text = renderReceiptText(
+  //     sale: sale,
+  //     terminal: terminal,
+  //     orgSettings: orgSettings,
+  //     orgName: orgName,
+  //     productById: productById,
+  //     width: width,
+  //   );
+  //   final bytes = BytesBuilder();
+  //   bytes.add(_escInit);
+  //   bytes.add(_alignCenter);
+  //   bytes.add(_boldOn);
+  //   bytes.add(utf8.encode('$orgName\n'));
+  //   bytes.add(_boldOff);
+  //   bytes.add(_alignLeft);
+  //   bytes.add(utf8.encode(text));
+  //   bytes.add(utf8.encode('\n\n\n'));
+  //   bytes.add(_partialCut);
+  //   return bytes.toBytes();
+  // }
 
   /// Renders a shift X-Report (mid-shift) or Z-Report (end-of-shift) thermal summary.
   static String renderShiftReportText({

@@ -35,6 +35,11 @@ class ProductsTable extends Table {
   TextColumn get categoryId => text().nullable()();
   IntColumn get taxRateBps => integer().nullable()();
   BoolColumn get trackLots => boolean().withDefault(const Constant(false))();
+  // Gene - Dec, 30, 2026: add serial tracking and kit mode columns to ProductsTable
+  BoolColumn get trackSerials => boolean().withDefault(const Constant(false))();
+  TextColumn get kitMode => text().withDefault(const Constant('none'))();
+  // Gene - Dec, 30, 2026: add preferredSupplierId for Milestone 11 auto-replenishment
+  TextColumn get preferredSupplierId => text().nullable()();
   IntColumn get reorderPointBase => integer().withDefault(const Constant(0))();
   IntColumn get reorderQtyBase => integer().withDefault(const Constant(0))();
   TextColumn get description => text().withDefault(const Constant(''))();

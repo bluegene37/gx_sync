@@ -291,3 +291,75 @@ class ShrinkageSummary {
     );
   }
 }
+
+// Gene - Dec, 30, 2026: Milestone 11 ABC Pareto classification, integer velocity, and stockout forecast models
+enum AbcClass {
+  a('A', 'Class A (Top 80%)'),
+  b('B', 'Class B (Next 15%)'),
+  c('C', 'Class C (Tail 5%)');
+
+  const AbcClass(this.wire, this.label);
+  final String wire;
+  final String label;
+
+  static AbcClass fromWire(String? wire) {
+    return AbcClass.values.firstWhere(
+      (e) => e.wire == wire,
+      orElse: () => AbcClass.c,
+    );
+  }
+}
+
+class SkuIntelligenceMetric {
+  const SkuIntelligenceMetric({
+    required this.productId,
+    required this.sku,
+    required this.productName,
+    required this.baseUom,
+    required this.onHandBase,
+    required this.soldBase,
+    required this.revenueMinor,
+    required this.cogsMinor,
+    required this.grossProfitMinor,
+    required this.cumulativeProfitBps,
+    required this.abcClass,
+    required this.dailyVelocityMilli,
+    required this.daysOfSupply,
+    required this.isDeadStock,
+  });
+
+  final String productId;
+  final String sku;
+  final String productName;
+  final String baseUom;
+  final int onHandBase;
+  final int soldBase;
+  final int revenueMinor;
+  final int cogsMinor;
+  final int grossProfitMinor;
+  final int cumulativeProfitBps;
+  final AbcClass abcClass;
+  final int dailyVelocityMilli;
+  final int? daysOfSupply;
+  final bool isDeadStock;
+
+  factory SkuIntelligenceMetric.fromJson(Map<String, dynamic> json) {
+    return SkuIntelligenceMetric(
+      productId: json['product_id'] as String,
+      sku: json['sku'] as String? ?? '',
+      productName: json['product_name'] as String? ?? '',
+      baseUom: json['base_uom'] as String? ?? 'pcs',
+      onHandBase: (json['on_hand_base'] as num?)?.toInt() ?? 0,
+      soldBase: (json['sold_base'] as num?)?.toInt() ?? 0,
+      revenueMinor: (json['revenue_minor'] as num?)?.toInt() ?? 0,
+      cogsMinor: (json['cogs_minor'] as num?)?.toInt() ?? 0,
+      grossProfitMinor: (json['gross_profit_minor'] as num?)?.toInt() ?? 0,
+      cumulativeProfitBps:
+          (json['cumulative_profit_bps'] as num?)?.toInt() ?? 0,
+      abcClass: AbcClass.fromWire(json['abc_class'] as String?),
+      dailyVelocityMilli: (json['daily_velocity_milli'] as num?)?.toInt() ?? 0,
+      daysOfSupply: (json['days_of_supply'] as num?)?.toInt(),
+      isDeadStock: json['is_dead_stock'] as bool? ?? false,
+    );
+  }
+}

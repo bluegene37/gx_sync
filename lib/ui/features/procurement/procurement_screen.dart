@@ -8,6 +8,11 @@ import 'package:genexync/core/repositories/inventory_repository.dart';
 import 'package:genexync/core/services/po_and_manifest_pdf_service.dart';
 import 'package:genexync/core/services/workspace_admin_service.dart';
 import 'package:genexync/core/state/workspace_session_store.dart';
+// Gene - Dec, 30, 2026: import serial picker dialog for serialized GRN receiving
+import 'package:genexync/ui/features/catalog/widgets/serial_and_bom_dialogs.dart';
+// Gene - Dec, 30, 2026: import Milestone 11 AutoReplenishDialog and ApInvoicesTab
+import 'package:genexync/ui/features/procurement/widgets/ap_invoices_tab.dart';
+import 'package:genexync/ui/features/procurement/widgets/auto_replenish_dialog.dart';
 import 'package:genexync/ui/theme/app_theme.dart';
 import 'package:genexync/ui/widgets/formatters.dart';
 import 'package:genexync/ui/widgets/neumorphic_surface.dart';
@@ -16,16 +21,108 @@ import 'package:printing/printing.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 class ProcurementScreen extends StatefulWidget {
-  const ProcurementScreen({super.key, required this.workspace});
+  // Gene - Dec, 30, 2026: support parameterized tab, poId, invoiceId, and action deep-link hydration
+  const ProcurementScreen({
+    super.key,
+    required this.workspace,
+    this.initialTab,
+    this.initialPoId,
+    this.initialInvoiceId,
+    this.initialAction,
+  });
 
   final ActiveWorkspace workspace;
+  final String? initialTab;
+  final String? initialPoId;
+  final String? initialInvoiceId;
+  final String? initialAction;
 
   @override
   State<ProcurementScreen> createState() => _ProcurementScreenState();
 }
 
 class _ProcurementScreenState extends State<ProcurementScreen> {
-  int _tab = 0; // 0 = Purchase Orders, 1 = Suppliers
+  int _tab = 0; // 0 = Purchase Orders, 1 = Suppliers, 2 = Accounts Payable
+  String? _highlightedPoId;
+  String? _highlightedInvoiceId;
+  final GlobalKey _highlightedPoKey = GlobalKey();
+  bool _handledAction = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _applyRouteParams(isInit: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant ProcurementScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialTab != widget.initialTab ||
+        oldWidget.initialPoId != widget.initialPoId ||
+        oldWidget.initialInvoiceId != widget.initialInvoiceId ||
+        oldWidget.initialAction != widget.initialAction) {
+      if (oldWidget.initialAction != widget.initialAction) {
+        _handledAction = false;
+      }
+      _applyRouteParams(isInit: false);
+    }
+  }
+
+  void _applyRouteParams({required bool isInit}) {
+    final tab = widget.initialTab?.trim().toLowerCase();
+    final poId = widget.initialPoId?.trim();
+    final invId = widget.initialInvoiceId?.trim();
+    final action = widget.initialAction?.trim().toLowerCase();
+
+    var nextTab = _tab;
+    if (tab == 'po') {
+      nextTab = 0;
+    } else if (tab == 'suppliers') {
+      nextTab = 1;
+    } else if (tab == 'ap') {
+      nextTab = 2;
+    } else if (invId != null && invId.isNotEmpty) {
+      nextTab = 2;
+    } else if (poId != null && poId.isNotEmpty) {
+      nextTab = 0;
+    }
+
+    if (isInit) {
+      _tab = nextTab;
+      _highlightedPoId = (poId != null && poId.isNotEmpty) ? poId : null;
+      _highlightedInvoiceId = (invId != null && invId.isNotEmpty)
+          ? invId
+          : null;
+    } else {
+      setState(() {
+        _tab = nextTab;
+        _highlightedPoId = (poId != null && poId.isNotEmpty) ? poId : null;
+        _highlightedInvoiceId = (invId != null && invId.isNotEmpty)
+            ? invId
+            : null;
+      });
+    }
+
+    if (_highlightedPoId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _highlightedPoKey.currentContext;
+        if (ctx != null) {
+          Scrollable.ensureVisible(
+            ctx,
+            duration: const Duration(milliseconds: 220),
+          );
+        }
+      });
+    }
+    if (action == 'replenish' &&
+        !_handledAction &&
+        widget.workspace.canManageInventory) {
+      _handledAction = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) AutoReplenishDialog.show(context, widget.workspace);
+      });
+    }
+  }
 
   void _showSnack(String msg) {
     if (!mounted) return;
@@ -318,104 +415,176 @@ class _ProcurementScreenState extends State<ProcurementScreen> {
     final expiryDaysText = <String, String>{
       for (final l in lines) l.productId: '',
     };
+    final serialsByProd = <String, List<String>>{};
+    String? grnError;
 
     final ok = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Receive GRN · ${po.poNo}'),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 480, maxHeight: 480),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final l in lines)
-                  Builder(
-                    builder: (context) {
-                      final prod = productById[l.productId];
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: NeumorphicSurface(
-                          recessed: true,
-                          borderRadius: AppTheme.controlRadius,
-                          padding: const EdgeInsets.all(10),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '${prod?.name ?? l.productId} (Remaining: ${l.remainingBase})',
-                                style: Theme.of(context).textTheme.titleSmall,
-                              ),
-                              const SizedBox(height: 8),
-                              TextFormField(
-                                key: ValueKey('grn-qty-${l.productId}'),
-                                initialValue: qtyText[l.productId],
-                                keyboardType: TextInputType.number,
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.digitsOnly,
-                                ],
-                                decoration: InputDecoration(
-                                  labelText:
-                                      'Receive Qty (${prod?.baseUom ?? 'base'})',
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text('Receive GRN · ${po.poNo}'),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480, maxHeight: 500),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final l in lines)
+                    Builder(
+                      builder: (context) {
+                        final prod = productById[l.productId];
+                        final recvQty =
+                            int.tryParse(qtyText[l.productId]?.trim() ?? '') ??
+                            0;
+                        final lineSerials =
+                            serialsByProd[l.productId] ?? const <String>[];
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: NeumorphicSurface(
+                            recessed: true,
+                            borderRadius: AppTheme.controlRadius,
+                            padding: const EdgeInsets.all(10),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${prod?.name ?? l.productId} (Remaining: ${l.remainingBase})',
+                                  style: Theme.of(context).textTheme.titleSmall,
                                 ),
-                                onChanged: (v) => qtyText[l.productId] = v,
-                              ),
-                              if (prod?.trackLots == true) ...[
                                 const SizedBox(height: 8),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: TextFormField(
-                                        key: ValueKey('grn-lot-${l.productId}'),
-                                        decoration: const InputDecoration(
-                                          labelText: 'Lot / Batch Code',
-                                          hintText: 'LOT-2026-01',
-                                        ),
-                                        onChanged: (v) =>
-                                            lotText[l.productId] = v,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    SizedBox(
-                                      width: 110,
-                                      child: TextFormField(
-                                        keyboardType: TextInputType.number,
-                                        inputFormatters: [
-                                          FilteringTextInputFormatter
-                                              .digitsOnly,
-                                        ],
-                                        decoration: const InputDecoration(
-                                          labelText: 'Shelf Days',
-                                          hintText: '90',
-                                        ),
-                                        onChanged: (v) =>
-                                            expiryDaysText[l.productId] = v,
-                                      ),
-                                    ),
+                                TextFormField(
+                                  key: ValueKey('grn-qty-${l.productId}'),
+                                  initialValue: qtyText[l.productId],
+                                  keyboardType: TextInputType.number,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
                                   ],
+                                  decoration: InputDecoration(
+                                    labelText:
+                                        'Receive Qty (${prod?.baseUom ?? 'base'})',
+                                  ),
+                                  onChanged: (v) => setDialogState(() {
+                                    qtyText[l.productId] = v;
+                                    grnError = null;
+                                  }),
                                 ),
+                                if (prod?.trackLots == true) ...[
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: TextFormField(
+                                          key: ValueKey(
+                                            'grn-lot-${l.productId}',
+                                          ),
+                                          decoration: const InputDecoration(
+                                            labelText: 'Lot / Batch Code',
+                                            hintText: 'LOT-2026-01',
+                                          ),
+                                          onChanged: (v) =>
+                                              lotText[l.productId] = v,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      SizedBox(
+                                        width: 110,
+                                        child: TextFormField(
+                                          keyboardType: TextInputType.number,
+                                          inputFormatters: [
+                                            FilteringTextInputFormatter
+                                                .digitsOnly,
+                                          ],
+                                          decoration: const InputDecoration(
+                                            labelText: 'Shelf Days',
+                                            hintText: '90',
+                                          ),
+                                          onChanged: (v) =>
+                                              expiryDaysText[l.productId] = v,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                                if (prod?.trackSerials == true &&
+                                    recvQty > 0) ...[
+                                  const SizedBox(height: 8),
+                                  OutlinedButton.icon(
+                                    key: ValueKey(
+                                      'po-grn-serials-${l.productId}',
+                                    ),
+                                    onPressed: () async {
+                                      final picked =
+                                          await SerialPickerDialog.show(
+                                            context: context,
+                                            product: prod!,
+                                            requiredCount: recvQty,
+                                            entryMode: true,
+                                            initialSelected: lineSerials,
+                                            titlePrefix: 'GRN Serials',
+                                          );
+                                      if (picked != null) {
+                                        setDialogState(() {
+                                          serialsByProd[l.productId] = picked;
+                                          grnError = null;
+                                        });
+                                      }
+                                    },
+                                    icon: const Icon(Icons.qr_code_2, size: 16),
+                                    label: Text(
+                                      'Serials (${lineSerials.length}/$recvQty)',
+                                    ),
+                                  ),
+                                ],
                               ],
-                            ],
+                            ),
                           ),
+                        );
+                      },
+                    ),
+                  if (grnError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        grnError!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                          fontSize: 12,
                         ),
-                      );
-                    },
-                  ),
-              ],
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const ValueKey('grn-confirm-btn'),
+              onPressed: () {
+                for (final l in lines) {
+                  final prod = productById[l.productId];
+                  final qty =
+                      int.tryParse(qtyText[l.productId]?.trim() ?? '') ?? 0;
+                  if (qty > 0 && prod?.trackSerials == true) {
+                    final serials = serialsByProd[l.productId] ?? const [];
+                    if (serials.length != qty) {
+                      setDialogState(
+                        () => grnError =
+                            'Capture $qty serials for ${prod?.sku ?? l.productId}.',
+                      );
+                      return;
+                    }
+                  }
+                }
+                Navigator.of(context).pop(true);
+              },
+              child: const Text('Confirm GRN Receipt'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            key: const ValueKey('grn-confirm-btn'),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Confirm GRN Receipt'),
-          ),
-        ],
       ),
     );
     if (ok != true) return;
@@ -434,6 +603,7 @@ class _ProcurementScreenState extends State<ProcurementScreen> {
           expiresAt: (days != null && days > 0)
               ? now.add(Duration(days: days))
               : null,
+          serialNos: serialsByProd[l.productId] ?? const [],
         ),
       );
     }
@@ -470,6 +640,7 @@ class _ProcurementScreenState extends State<ProcurementScreen> {
         final supplierById = {for (final s in suppliers) s.id: s};
         final pos = ws.warehouseOpsStore.purchaseOrders.value;
         final poLinesByPo = ws.warehouseOpsStore.poLinesByPoId.value;
+        final apInvoices = ws.apAuditStore.invoices.value;
         final nodes = ws.accessiblePhysicalNodes;
         final nodeById = {
           for (final n in ws.nodeTreeStore.physicalNodes.value) n.id: n,
@@ -527,12 +698,25 @@ class _ProcurementScreenState extends State<ProcurementScreen> {
                               value: 1,
                               label: Text('Suppliers (${suppliers.length})'),
                             ),
+                            ButtonSegment(
+                              value: 2,
+                              label: Text(
+                                'Accounts Payable (${apInvoices.length})',
+                              ),
+                            ),
                           ],
                           selected: {_tab},
                           onSelectionChanged: (sel) =>
                               setState(() => _tab = sel.first),
                         ),
-                        if (ws.canManageInventory && _tab == 0)
+                        if (ws.canManageInventory && _tab == 0) ...[
+                          OutlinedButton.icon(
+                            key: const ValueKey('auto-replenish-btn'),
+                            onPressed: () =>
+                                AutoReplenishDialog.show(context, ws),
+                            icon: const Icon(Icons.bolt_rounded, size: 18),
+                            label: const Text('Auto-Replenish'),
+                          ),
                           FilledButton.icon(
                             key: const ValueKey('po-new-button'),
                             onPressed: () => _openCreatePoDialog(
@@ -543,6 +727,7 @@ class _ProcurementScreenState extends State<ProcurementScreen> {
                             icon: const Icon(Icons.add_rounded, size: 18),
                             label: const Text('New PO'),
                           ),
+                        ],
                         if (ws.canManageCatalog && _tab == 1)
                           FilledButton.icon(
                             key: const ValueKey('supplier-new-button'),
@@ -581,11 +766,17 @@ class _ProcurementScreenState extends State<ProcurementScreen> {
                               );
                               final landedTotal =
                                   merchTotal + po.totalLandedOverheadMinor;
+                              final isHighlighted = _highlightedPoId == po.id;
                               return Padding(
+                                key: isHighlighted ? _highlightedPoKey : null,
                                 padding: const EdgeInsets.only(bottom: 10),
                                 child: NeumorphicSurface(
+                                  key: ValueKey('po-card-${po.id}'),
                                   recessed: true,
                                   borderRadius: AppTheme.controlRadius,
+                                  borderColor: isHighlighted
+                                      ? scheme.primary
+                                      : null,
                                   padding: const EdgeInsets.all(12),
                                   child: Column(
                                     crossAxisAlignment:
@@ -666,6 +857,39 @@ class _ProcurementScreenState extends State<ProcurementScreen> {
                                                 ),
                                                 label: const Text('PDF'),
                                               ),
+                                              if (po.status ==
+                                                      PurchaseOrderStatus
+                                                          .draft &&
+                                                  ws.canManageInventory)
+                                                OutlinedButton(
+                                                  key: ValueKey(
+                                                    'po-submit-${po.id}',
+                                                  ),
+                                                  onPressed: () async {
+                                                    try {
+                                                      await ws.runAdminAction(
+                                                        (admin) => admin
+                                                            .updatePurchaseOrderStatus(
+                                                              orgId: ws.org.id,
+                                                              poId: po.id,
+                                                              status:
+                                                                  PurchaseOrderStatus
+                                                                      .ordered,
+                                                            ),
+                                                      );
+                                                      _showSnack(
+                                                        'Submitted ${po.poNo}.',
+                                                      );
+                                                    } catch (e) {
+                                                      _showSnack(
+                                                        'Submit failed: ${GxFormatters.friendlyError(e)}',
+                                                      );
+                                                    }
+                                                  },
+                                                  child: const Text(
+                                                    'Submit Order',
+                                                  ),
+                                                ),
                                               if (po.canReceive &&
                                                   ws.canManageInventory)
                                                 FilledButton(
@@ -703,7 +927,7 @@ class _ProcurementScreenState extends State<ProcurementScreen> {
                     ],
                   ),
                 )
-              else
+              else if (_tab == 1)
                 NeumorphicSurface(
                   padding: const EdgeInsets.all(16),
                   child: Column(
@@ -757,6 +981,11 @@ class _ProcurementScreenState extends State<ProcurementScreen> {
                           ),
                     ],
                   ),
+                )
+              else
+                ApInvoicesTab(
+                  workspace: ws,
+                  highlightedInvoiceId: _highlightedInvoiceId,
                 ),
             ],
           ),

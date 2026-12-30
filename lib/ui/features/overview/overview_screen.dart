@@ -28,9 +28,15 @@ import 'package:signals_flutter/signals_flutter.dart';
 // import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
 
 class OverviewScreen extends StatefulWidget {
-  const OverviewScreen({super.key, required this.workspace});
+  // Gene - Dec, 30, 2026: support parameterized nodeId deep-link hydration
+  const OverviewScreen({
+    super.key,
+    required this.workspace,
+    this.initialNodeId,
+  });
 
   final ActiveWorkspace workspace;
+  final String? initialNodeId;
 
   @override
   State<OverviewScreen> createState() => _OverviewScreenState();
@@ -55,6 +61,26 @@ class _OverviewScreenState extends State<OverviewScreen> {
   String _balanceSort = 'name_asc';
   int _balancePage = 0;
   int _balancePageSize = 25;
+
+  @override
+  void initState() {
+    super.initState();
+    _applyInitialNode(widget.initialNodeId);
+  }
+
+  @override
+  void didUpdateWidget(covariant OverviewScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialNodeId != widget.initialNodeId) {
+      _applyInitialNode(widget.initialNodeId);
+    }
+  }
+
+  void _applyInitialNode(String? nodeId) {
+    if (nodeId == null || nodeId.isEmpty) return;
+    if (!widget.workspace.canAccessNode(nodeId)) return;
+    widget.workspace.nodeTreeStore.selectNode(nodeId);
+  }
 
   @override
   void dispose() {

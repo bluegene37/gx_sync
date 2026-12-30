@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:collection/collection.dart';
 // Gene - Dec, 25, 2026: import services for digits-only quantity input formatting
 import 'package:flutter/services.dart';
@@ -6,6 +8,8 @@ import 'package:genexync/core/models/product_catalog.dart';
 import 'package:genexync/core/models/stock_node.dart';
 import 'package:genexync/core/repositories/inventory_repository.dart';
 import 'package:genexync/core/state/workspace_session_store.dart';
+// Gene - Dec, 30, 2026: import serial picker dialog for serialized inbound receiving
+import 'package:genexync/ui/features/catalog/widgets/serial_and_bom_dialogs.dart';
 import 'package:genexync/ui/theme/app_theme.dart';
 import 'package:genexync/ui/widgets/formatters.dart';
 import 'package:genexync/ui/widgets/neumorphic_surface.dart';
@@ -21,16 +25,25 @@ import 'package:signals_flutter/signals_flutter.dart';
 // import 'package:gx_sync/ui/widgets/neumorphic_surface.dart';
 
 class ReceiveAdjustScreen extends StatefulWidget {
-  const ReceiveAdjustScreen({super.key, required this.workspace});
+  // Gene - Dec, 30, 2026: support parameterized tab (receive/adjust/lots) and productId deep-link hydration
+  const ReceiveAdjustScreen({
+    super.key,
+    required this.workspace,
+    this.initialTab,
+    this.initialProductId,
+  });
 
   final ActiveWorkspace workspace;
+  final String? initialTab;
+  final String? initialProductId;
 
   @override
   State<ReceiveAdjustScreen> createState() => _ReceiveAdjustScreenState();
 }
 
 class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
-  int _tab = 0; // 0 = Inbound Receive, 1 = Stocktake / Adjustment
+  int _tab =
+      0; // 0 = Inbound Receive, 1 = Stocktake / Adjustment, 2 = Lots & Expiry
 
   String? _targetNodeId;
   String? _selectedProductId;
@@ -38,6 +51,7 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
   // Gene - Dec, 20, 2026: support staged multi-line inbound receiving and adjustment reason selector
   String _adjustmentReason = 'adjustment';
   final List<_StagedReceiveLine> _stagedLines = [];
+  List<String> _currentSerials = [];
 
   final _barcodeCtrl = TextEditingController();
   final _qtyCtrl = TextEditingController(text: '1');
@@ -47,9 +61,91 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
   String? _qtyError;
   String? _countedError;
   bool _submitting = false;
+  // Gene - Dec, 30, 2026: subscribe to global HID wedge scanner for instant SKU/UOM selection
+  StreamSubscription<String>? _scanSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _scanSub = widget.workspace.hidScanner.onScan.listen(_onWedgeScan);
+    _applyRouteParams(isInit: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant ReceiveAdjustScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialTab != widget.initialTab ||
+        oldWidget.initialProductId != widget.initialProductId) {
+      _applyRouteParams(isInit: false);
+    }
+  }
+
+  void _applyRouteParams({required bool isInit}) {
+    final tab = widget.initialTab?.trim().toLowerCase();
+    final prodId = widget.initialProductId?.trim();
+    var nextTab = _tab;
+    if (tab == 'receive') {
+      nextTab = 0;
+    } else if (tab == 'adjust') {
+      nextTab = 1;
+    } else if (tab == 'lots') {
+      nextTab = 2;
+    }
+    if (isInit) {
+      _tab = nextTab;
+      if (prodId != null && prodId.isNotEmpty) {
+        _selectedProductId = prodId;
+        _selectedUomId = null;
+      }
+    } else {
+      setState(() {
+        _tab = nextTab;
+        if (prodId != null && prodId.isNotEmpty) {
+          _selectedProductId = prodId;
+          _selectedUomId = null;
+          _currentSerials = [];
+        }
+      });
+    }
+  }
+
+  bool get _isScreenActive {
+    if (!mounted) return false;
+    var offstage = false;
+    context.visitAncestorElements((el) {
+      if (el.widget is Offstage && (el.widget as Offstage).offstage) {
+        offstage = true;
+        return false;
+      }
+      return true;
+    });
+    return !offstage && (ModalRoute.of(context)?.isCurrent ?? true);
+  }
+
+  Future<void> _onWedgeScan(String code) async {
+    if (!_isScreenActive) return;
+    final found = await widget.workspace.catalogStore.resolveBarcode(code);
+    if (!mounted) return;
+    if (_barcodeCtrl.text.trim() == code) {
+      _barcodeCtrl.clear();
+    }
+    if (found == null) {
+      _showSnack('No SKU/UOM found for barcode "$code".');
+      return;
+    }
+    setState(() {
+      _selectedProductId = found.product.id;
+      _selectedUomId = found.uom.id;
+      _currentSerials = [];
+    });
+    _showSnack(
+      'Matched ${found.product.name} (${found.uom.uomCode} x${found.uom.multiplierToBase})',
+    );
+  }
 
   @override
   void dispose() {
+    _scanSub?.cancel();
     _barcodeCtrl.dispose();
     _qtyCtrl.dispose();
     _countedCtrl.dispose();
@@ -97,11 +193,25 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
     //   setState(() => _qtyError = 'Enter a whole number greater than 0.');
     //   return;
     // }
+    final baseUnits = inputQty * (uom?.multiplierToBase ?? 1);
+    if (product.trackSerials && _currentSerials.length != baseUnits) {
+      setState(
+        () => _qtyError =
+            'Capture $baseUnits serial number(s) before staging ${product.sku}.',
+      );
+      return;
+    }
     setState(() {
       _qtyError = null;
       _stagedLines.add(
-        _StagedReceiveLine(product: product, uom: uom, inputQty: inputQty),
+        _StagedReceiveLine(
+          product: product,
+          uom: uom,
+          inputQty: inputQty,
+          serialNos: List<String>.of(_currentSerials),
+        ),
       );
+      _currentSerials = [];
       _qtyCtrl.text = '1';
     });
   }
@@ -121,6 +231,7 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
             productId: line.product.id,
             uomId: line.uom?.id,
             inputQty: line.inputQty,
+            serialNos: line.serialNos,
           ),
         );
         addedBase += line.baseUnits;
@@ -140,18 +251,22 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
         );
         return;
       }
-      // if (inputQty == null || inputQty <= 0) {
-      //   setState(() => _qtyError = 'Enter a whole number greater than 0.');
-      //   return;
-      // }
+      addedBase = inputQty * (uom?.multiplierToBase ?? 1);
+      if (selectedProduct.trackSerials && _currentSerials.length != addedBase) {
+        setState(
+          () => _qtyError =
+              'Capture $addedBase serial number(s) for ${selectedProduct.sku}.',
+        );
+        return;
+      }
       linesToSend.add(
         MovementLineInput(
           productId: selectedProduct.id,
           uomId: uom?.id,
           inputQty: inputQty,
+          serialNos: List<String>.of(_currentSerials),
         ),
       );
-      addedBase = inputQty * (uom?.multiplierToBase ?? 1);
     }
 
     setState(() {
@@ -169,7 +284,10 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
           ? ' (${linesToSend.length} lines)'
           : '';
       _showSnack('Received +$addedBase base units$countLabel cleanly.');
-      setState(() => _stagedLines.clear());
+      setState(() {
+        _stagedLines.clear();
+        _currentSerials = [];
+      });
       _qtyCtrl.text = '1';
     } on OfflineModeDisabledException catch (e) {
       _showSnack(e.message);
@@ -307,11 +425,14 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                               child: Text(
                                 _tab == 0
                                     ? 'Inbound Receiving (Supplier -> Node)'
-                                    : 'Stocktake & Inventory Adjustment',
+                                    : (_tab == 1
+                                          ? 'Stocktake & Inventory Adjustment'
+                                          : 'Lots & Expiry'),
                                 style: theme.textTheme.titleMedium,
                               ),
                             ),
                             SegmentedButton<int>(
+                              showSelectedIcon: false,
                               segments: const [
                                 ButtonSegment(
                                   value: 0,
@@ -323,6 +444,14 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                                   label: Text('Adjust'),
                                   icon: Icon(
                                     Icons.fact_check_outlined,
+                                    size: 16,
+                                  ),
+                                ),
+                                ButtonSegment(
+                                  value: 2,
+                                  label: Text('Lots'),
+                                  icon: Icon(
+                                    Icons.event_available_outlined,
                                     size: 16,
                                   ),
                                 ),
@@ -393,6 +522,7 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                           ),
                           const SizedBox(height: 14),
                           DropdownButtonFormField<String>(
+                            key: const ValueKey('recv-product-dropdown'),
                             initialValue: productId,
                             isExpanded: true,
                             decoration: const InputDecoration(
@@ -411,6 +541,7 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                             onChanged: (v) => setState(() {
                               _selectedProductId = v;
                               _selectedUomId = null;
+                              _currentSerials = [];
                             }),
                           ),
                           const SizedBox(height: 14),
@@ -483,6 +614,38 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                                         _qtyError = null;
                                       }),
                                     ),
+                                    if (selectedProduct?.trackSerials == true &&
+                                        baseUnits > 0) ...[
+                                      const SizedBox(height: 12),
+                                      OutlinedButton.icon(
+                                        key: const ValueKey('recv-serials-btn'),
+                                        onPressed: () async {
+                                          final picked =
+                                              await SerialPickerDialog.show(
+                                                context: context,
+                                                product: selectedProduct!,
+                                                requiredCount: baseUnits,
+                                                entryMode: true,
+                                                initialSelected:
+                                                    _currentSerials,
+                                                titlePrefix: 'Receive Serials',
+                                              );
+                                          if (picked != null && mounted) {
+                                            setState(() {
+                                              _currentSerials = picked;
+                                              _qtyError = null;
+                                            });
+                                          }
+                                        },
+                                        icon: const Icon(
+                                          Icons.qr_code_2,
+                                          size: 18,
+                                        ),
+                                        label: Text(
+                                          'Serials (${_currentSerials.length}/$baseUnits)',
+                                        ),
+                                      ),
+                                    ],
                                     const SizedBox(height: 12),
                                     OutlinedButton.icon(
                                       onPressed:
@@ -752,6 +915,125 @@ class _ReceiveAdjustScreenState extends State<ReceiveAdjustScreen> {
                                     : 'Post Stocktake Adjustment',
                               ),
                             ),
+                          ] else if (_tab == 2) ...[
+                            Builder(
+                              builder: (context) {
+                                final lots =
+                                    ws.warehouseOpsStore.inventoryLots.value;
+                                final lotBalances =
+                                    ws.warehouseOpsStore.lotBalances.value;
+                                final nodeById = {
+                                  for (final n
+                                      in ws.nodeTreeStore.physicalNodes.value)
+                                    n.id: n,
+                                };
+                                final prodById = {
+                                  for (final p in products) p.id: p,
+                                };
+                                final filteredLots = _selectedProductId == null
+                                    ? lots
+                                    : lots
+                                          .where(
+                                            (l) =>
+                                                l.productId ==
+                                                _selectedProductId,
+                                          )
+                                          .toList();
+                                final balByLot = <String, int>{};
+                                for (final lb in lotBalances) {
+                                  balByLot[lb.lotId] =
+                                      (balByLot[lb.lotId] ?? 0) + lb.onHandBase;
+                                }
+                                return Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (_selectedProductId != null)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 10,
+                                        ),
+                                        child: Wrap(
+                                          spacing: 8,
+                                          children: [
+                                            InputChip(
+                                              label: Text(
+                                                'Product: ${prodById[_selectedProductId]?.name ?? _selectedProductId}',
+                                              ),
+                                              onDeleted: () => setState(
+                                                () => _selectedProductId = null,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    if (filteredLots.isEmpty)
+                                      Text(
+                                        'No tracked inventory lots recorded for this selection.',
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                      )
+                                    else
+                                      for (final lot in filteredLots)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            bottom: 8,
+                                          ),
+                                          child: NeumorphicSurface(
+                                            recessed: true,
+                                            borderRadius:
+                                                AppTheme.controlRadius,
+                                            padding: const EdgeInsets.all(10),
+                                            child: Wrap(
+                                              alignment:
+                                                  WrapAlignment.spaceBetween,
+                                              crossAxisAlignment:
+                                                  WrapCrossAlignment.center,
+                                              spacing: 10,
+                                              runSpacing: 6,
+                                              children: [
+                                                Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      '${lot.lotCode} · ${prodById[lot.productId]?.name ?? lot.productId}',
+                                                      style: theme
+                                                          .textTheme
+                                                          .titleSmall,
+                                                    ),
+                                                    Text(
+                                                      'On hand: ${balByLot[lot.id] ?? 0} ${prodById[lot.productId]?.baseUom ?? 'pcs'}'
+                                                      '${lot.expiresAt != null ? ' · Exp: ${lot.expiresAt!.toLocal().toIso8601String().substring(0, 10)}' : ''}'
+                                                      '${nodeById[nodeId]?.name != null ? ' · ${nodeById[nodeId]!.name}' : ''}',
+                                                      style: theme
+                                                          .textTheme
+                                                          .bodySmall
+                                                          ?.copyWith(
+                                                            color: scheme
+                                                                .onSurfaceVariant,
+                                                          ),
+                                                    ),
+                                                  ],
+                                                ),
+                                                GenexyncStatusBadge(
+                                                  label: lot.isQuarantined
+                                                      ? 'Quarantined'
+                                                      : 'Active Lot',
+                                                  color: lot.isQuarantined
+                                                      ? statusColors.critical
+                                                      : statusColors.synced,
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                  ],
+                                );
+                              },
+                            ),
                           ],
                         ],
                       ],
@@ -772,11 +1054,13 @@ class _StagedReceiveLine {
     required this.product,
     required this.inputQty,
     this.uom,
+    this.serialNos = const [],
   });
 
   final Product product;
   final ProductUom? uom;
   final int inputQty;
+  final List<String> serialNos;
 
   int get baseUnits => inputQty * (uom?.multiplierToBase ?? 1);
 }

@@ -52,6 +52,10 @@ dependencies:
   go_router: ^18.2.1
   pdf: ^3.14.0
   printing: ^6.0.0
+  # Gene - Dec, 30, 2026: promote crypto, barcode, and web from transitive to direct dependencies
+  crypto: ^3.0.8
+  barcode: ^2.2.9
+  web: ^1.1.2
 
 dev_dependencies:
   flutter_test:

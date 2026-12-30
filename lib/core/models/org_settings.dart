@@ -1,5 +1,22 @@
+// Gene - Dec, 30, 2026: expose maxCashierDiscountBps synced from org_settings
+// Gene - Dec, 30, 2026: add loyalty earn rate and point redemption value to OrgSettings
 // Gene - Dec, 25, 2026: synced organization settings model (currency, tax basis points, receipt copy, reorder defaults)
 class OrgSettings {
+  // const OrgSettings({
+  //   required this.orgId,
+  //   this.currencyCode = 'USD',
+  //   this.currencySymbol = r'$',
+  //   this.defaultTaxRateBps = 0,
+  //   this.taxInclusive = false,
+  //   this.receiptHeader = '',
+  //   this.receiptFooter = 'Thank you for your business.',
+  //   this.lowStockDefaultThreshold = 10,
+  //   this.skuPrefix = 'SKU',
+  //   this.loyaltyEarnPtsPerMajor = 1,
+  //   this.loyaltyPointValueMinor = 1,
+  //   this.syncSeq = 0,
+  //   this.updatedAt,
+  // });
   const OrgSettings({
     required this.orgId,
     this.currencyCode = 'USD',
@@ -10,6 +27,9 @@ class OrgSettings {
     this.receiptFooter = 'Thank you for your business.',
     this.lowStockDefaultThreshold = 10,
     this.skuPrefix = 'SKU',
+    this.loyaltyEarnPtsPerMajor = 1,
+    this.loyaltyPointValueMinor = 1,
+    this.maxCashierDiscountBps = 1000,
     this.syncSeq = 0,
     this.updatedAt,
   });
@@ -25,6 +45,9 @@ class OrgSettings {
   final String receiptFooter;
   final int lowStockDefaultThreshold;
   final String skuPrefix;
+  final int loyaltyEarnPtsPerMajor;
+  final int loyaltyPointValueMinor;
+  final int maxCashierDiscountBps;
   final int syncSeq;
   final DateTime? updatedAt;
 
@@ -37,6 +60,9 @@ class OrgSettings {
     String? receiptFooter,
     int? lowStockDefaultThreshold,
     String? skuPrefix,
+    int? loyaltyEarnPtsPerMajor,
+    int? loyaltyPointValueMinor,
+    int? maxCashierDiscountBps,
     int? syncSeq,
     DateTime? updatedAt,
   }) {
@@ -51,6 +77,12 @@ class OrgSettings {
       lowStockDefaultThreshold:
           lowStockDefaultThreshold ?? this.lowStockDefaultThreshold,
       skuPrefix: skuPrefix ?? this.skuPrefix,
+      loyaltyEarnPtsPerMajor:
+          loyaltyEarnPtsPerMajor ?? this.loyaltyEarnPtsPerMajor,
+      loyaltyPointValueMinor:
+          loyaltyPointValueMinor ?? this.loyaltyPointValueMinor,
+      maxCashierDiscountBps:
+          maxCashierDiscountBps ?? this.maxCashierDiscountBps,
       syncSeq: syncSeq ?? this.syncSeq,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -66,6 +98,9 @@ class OrgSettings {
     'receipt_footer': receiptFooter,
     'low_stock_default_threshold': lowStockDefaultThreshold,
     'sku_prefix': skuPrefix,
+    'loyalty_earn_pts_per_major': loyaltyEarnPtsPerMajor,
+    'loyalty_point_value_minor': loyaltyPointValueMinor,
+    'max_cashier_discount_bps': maxCashierDiscountBps,
     'sync_seq': syncSeq,
     if (updatedAt != null) 'updated_at': updatedAt!.toUtc().toIso8601String(),
   };
@@ -83,6 +118,12 @@ class OrgSettings {
       lowStockDefaultThreshold:
           (json['low_stock_default_threshold'] as num?)?.toInt() ?? 10,
       skuPrefix: json['sku_prefix'] as String? ?? 'SKU',
+      loyaltyEarnPtsPerMajor:
+          (json['loyalty_earn_pts_per_major'] as num?)?.toInt() ?? 1,
+      loyaltyPointValueMinor:
+          (json['loyalty_point_value_minor'] as num?)?.toInt() ?? 1,
+      maxCashierDiscountBps:
+          (json['max_cashier_discount_bps'] as num?)?.toInt() ?? 1000,
       syncSeq: (json['sync_seq'] as num?)?.toInt() ?? 0,
       updatedAt: json['updated_at'] != null
           ? DateTime.tryParse(json['updated_at'] as String)

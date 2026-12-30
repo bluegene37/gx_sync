@@ -1,4 +1,6 @@
 // Gene - Dec, 25, 2026: Milestone 5 offline-capable Stocktakes / Cycle-Count screen
+import 'dart:async';
+
 import 'package:collection/collection.dart';
 import 'package:flutter/services.dart';
 import 'package:genexync/core/models/sync_event.dart';
@@ -11,9 +13,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 class StocktakesScreen extends StatefulWidget {
-  const StocktakesScreen({super.key, required this.workspace});
+  // Gene - Dec, 30, 2026: support parameterized sessionId and nodeId deep-link hydration
+  const StocktakesScreen({
+    super.key,
+    required this.workspace,
+    this.initialSessionId,
+    this.initialNodeId,
+  });
 
   final ActiveWorkspace workspace;
+  final String? initialSessionId;
+  final String? initialNodeId;
 
   @override
   State<StocktakesScreen> createState() => _StocktakesScreenState();
@@ -21,13 +31,127 @@ class StocktakesScreen extends StatefulWidget {
 
 class _StocktakesScreenState extends State<StocktakesScreen> {
   String? _selectedNodeId;
+  String? _highlightedSessionId;
+  final GlobalKey _highlightedSessionKey = GlobalKey();
   final Map<String, int> _countedBaseByProduct = {};
+  // Gene - Dec, 30, 2026: keep per-SKU controllers so HID wedge increments update visible counts
+  final Map<String, TextEditingController> _countCtrls = {};
   final _barcodeCtrl = TextEditingController();
   final _notesCtrl = TextEditingController();
   bool _submitting = false;
+  StreamSubscription<String>? _scanSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _scanSub = widget.workspace.hidScanner.onScan.listen(_onWedgeScan);
+    _applyRouteParams(isInit: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant StocktakesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialSessionId != widget.initialSessionId ||
+        oldWidget.initialNodeId != widget.initialNodeId) {
+      _applyRouteParams(isInit: false);
+    }
+  }
+
+  void _applyRouteParams({required bool isInit}) {
+    final nodeId = widget.initialNodeId?.trim();
+    final sessionId = widget.initialSessionId?.trim();
+    final hasNode = nodeId != null && nodeId.isNotEmpty;
+    final hasSession = sessionId != null && sessionId.isNotEmpty;
+    if (!hasNode && !hasSession) return;
+
+    if (isInit) {
+      if (hasNode) _selectedNodeId = nodeId;
+      _highlightedSessionId = hasSession ? sessionId : null;
+    } else {
+      setState(() {
+        if (hasNode && nodeId != _selectedNodeId) {
+          _selectedNodeId = nodeId;
+          _countedBaseByProduct.clear();
+          for (final c in _countCtrls.values) {
+            c.clear();
+          }
+        }
+        _highlightedSessionId = hasSession ? sessionId : null;
+      });
+    }
+
+    if (hasSession) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _highlightedSessionKey.currentContext;
+        if (ctx != null) {
+          Scrollable.ensureVisible(
+            ctx,
+            duration: const Duration(milliseconds: 220),
+          );
+        }
+      });
+    }
+  }
+
+  bool get _isScreenActive {
+    if (!mounted) return false;
+    var offstage = false;
+    context.visitAncestorElements((el) {
+      if (el.widget is Offstage && (el.widget as Offstage).offstage) {
+        offstage = true;
+        return false;
+      }
+      return true;
+    });
+    return !offstage && (ModalRoute.of(context)?.isCurrent ?? true);
+  }
+
+  TextEditingController _controllerFor(String productId, int? counted) {
+    final existing = _countCtrls[productId];
+    if (existing != null) return existing;
+    final ctrl = TextEditingController(text: counted?.toString() ?? '');
+    _countCtrls[productId] = ctrl;
+    return ctrl;
+  }
+
+  void _setProductCount(String productId, int? count) {
+    if (count == null) {
+      _countedBaseByProduct.remove(productId);
+      _countCtrls[productId]?.text = '';
+    } else {
+      _countedBaseByProduct[productId] = count;
+      _countCtrls[productId]?.text = '$count';
+    }
+  }
+
+  Future<void> _onWedgeScan(String code) async {
+    if (!_isScreenActive) return;
+    final resolved = await widget.workspace.catalogStore.resolveBarcode(code);
+    if (!mounted) return;
+    if (_barcodeCtrl.text.trim() == code) {
+      _barcodeCtrl.clear();
+    }
+    if (resolved == null) {
+      _showSnack('Barcode "$code" not found.');
+      return;
+    }
+    setState(() {
+      final pid = resolved.product.id;
+      final next =
+          (_countedBaseByProduct[pid] ?? 0) + resolved.uom.multiplierToBase;
+      _setProductCount(pid, next);
+    });
+    _showSnack(
+      'Counted +${resolved.uom.multiplierToBase} ${resolved.product.baseUom} of ${resolved.product.name}.',
+    );
+  }
 
   @override
   void dispose() {
+    _scanSub?.cancel();
+    for (final c in _countCtrls.values) {
+      c.dispose();
+    }
     _barcodeCtrl.dispose();
     _notesCtrl.dispose();
     super.dispose();
@@ -50,7 +174,7 @@ class _StocktakesScreenState extends State<StocktakesScreen> {
     setState(() {
       final pid = resolved.product.id;
       final prev = _countedBaseByProduct[pid] ?? 0;
-      _countedBaseByProduct[pid] = prev + resolved.uom.multiplierToBase;
+      _setProductCount(pid, prev + resolved.uom.multiplierToBase);
     });
     _barcodeCtrl.clear();
     _showSnack(
@@ -87,6 +211,9 @@ class _StocktakesScreenState extends State<StocktakesScreen> {
       if (!mounted) return;
       setState(() {
         _countedBaseByProduct.clear();
+        for (final c in _countCtrls.values) {
+          c.clear();
+        }
         _notesCtrl.clear();
       });
       _showSnack('Committed stocktake $sessionNo.');
@@ -204,6 +331,9 @@ class _StocktakesScreenState extends State<StocktakesScreen> {
                                   setState(() {
                                     _selectedNodeId = v;
                                     _countedBaseByProduct.clear();
+                                    for (final c in _countCtrls.values) {
+                                      c.clear();
+                                    }
                                   });
                                 }
                               },
@@ -296,7 +426,10 @@ class _StocktakesScreenState extends State<StocktakesScreen> {
                                             key: ValueKey(
                                               'stocktake-count-${prod.id}',
                                             ),
-                                            initialValue: counted?.toString(),
+                                            controller: _controllerFor(
+                                              prod.id,
+                                              counted,
+                                            ),
                                             keyboardType: TextInputType.number,
                                             inputFormatters: [
                                               FilteringTextInputFormatter
@@ -343,10 +476,10 @@ class _StocktakesScreenState extends State<StocktakesScreen> {
                                         else
                                           TextButton(
                                             onPressed: () => setState(
-                                              () =>
-                                                  _countedBaseByProduct[prod
-                                                          .id] =
-                                                      expected,
+                                              () => _setProductCount(
+                                                prod.id,
+                                                expected,
+                                              ),
                                             ),
                                             child: const Text('Match'),
                                           ),
@@ -426,41 +559,55 @@ class _StocktakesScreenState extends State<StocktakesScreen> {
                       )
                     else
                       for (final st in sessions.take(15))
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: NeumorphicSurface(
-                            recessed: true,
-                            borderRadius: AppTheme.controlRadius,
-                            padding: const EdgeInsets.all(12),
-                            child: Wrap(
-                              alignment: WrapAlignment.spaceBetween,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              spacing: 10,
-                              runSpacing: 6,
-                              children: [
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                        Builder(
+                          builder: (context) {
+                            final isHighlighted =
+                                _highlightedSessionId == st.id;
+                            return Padding(
+                              key: isHighlighted
+                                  ? _highlightedSessionKey
+                                  : null,
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: NeumorphicSurface(
+                                key: ValueKey('stocktake-session-${st.id}'),
+                                recessed: true,
+                                borderRadius: AppTheme.controlRadius,
+                                borderColor: isHighlighted
+                                    ? scheme.primary
+                                    : null,
+                                padding: const EdgeInsets.all(12),
+                                child: Wrap(
+                                  alignment: WrapAlignment.spaceBetween,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 10,
+                                  runSpacing: 6,
                                   children: [
-                                    Text(
-                                      '${st.sessionNo} · ${nodeById[st.nodeId]?.name ?? st.nodeId}',
-                                      style: theme.textTheme.titleSmall,
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '${st.sessionNo} · ${nodeById[st.nodeId]?.name ?? st.nodeId}',
+                                          style: theme.textTheme.titleSmall,
+                                        ),
+                                        Text(
+                                          '${(linesBySession[st.id] ?? const []).length} SKU(s) · ${st.startedAt.toLocal().toIso8601String().substring(0, 16).replaceFirst('T', ' ')}${st.notes.isNotEmpty ? ' · ${st.notes}' : ''}',
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                                color: scheme.onSurfaceVariant,
+                                              ),
+                                        ),
+                                      ],
                                     ),
-                                    Text(
-                                      '${(linesBySession[st.id] ?? const []).length} SKU(s) · ${st.startedAt.toLocal().toIso8601String().substring(0, 16).replaceFirst('T', ' ')}${st.notes.isNotEmpty ? ' · ${st.notes}' : ''}',
-                                      style: theme.textTheme.bodySmall
-                                          ?.copyWith(
-                                            color: scheme.onSurfaceVariant,
-                                          ),
+                                    GenexyncStatusBadge(
+                                      label: st.status.label,
+                                      color: statusColors.synced,
                                     ),
                                   ],
                                 ),
-                                GenexyncStatusBadge(
-                                  label: st.status.label,
-                                  color: statusColors.synced,
-                                ),
-                              ],
-                            ),
-                          ),
+                              ),
+                            );
+                          },
                         ),
                   ],
                 ),

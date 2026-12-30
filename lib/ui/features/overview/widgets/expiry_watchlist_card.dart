@@ -4,6 +4,8 @@ import 'package:genexync/core/state/workspace_session_store.dart';
 import 'package:genexync/ui/theme/app_theme.dart';
 import 'package:genexync/ui/widgets/formatters.dart';
 import 'package:genexync/ui/widgets/neumorphic_surface.dart';
+// Gene - Dec, 30, 2026: wire go_router drill-down from expiry watchlist to lots tab
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
@@ -84,43 +86,55 @@ class ExpiryWatchlistCard extends StatelessWidget {
                   child: NeumorphicSurface(
                     recessed: true,
                     borderRadius: AppTheme.controlRadius,
-                    padding: const EdgeInsets.all(10),
-                    child: Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 10,
-                      runSpacing: 6,
-                      children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                    padding: EdgeInsets.zero,
+                    child: InkWell(
+                      key: ValueKey('expiry-item-${item.lot.id}'),
+                      borderRadius: BorderRadius.circular(
+                        AppTheme.controlRadius,
+                      ),
+                      onTap: () => GoRouter.maybeOf(context)?.go(
+                        '/receiving?tab=lots&productId=${Uri.encodeComponent(item.lot.productId)}',
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 10,
+                          runSpacing: 6,
                           children: [
-                            Text(
-                              '${item.lot.lotCode} · ${item.productName} (${item.nodeName})',
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w600,
-                              ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${item.lot.lotCode} · ${item.productName} (${item.nodeName})',
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text(
+                                  '${item.balance.onHandBase} ${item.baseUom} · ${item.isExpired ? 'EXPIRED' : 'Expires in ${item.daysUntilExpiry} day(s)'}',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: item.isCritical
+                                        ? statusColors.critical
+                                        : scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
                             ),
-                            Text(
-                              '${item.balance.onHandBase} ${item.baseUom} · ${item.isExpired ? 'EXPIRED' : 'Expires in ${item.daysUntilExpiry} day(s)'}',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: item.isCritical
-                                    ? statusColors.critical
-                                    : scheme.onSurfaceVariant,
+                            if (workspace.canManageInventory)
+                              OutlinedButton.icon(
+                                key: ValueKey('quarantine-lot-${item.lot.id}'),
+                                onPressed: () => _quarantine(context, item),
+                                icon: const Icon(
+                                  Icons.health_and_safety_outlined,
+                                  size: 16,
+                                ),
+                                label: const Text('Quarantine'),
                               ),
-                            ),
                           ],
                         ),
-                        if (workspace.canManageInventory)
-                          OutlinedButton.icon(
-                            key: ValueKey('quarantine-lot-${item.lot.id}'),
-                            onPressed: () => _quarantine(context, item),
-                            icon: const Icon(
-                              Icons.health_and_safety_outlined,
-                              size: 16,
-                            ),
-                            label: const Text('Quarantine'),
-                          ),
-                      ],
+                      ),
                     ),
                   ),
                 ),

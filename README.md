@@ -41,6 +41,8 @@ Row Level Security enforces `can_access_node` across direct table reads and RPCs
 
 ## Database migrations and tests
 
+<!-- Gene - Dec, 30, 2026: list Wave 1 and Wave 2 migrations and 72 SQL assertions -->
+<!--
 Migrations live under `supabase/migrations/` and run in chronological order:
 
 1. `20261206160000_core_schema.sql`
@@ -52,6 +54,28 @@ Migrations live under `supabase/migrations/` and run in chronological order:
 7. `20261225172000_qa_production_fixes.sql`
 
 Push pending migrations to a linked Supabase project with `supabase db push`. Verify all 37 SQL integration assertions by running `supabase/tests/inventory_sync_test.sql` against a test Postgres 17 database with Supabase `anon`/`authenticated` roles and `auth.uid()` configured (also automated in the `postgres-tests` CI job).
+-->
+
+Migrations live under `supabase/migrations/` and run in chronological order:
+
+1. `20261206160000_core_schema.sql`
+2. `20261206160100_rls_policies.sql`
+3. `20261206160200_inventory_and_sync_rpcs.sql`
+4. `20261220174000_hardening_phase2_phase3.sql`
+5. `20261223180000_production_hardening.sql`
+6. `20261224160000_supabase_security_hardening.sql`
+7. `20261225172000_qa_production_fixes.sql`
+8. `20261226010000_org_settings_invites_catalog.sql`
+9. `20261226020000_realtime_sync_notifications.sql`
+10. `20261226030000_commercial_pos_shifts_payments.sql`
+11. `20261226040000_warehouse_ops_po_stocktake_lots.sql`
+12. `20261226050000_valuation_cogs_analytics.sql`
+13. `20261230010000_offline_shifts_receipts_returns.sql`
+14. `20261230020000_crm_loyalty_tiers_promotions.sql`
+15. `20261230030000_serials_kits_security_audit.sql`
+16. `20261230040000_forecasting_replenishment_ap.sql`
+
+Push pending migrations to a linked Supabase project with `supabase db push`. Verify all 72 SQL integration assertions by running `supabase/tests/inventory_sync_test.sql` against a test Postgres 17 database with Supabase `anon`/`authenticated` roles and `auth.uid()` configured (also automated in the `postgres-tests` CI job).
 
 ## Checks and CI
 

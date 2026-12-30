@@ -37,6 +37,9 @@ mixin _$SyncOutboxDaoMixin on DatabaseAccessor<AppDatabase> {
       attachedDatabase.localPosSaleLinesTable;
   $LocalHeldCartsTableTable get localHeldCartsTable =>
       attachedDatabase.localHeldCartsTable;
+  $PosShiftsTableTable get posShiftsTable => attachedDatabase.posShiftsTable;
+  $PosShiftCashMovementsTableTable get posShiftCashMovementsTable =>
+      attachedDatabase.posShiftCashMovementsTable;
   $NodeReorderPoliciesTableTable get nodeReorderPoliciesTable =>
       attachedDatabase.nodeReorderPoliciesTable;
   $StocktakeSessionsTableTable get stocktakeSessionsTable =>
@@ -52,6 +55,27 @@ mixin _$SyncOutboxDaoMixin on DatabaseAccessor<AppDatabase> {
       attachedDatabase.inventoryLotsTable;
   $LotBalancesTableTable get lotBalancesTable =>
       attachedDatabase.lotBalancesTable;
+  $CustomersTableTable get customersTable => attachedDatabase.customersTable;
+  $CustomerCreditLedgerTableTable get customerCreditLedgerTable =>
+      attachedDatabase.customerCreditLedgerTable;
+  $CustomerLoyaltyLedgerTableTable get customerLoyaltyLedgerTable =>
+      attachedDatabase.customerLoyaltyLedgerTable;
+  $ProductTierPricesTableTable get productTierPricesTable =>
+      attachedDatabase.productTierPricesTable;
+  $PromotionsTableTable get promotionsTable => attachedDatabase.promotionsTable;
+  $InventorySerialsTableTable get inventorySerialsTable =>
+      attachedDatabase.inventorySerialsTable;
+  $ProductBomComponentsTableTable get productBomComponentsTable =>
+      attachedDatabase.productBomComponentsTable;
+  $OrgMemberPinsTableTable get orgMemberPinsTable =>
+      attachedDatabase.orgMemberPinsTable;
+  $AuditLogsTableTable get auditLogsTable => attachedDatabase.auditLogsTable;
+  $SupplierInvoicesTableTable get supplierInvoicesTable =>
+      attachedDatabase.supplierInvoicesTable;
+  $SupplierInvoiceLinesTableTable get supplierInvoiceLinesTable =>
+      attachedDatabase.supplierInvoiceLinesTable;
+  $SupplierPaymentsTableTable get supplierPaymentsTable =>
+      attachedDatabase.supplierPaymentsTable;
   SyncOutboxDaoManager get managers => SyncOutboxDaoManager(this);
 }
 
@@ -145,6 +169,17 @@ class SyncOutboxDaoManager {
         _db.attachedDatabase,
         _db.localHeldCartsTable,
       );
+  $$PosShiftsTableTableTableManager get posShiftsTable =>
+      $$PosShiftsTableTableTableManager(
+        _db.attachedDatabase,
+        _db.posShiftsTable,
+      );
+  $$PosShiftCashMovementsTableTableTableManager
+  get posShiftCashMovementsTable =>
+      $$PosShiftCashMovementsTableTableTableManager(
+        _db.attachedDatabase,
+        _db.posShiftCashMovementsTable,
+      );
   $$NodeReorderPoliciesTableTableTableManager get nodeReorderPoliciesTable =>
       $$NodeReorderPoliciesTableTableTableManager(
         _db.attachedDatabase,
@@ -184,5 +219,66 @@ class SyncOutboxDaoManager {
       $$LotBalancesTableTableTableManager(
         _db.attachedDatabase,
         _db.lotBalancesTable,
+      );
+  $$CustomersTableTableTableManager get customersTable =>
+      $$CustomersTableTableTableManager(
+        _db.attachedDatabase,
+        _db.customersTable,
+      );
+  $$CustomerCreditLedgerTableTableTableManager get customerCreditLedgerTable =>
+      $$CustomerCreditLedgerTableTableTableManager(
+        _db.attachedDatabase,
+        _db.customerCreditLedgerTable,
+      );
+  $$CustomerLoyaltyLedgerTableTableTableManager
+  get customerLoyaltyLedgerTable =>
+      $$CustomerLoyaltyLedgerTableTableTableManager(
+        _db.attachedDatabase,
+        _db.customerLoyaltyLedgerTable,
+      );
+  $$ProductTierPricesTableTableTableManager get productTierPricesTable =>
+      $$ProductTierPricesTableTableTableManager(
+        _db.attachedDatabase,
+        _db.productTierPricesTable,
+      );
+  $$PromotionsTableTableTableManager get promotionsTable =>
+      $$PromotionsTableTableTableManager(
+        _db.attachedDatabase,
+        _db.promotionsTable,
+      );
+  $$InventorySerialsTableTableTableManager get inventorySerialsTable =>
+      $$InventorySerialsTableTableTableManager(
+        _db.attachedDatabase,
+        _db.inventorySerialsTable,
+      );
+  $$ProductBomComponentsTableTableTableManager get productBomComponentsTable =>
+      $$ProductBomComponentsTableTableTableManager(
+        _db.attachedDatabase,
+        _db.productBomComponentsTable,
+      );
+  $$OrgMemberPinsTableTableTableManager get orgMemberPinsTable =>
+      $$OrgMemberPinsTableTableTableManager(
+        _db.attachedDatabase,
+        _db.orgMemberPinsTable,
+      );
+  $$AuditLogsTableTableTableManager get auditLogsTable =>
+      $$AuditLogsTableTableTableManager(
+        _db.attachedDatabase,
+        _db.auditLogsTable,
+      );
+  $$SupplierInvoicesTableTableTableManager get supplierInvoicesTable =>
+      $$SupplierInvoicesTableTableTableManager(
+        _db.attachedDatabase,
+        _db.supplierInvoicesTable,
+      );
+  $$SupplierInvoiceLinesTableTableTableManager get supplierInvoiceLinesTable =>
+      $$SupplierInvoiceLinesTableTableTableManager(
+        _db.attachedDatabase,
+        _db.supplierInvoiceLinesTable,
+      );
+  $$SupplierPaymentsTableTableTableManager get supplierPaymentsTable =>
+      $$SupplierPaymentsTableTableTableManager(
+        _db.attachedDatabase,
+        _db.supplierPaymentsTable,
       );
 }

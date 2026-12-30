@@ -1,3 +1,9 @@
+// Gene - Dec, 30, 2026: import AP models for 3-way supplier invoice and payment RPC wrappers
+import 'package:genexync/core/models/ap_audit_models.dart';
+// Gene - Dec, 30, 2026: import serial/kit models for BOM, serial, PIN, and audit log RPCs
+import 'package:genexync/core/models/serial_kit_models.dart';
+// Gene - Dec, 30, 2026: import CRM models for customer, tier pricing, and promotion RPC wrappers
+import 'package:genexync/core/models/crm_models.dart';
 // Gene - Dec, 8, 2026: switch package imports to genexync
 // Gene - Dec, 20, 2026: import ledger, POS sale, and org member models for atomic RPCs
 import 'package:genexync/core/models/org_invitation.dart';
@@ -206,6 +212,9 @@ class SupabaseAdminService implements WorkspaceAdminService {
     String? categoryId,
     int? taxRateBps,
     bool trackLots = false,
+    bool trackSerials = false,
+    KitMode kitMode = KitMode.none,
+    String? preferredSupplierId,
     int reorderPointBase = 0,
     int reorderQtyBase = 0,
     String description = '',
@@ -222,6 +231,9 @@ class SupabaseAdminService implements WorkspaceAdminService {
         'p_cost_minor': costMinor,
         'p_price_minor': priceMinor,
         'p_barcode': barcode?.trim().isEmpty ?? true ? null : barcode!.trim(),
+        'p_track_serials': trackSerials,
+        'p_kit_mode': kitMode.wire,
+        'p_preferred_supplier_id': preferredSupplierId,
       },
     );
     var product = Product.fromJson(Map<String, dynamic>.from(raw as Map));
@@ -242,6 +254,8 @@ class SupabaseAdminService implements WorkspaceAdminService {
         categoryId: categoryId,
         taxRateBps: taxRateBps,
         trackLots: trackLots,
+        trackSerials: trackSerials,
+        kitMode: kitMode,
         reorderPointBase: reorderPointBase,
         reorderQtyBase: reorderQtyBase,
         description: description.trim(),
@@ -263,6 +277,10 @@ class SupabaseAdminService implements WorkspaceAdminService {
     int? taxRateBps,
     bool clearTaxRate = false,
     bool? trackLots,
+    bool? trackSerials,
+    KitMode? kitMode,
+    String? preferredSupplierId,
+    bool clearPreferredSupplier = false,
     int? reorderPointBase,
     int? reorderQtyBase,
     String? description,
@@ -275,6 +293,12 @@ class SupabaseAdminService implements WorkspaceAdminService {
       if (clearCategory) 'category_id': null else 'category_id': ?categoryId,
       if (clearTaxRate) 'tax_rate_bps': null else 'tax_rate_bps': ?taxRateBps,
       'track_lots': ?trackLots,
+      'track_serials': ?trackSerials,
+      if (kitMode != null) 'kit_mode': kitMode.wire,
+      if (clearPreferredSupplier)
+        'preferred_supplier_id': null
+      else
+        'preferred_supplier_id': ?preferredSupplierId,
       'reorder_point_base': ?reorderPointBase,
       'reorder_qty_base': ?reorderQtyBase,
       if (description != null) 'description': description.trim(),
@@ -403,6 +427,9 @@ class SupabaseAdminService implements WorkspaceAdminService {
         'p_receipt_footer': settings.receiptFooter,
         'p_low_stock_default_threshold': settings.lowStockDefaultThreshold,
         'p_sku_prefix': settings.skuPrefix,
+        // Gene - Dec, 30, 2026: pass loyalty earn rate and point value to upsert_org_settings
+        'p_loyalty_earn_pts_per_major': settings.loyaltyEarnPtsPerMajor,
+        'p_loyalty_point_value_minor': settings.loyaltyPointValueMinor,
       },
     );
     return OrgSettings.fromJson(Map<String, dynamic>.from(raw as Map));
@@ -589,53 +616,60 @@ class SupabaseAdminService implements WorkspaceAdminService {
       },
     );
     final list = raw as List<dynamic>? ?? const [];
-    return list.map((rawSale) {
-      final map = Map<String, dynamic>.from(rawSale as Map);
-      final rawLines = map['lines'] as List<dynamic>? ?? const [];
-      final rawPayments = map['payments'] as List<dynamic>? ?? const [];
-      return PosSale(
-        id: map['id'] as String,
-        orgId: map['org_id'] as String,
-        posTerminalId: map['pos_terminal_id'] as String,
-        locationNodeId: map['location_node_id'] as String,
-        stockNodeId: map['stock_node_id'] as String,
-        receiptNo: map['receipt_no'] as String,
-        totalMinor: (map['total_minor'] as num?)?.toInt() ?? 0,
-        status: PosSaleStatus.fromWire(map['status'] as String? ?? 'completed'),
-        idempotencyKey: map['idempotency_key'] as String,
-        soldAt: DateTime.parse(map['sold_at'] as String),
-        shiftId: map['shift_id'] as String?,
-        subtotalMinor: (map['subtotal_minor'] as num?)?.toInt() ?? 0,
-        discountMinor: (map['discount_minor'] as num?)?.toInt() ?? 0,
-        taxMinor: (map['tax_minor'] as num?)?.toInt() ?? 0,
-        taxInclusive: map['tax_inclusive'] as bool? ?? false,
-        tenderedMinor: (map['tendered_minor'] as num?)?.toInt() ?? 0,
-        changeMinor: (map['change_minor'] as num?)?.toInt() ?? 0,
-        customerName: map['customer_name'] as String?,
-        notes: map['notes'] as String?,
-        payments: [
-          for (final p in rawPayments)
-            PosSalePayment.fromJson(Map<String, dynamic>.from(p as Map)),
-        ],
-        lines: [
-          for (final l in rawLines)
-            () {
-              final lm = Map<String, dynamic>.from(l as Map);
-              return PosSaleLine(
-                productId: lm['product_id'] as String,
-                productUomId: lm['product_uom_id'] as String?,
-                inputQty: (lm['input_qty'] as num).toInt(),
-                qtyBase: (lm['qty_base'] as num).toInt(),
-                unitPriceMinor: (lm['unit_price_minor'] as num).toInt(),
-                lineTotalMinor: (lm['line_total_minor'] as num).toInt(),
-                discountMinor: (lm['discount_minor'] as num?)?.toInt() ?? 0,
-                taxMinor: (lm['tax_minor'] as num?)?.toInt() ?? 0,
-                unitCostMinor: (lm['unit_cost_minor'] as num?)?.toInt() ?? 0,
-              );
-            }(),
-        ],
-      );
-    }).toList();
+    // Gene - Dec, 30, 2026: reuse PosSale.fromJson so returned_base and void metadata parse consistently
+    return list
+        .map(
+          (rawSale) =>
+              PosSale.fromJson(Map<String, dynamic>.from(rawSale as Map)),
+        )
+        .toList();
+    // return list.map((rawSale) {
+    //   final map = Map<String, dynamic>.from(rawSale as Map);
+    //   final rawLines = map['lines'] as List<dynamic>? ?? const [];
+    //   final rawPayments = map['payments'] as List<dynamic>? ?? const [];
+    //   return PosSale(
+    //     id: map['id'] as String,
+    //     orgId: map['org_id'] as String,
+    //     posTerminalId: map['pos_terminal_id'] as String,
+    //     locationNodeId: map['location_node_id'] as String,
+    //     stockNodeId: map['stock_node_id'] as String,
+    //     receiptNo: map['receipt_no'] as String,
+    //     totalMinor: (map['total_minor'] as num?)?.toInt() ?? 0,
+    //     status: PosSaleStatus.fromWire(map['status'] as String? ?? 'completed'),
+    //     idempotencyKey: map['idempotency_key'] as String,
+    //     soldAt: DateTime.parse(map['sold_at'] as String),
+    //     shiftId: map['shift_id'] as String?,
+    //     subtotalMinor: (map['subtotal_minor'] as num?)?.toInt() ?? 0,
+    //     discountMinor: (map['discount_minor'] as num?)?.toInt() ?? 0,
+    //     taxMinor: (map['tax_minor'] as num?)?.toInt() ?? 0,
+    //     taxInclusive: map['tax_inclusive'] as bool? ?? false,
+    //     tenderedMinor: (map['tendered_minor'] as num?)?.toInt() ?? 0,
+    //     changeMinor: (map['change_minor'] as num?)?.toInt() ?? 0,
+    //     customerName: map['customer_name'] as String?,
+    //     notes: map['notes'] as String?,
+    //     payments: [
+    //       for (final p in rawPayments)
+    //         PosSalePayment.fromJson(Map<String, dynamic>.from(p as Map)),
+    //     ],
+    //     lines: [
+    //       for (final l in rawLines)
+    //         () {
+    //           final lm = Map<String, dynamic>.from(l as Map);
+    //           return PosSaleLine(
+    //             productId: lm['product_id'] as String,
+    //             productUomId: lm['product_uom_id'] as String?,
+    //             inputQty: (lm['input_qty'] as num).toInt(),
+    //             qtyBase: (lm['qty_base'] as num).toInt(),
+    //             unitPriceMinor: (lm['unit_price_minor'] as num).toInt(),
+    //             lineTotalMinor: (lm['line_total_minor'] as num).toInt(),
+    //             discountMinor: (lm['discount_minor'] as num?)?.toInt() ?? 0,
+    //             taxMinor: (lm['tax_minor'] as num?)?.toInt() ?? 0,
+    //             unitCostMinor: (lm['unit_cost_minor'] as num?)?.toInt() ?? 0,
+    //           );
+    //         }(),
+    //     ],
+    //   );
+    // }).toList();
   }
 
   // Gene - Dec, 25, 2026: Milestone 4 POS shift management RPC wrappers
@@ -935,5 +969,336 @@ class SupabaseAdminService implements WorkspaceAdminService {
       params: {'p_org_id': orgId, 'p_days': days},
     );
     return ShrinkageSummary.fromJson(Map<String, dynamic>.from(raw as Map));
+  }
+
+  // Gene - Dec, 30, 2026: Milestone 8 Customer CRM, store credit, loyalty, tier pricing, and promotion RPCs
+  @override
+  Future<Customer> upsertCustomer({
+    required String orgId,
+    String? id,
+    required String code,
+    required String name,
+    String email = '',
+    String phone = '',
+    CustomerTier tier = CustomerTier.retail,
+    int creditLimitMinor = 0,
+    String notes = '',
+    bool isActive = true,
+  }) async {
+    final raw = await _client.rpc(
+      'upsert_customer',
+      params: {
+        'p_org_id': orgId,
+        'p_id': id,
+        'p_code': code.trim().toUpperCase(),
+        'p_name': name.trim(),
+        'p_email': email.trim(),
+        'p_phone': phone.trim(),
+        'p_tier_code': tier.wire,
+        'p_credit_limit_minor': creditLimitMinor,
+        'p_notes': notes.trim(),
+        'p_is_active': isActive,
+      },
+    );
+    return Customer.fromJson(Map<String, dynamic>.from(raw as Map));
+  }
+
+  @override
+  Future<Customer> adjustCustomerStoreCredit({
+    required String orgId,
+    required String customerId,
+    required int deltaMinor,
+    String note = '',
+  }) async {
+    final raw = await _client.rpc(
+      'adjust_customer_store_credit',
+      params: {
+        'p_org_id': orgId,
+        'p_customer_id': customerId,
+        'p_delta_minor': deltaMinor,
+        'p_note': note.trim(),
+      },
+    );
+    return Customer.fromJson(Map<String, dynamic>.from(raw as Map));
+  }
+
+  @override
+  Future<Customer> adjustCustomerLoyalty({
+    required String orgId,
+    required String customerId,
+    required int deltaPoints,
+    String note = '',
+  }) async {
+    final raw = await _client.rpc(
+      'adjust_customer_loyalty',
+      params: {
+        'p_org_id': orgId,
+        'p_customer_id': customerId,
+        'p_delta_points': deltaPoints,
+        'p_note': note.trim(),
+      },
+    );
+    return Customer.fromJson(Map<String, dynamic>.from(raw as Map));
+  }
+
+  @override
+  Future<ProductTierPrice> upsertProductTierPrice({
+    required String orgId,
+    required String productId,
+    required String productUomId,
+    required CustomerTier tier,
+    required int priceMinor,
+  }) async {
+    final raw = await _client.rpc(
+      'upsert_product_tier_price',
+      params: {
+        'p_org_id': orgId,
+        'p_product_id': productId,
+        'p_product_uom_id': productUomId,
+        'p_tier_code': tier.wire,
+        'p_price_minor': priceMinor,
+      },
+    );
+    return ProductTierPrice.fromJson(Map<String, dynamic>.from(raw as Map));
+  }
+
+  @override
+  Future<void> deleteProductTierPrice({
+    required String orgId,
+    required String productId,
+    required String productUomId,
+    required CustomerTier tier,
+  }) async {
+    await _client.rpc(
+      'delete_product_tier_price',
+      params: {
+        'p_org_id': orgId,
+        'p_product_id': productId,
+        'p_product_uom_id': productUomId,
+        'p_tier_code': tier.wire,
+      },
+    );
+  }
+
+  @override
+  Future<Promotion> upsertPromotion({
+    required String orgId,
+    String? id,
+    required String code,
+    required String name,
+    PromotionType promoType = PromotionType.percentBps,
+    required int valueInt,
+    int minSubtotalMinor = 0,
+    String? categoryId,
+    bool autoApply = false,
+    DateTime? startsAt,
+    DateTime? endsAt,
+    bool isActive = true,
+  }) async {
+    final raw = await _client.rpc(
+      'upsert_promotion',
+      params: {
+        'p_org_id': orgId,
+        'p_id': id,
+        'p_code': code.trim().toUpperCase(),
+        'p_name': name.trim(),
+        'p_promo_type': promoType.wire,
+        'p_value_int': valueInt,
+        'p_min_subtotal_minor': minSubtotalMinor,
+        'p_category_id': categoryId,
+        'p_auto_apply': autoApply,
+        'p_starts_at': startsAt?.toUtc().toIso8601String(),
+        'p_ends_at': endsAt?.toUtc().toIso8601String(),
+        'p_is_active': isActive,
+      },
+    );
+    return Promotion.fromJson(Map<String, dynamic>.from(raw as Map));
+  }
+
+  // Gene - Dec, 30, 2026: Milestone 9 & 10 BOM, serial update, floor PIN, and audit log RPC wrappers
+  @override
+  Future<List<ProductBomComponent>> upsertProductBom({
+    required String orgId,
+    required String parentProductId,
+    required List<BomComponentInput> components,
+  }) async {
+    final raw = await _client.rpc(
+      'upsert_product_bom',
+      params: {
+        'p_org_id': orgId,
+        'p_parent_product_id': parentProductId,
+        'p_components': [for (final c in components) c.toRpcJson()],
+      },
+    );
+    final list = raw as List<dynamic>? ?? const [];
+    return list
+        .map(
+          (e) =>
+              ProductBomComponent.fromJson(Map<String, dynamic>.from(e as Map)),
+        )
+        .toList();
+  }
+
+  @override
+  Future<InventorySerial> updateInventorySerial({
+    required String orgId,
+    required String serialId,
+    SerialStatus? status,
+    DateTime? warrantyExpiresAt,
+    bool clearWarranty = false,
+    String? notes,
+  }) async {
+    final raw = await _client.rpc(
+      'update_inventory_serial',
+      params: {
+        'p_org_id': orgId,
+        'p_serial_id': serialId,
+        'p_status': status?.wire,
+        'p_warranty_expires_at': warrantyExpiresAt?.toUtc().toIso8601String(),
+        'p_clear_warranty': clearWarranty,
+        'p_notes': notes,
+      },
+    );
+    return InventorySerial.fromJson(Map<String, dynamic>.from(raw as Map));
+  }
+
+  @override
+  Future<OrgMemberPin> setOrgMemberPin({
+    required String orgId,
+    required String targetUserId,
+    required String pinSalt,
+    required String pinHashSha256,
+  }) async {
+    final raw = await _client.rpc(
+      'set_org_member_pin',
+      params: {
+        'p_org_id': orgId,
+        'p_target_user_id': targetUserId,
+        'p_pin_salt': pinSalt,
+        'p_pin_hash_sha256': pinHashSha256,
+      },
+    );
+    return OrgMemberPin.fromJson(Map<String, dynamic>.from(raw as Map));
+  }
+
+  @override
+  Future<void> clearOrgMemberPin({
+    required String orgId,
+    required String targetUserId,
+  }) async {
+    await _client.rpc(
+      'clear_org_member_pin',
+      params: {'p_org_id': orgId, 'p_target_user_id': targetUserId},
+    );
+  }
+
+  @override
+  Future<List<AuditLogEntry>> listAuditLogs({
+    required String orgId,
+    String? action,
+    int limit = 100,
+  }) async {
+    final raw = await _client.rpc(
+      'list_audit_logs',
+      params: {'p_org_id': orgId, 'p_action': action, 'p_limit': limit},
+    );
+    final list = raw as List<dynamic>? ?? const [];
+    return list
+        .map((e) => AuditLogEntry.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+  }
+
+  // Gene - Dec, 30, 2026: Milestone 11 ABC intelligence and 3-way AP invoice RPC wrappers
+  @override
+  Future<List<SkuIntelligenceMetric>> getInventoryIntelligence({
+    required String orgId,
+    int days = 30,
+    String? nodeId,
+  }) async {
+    final raw = await _client.rpc(
+      'get_inventory_intelligence',
+      params: {'p_org_id': orgId, 'p_days': days, 'p_node_id': nodeId},
+    );
+    final list = raw as List<dynamic>? ?? const [];
+    return list
+        .map(
+          (e) => SkuIntelligenceMetric.fromJson(
+            Map<String, dynamic>.from(e as Map),
+          ),
+        )
+        .toList();
+  }
+
+  @override
+  Future<SupplierInvoice> createSupplierInvoice({
+    required String orgId,
+    required String supplierId,
+    required String invoiceNo,
+    required List<SupplierInvoiceLineInput> lines,
+    String? poId,
+    int taxMinor = 0,
+    DateTime? issuedAt,
+    DateTime? dueAt,
+    String notes = '',
+    bool autoDisputeOnVariance = true,
+  }) async {
+    final raw = await _client.rpc(
+      'create_supplier_invoice',
+      params: {
+        'p_org_id': orgId,
+        'p_supplier_id': supplierId,
+        'p_invoice_no': invoiceNo.trim(),
+        'p_lines': [for (final l in lines) l.toRpcJson()],
+        'p_po_id': poId,
+        'p_tax_minor': taxMinor,
+        'p_issued_at': issuedAt?.toUtc().toIso8601String(),
+        'p_due_at': dueAt?.toUtc().toIso8601String(),
+        'p_notes': notes.trim(),
+        'p_auto_dispute_on_variance': autoDisputeOnVariance,
+      },
+    );
+    return SupplierInvoice.fromJson(Map<String, dynamic>.from(raw as Map));
+  }
+
+  @override
+  Future<SupplierInvoice> recordSupplierPayment({
+    required String orgId,
+    required String invoiceId,
+    required int amountMinor,
+    String paymentMethod = 'bank_transfer',
+    String referenceNo = '',
+    DateTime? paidAt,
+    String notes = '',
+  }) async {
+    final raw = await _client.rpc(
+      'record_supplier_payment',
+      params: {
+        'p_org_id': orgId,
+        'p_invoice_id': invoiceId,
+        'p_amount_minor': amountMinor,
+        'p_payment_method': paymentMethod,
+        'p_reference_no': referenceNo.trim(),
+        'p_paid_at': paidAt?.toUtc().toIso8601String(),
+        'p_notes': notes.trim(),
+      },
+    );
+    return SupplierInvoice.fromJson(Map<String, dynamic>.from(raw as Map));
+  }
+
+  @override
+  Future<SupplierInvoice> voidSupplierInvoice({
+    required String orgId,
+    required String invoiceId,
+    String reason = '',
+  }) async {
+    final raw = await _client.rpc(
+      'void_supplier_invoice',
+      params: {
+        'p_org_id': orgId,
+        'p_invoice_id': invoiceId,
+        'p_reason': reason.trim(),
+      },
+    );
+    return SupplierInvoice.fromJson(Map<String, dynamic>.from(raw as Map));
   }
 }

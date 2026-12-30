@@ -36,6 +36,8 @@ class StockTransferLinesTable extends Table {
   IntColumn get dispatchedBase => integer().withDefault(const Constant(0))();
   IntColumn get receivedBase => integer().withDefault(const Constant(0))();
   IntColumn get damagedBase => integer().withDefault(const Constant(0))();
+  // Gene - Dec, 30, 2026: store serialized item numbers on transfer lines
+  TextColumn get serialNosJson => text().withDefault(const Constant('[]'))();
   IntColumn get syncSeq => integer().withDefault(const Constant(0))();
 
   @override

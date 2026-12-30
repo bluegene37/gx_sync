@@ -109,12 +109,16 @@ GoRouter createGenexyncRouter({
         branches: [
           StatefulShellBranch(
             routes: [
+              // Gene - Dec, 30, 2026: hydrate all 9 shell branches from URI query parameters
               GoRoute(
                 path: AppRoutes.overview,
                 builder: (context, state) {
                   final ws = sessionStore.activeWorkspace.value;
                   if (ws == null) return fallbackEntry();
-                  return OverviewScreen(workspace: ws);
+                  return OverviewScreen(
+                    workspace: ws,
+                    initialNodeId: state.uri.queryParameters['nodeId'],
+                  );
                 },
               ),
             ],
@@ -126,7 +130,13 @@ GoRouter createGenexyncRouter({
                 builder: (context, state) {
                   final ws = sessionStore.activeWorkspace.value;
                   if (ws == null) return fallbackEntry();
-                  return PosTerminalScreen(workspace: ws);
+                  final qp = state.uri.queryParameters;
+                  return PosTerminalScreen(
+                    workspace: ws,
+                    initialTab: qp['tab'],
+                    initialTerminalId: qp['terminalId'],
+                    initialSaleId: qp['saleId'],
+                  );
                 },
               ),
             ],
@@ -138,7 +148,12 @@ GoRouter createGenexyncRouter({
                 builder: (context, state) {
                   final ws = sessionStore.activeWorkspace.value;
                   if (ws == null) return fallbackEntry();
-                  return ReceiveAdjustScreen(workspace: ws);
+                  final qp = state.uri.queryParameters;
+                  return ReceiveAdjustScreen(
+                    workspace: ws,
+                    initialTab: qp['tab'],
+                    initialProductId: qp['productId'],
+                  );
                 },
               ),
             ],
@@ -150,7 +165,12 @@ GoRouter createGenexyncRouter({
                 builder: (context, state) {
                   final ws = sessionStore.activeWorkspace.value;
                   if (ws == null) return fallbackEntry();
-                  return TransfersScreen(workspace: ws);
+                  final qp = state.uri.queryParameters;
+                  return TransfersScreen(
+                    workspace: ws,
+                    initialTransferId: qp['transferId'],
+                    initialFromNodeId: qp['fromNodeId'],
+                  );
                 },
               ),
             ],
@@ -162,7 +182,13 @@ GoRouter createGenexyncRouter({
                 builder: (context, state) {
                   final ws = sessionStore.activeWorkspace.value;
                   if (ws == null) return fallbackEntry();
-                  return CatalogSetupScreen(workspace: ws);
+                  final qp = state.uri.queryParameters;
+                  return CatalogSetupScreen(
+                    workspace: ws,
+                    initialTab: qp['tab'],
+                    initialSku: qp['sku'],
+                    initialAction: qp['action'],
+                  );
                 },
               ),
             ],
@@ -177,6 +203,7 @@ GoRouter createGenexyncRouter({
                   return SettingsSyncScreen(
                     workspace: ws,
                     sessionStore: sessionStore,
+                    initialPanel: state.uri.queryParameters['panel'],
                   );
                 },
               ),
@@ -189,7 +216,12 @@ GoRouter createGenexyncRouter({
                 builder: (context, state) {
                   final ws = sessionStore.activeWorkspace.value;
                   if (ws == null) return fallbackEntry();
-                  return StocktakesScreen(workspace: ws);
+                  final qp = state.uri.queryParameters;
+                  return StocktakesScreen(
+                    workspace: ws,
+                    initialSessionId: qp['sessionId'],
+                    initialNodeId: qp['nodeId'],
+                  );
                 },
               ),
             ],
@@ -201,7 +233,14 @@ GoRouter createGenexyncRouter({
                 builder: (context, state) {
                   final ws = sessionStore.activeWorkspace.value;
                   if (ws == null) return fallbackEntry();
-                  return ProcurementScreen(workspace: ws);
+                  final qp = state.uri.queryParameters;
+                  return ProcurementScreen(
+                    workspace: ws,
+                    initialTab: qp['tab'],
+                    initialPoId: qp['poId'],
+                    initialInvoiceId: qp['invoiceId'],
+                    initialAction: qp['action'],
+                  );
                 },
               ),
             ],
@@ -213,12 +252,131 @@ GoRouter createGenexyncRouter({
                 builder: (context, state) {
                   final ws = sessionStore.activeWorkspace.value;
                   if (ws == null) return fallbackEntry();
-                  return AnalyticsScreen(workspace: ws);
+                  final qp = state.uri.queryParameters;
+                  return AnalyticsScreen(
+                    workspace: ws,
+                    initialDays: int.tryParse(qp['days'] ?? ''),
+                    initialTab: qp['tab'],
+                    initialNodeId: qp['nodeId'],
+                  );
                 },
               ),
             ],
           ),
         ],
+        // branches: [
+        //   StatefulShellBranch(
+        //     routes: [
+        //       GoRoute(
+        //         path: AppRoutes.overview,
+        //         builder: (context, state) {
+        //           final ws = sessionStore.activeWorkspace.value;
+        //           if (ws == null) return fallbackEntry();
+        //           return OverviewScreen(workspace: ws);
+        //         },
+        //       ),
+        //     ],
+        //   ),
+        //   StatefulShellBranch(
+        //     routes: [
+        //       GoRoute(
+        //         path: AppRoutes.pos,
+        //         builder: (context, state) {
+        //           final ws = sessionStore.activeWorkspace.value;
+        //           if (ws == null) return fallbackEntry();
+        //           return PosTerminalScreen(workspace: ws);
+        //         },
+        //       ),
+        //     ],
+        //   ),
+        //   StatefulShellBranch(
+        //     routes: [
+        //       GoRoute(
+        //         path: AppRoutes.receiving,
+        //         builder: (context, state) {
+        //           final ws = sessionStore.activeWorkspace.value;
+        //           if (ws == null) return fallbackEntry();
+        //           return ReceiveAdjustScreen(workspace: ws);
+        //         },
+        //       ),
+        //     ],
+        //   ),
+        //   StatefulShellBranch(
+        //     routes: [
+        //       GoRoute(
+        //         path: AppRoutes.transfers,
+        //         builder: (context, state) {
+        //           final ws = sessionStore.activeWorkspace.value;
+        //           if (ws == null) return fallbackEntry();
+        //           return TransfersScreen(workspace: ws);
+        //         },
+        //       ),
+        //     ],
+        //   ),
+        //   StatefulShellBranch(
+        //     routes: [
+        //       GoRoute(
+        //         path: AppRoutes.catalog,
+        //         builder: (context, state) {
+        //           final ws = sessionStore.activeWorkspace.value;
+        //           if (ws == null) return fallbackEntry();
+        //           return CatalogSetupScreen(workspace: ws);
+        //         },
+        //       ),
+        //     ],
+        //   ),
+        //   StatefulShellBranch(
+        //     routes: [
+        //       GoRoute(
+        //         path: AppRoutes.settings,
+        //         builder: (context, state) {
+        //           final ws = sessionStore.activeWorkspace.value;
+        //           if (ws == null) return fallbackEntry();
+        //           return SettingsSyncScreen(
+        //             workspace: ws,
+        //             sessionStore: sessionStore,
+        //           );
+        //         },
+        //       ),
+        //     ],
+        //   ),
+        //   StatefulShellBranch(
+        //     routes: [
+        //       GoRoute(
+        //         path: AppRoutes.stocktakes,
+        //         builder: (context, state) {
+        //           final ws = sessionStore.activeWorkspace.value;
+        //           if (ws == null) return fallbackEntry();
+        //           return StocktakesScreen(workspace: ws);
+        //         },
+        //       ),
+        //     ],
+        //   ),
+        //   StatefulShellBranch(
+        //     routes: [
+        //       GoRoute(
+        //         path: AppRoutes.procurement,
+        //         builder: (context, state) {
+        //           final ws = sessionStore.activeWorkspace.value;
+        //           if (ws == null) return fallbackEntry();
+        //           return ProcurementScreen(workspace: ws);
+        //         },
+        //       ),
+        //     ],
+        //   ),
+        //   StatefulShellBranch(
+        //     routes: [
+        //       GoRoute(
+        //         path: AppRoutes.analytics,
+        //         builder: (context, state) {
+        //           final ws = sessionStore.activeWorkspace.value;
+        //           if (ws == null) return fallbackEntry();
+        //           return AnalyticsScreen(workspace: ws);
+        //         },
+        //       ),
+        //     ],
+        //   ),
+        // ],
       ),
     ],
     errorBuilder: (context, state) => fallbackEntry(),
